@@ -1,5 +1,5 @@
 import { automaticLimitPrice } from '../core/auto-order';
-import { executionRulesError } from '../core/orders';
+import { executionRulesError, stopLossDistanceError } from '../core/orders';
 import type { ExecutionQuote } from '../core/quote';
 import type { Account, Environment, Order, OrderRequest, Position } from '../core/types';
 import { observeOrder } from './facts';
@@ -60,10 +60,11 @@ export function previewManual(draft: ManualOrder, account: Account | null, posit
   const stopError = draft.type === 'stop' || draft.stopLossPrice !== undefined
     ? currentPrice == null || !Number.isFinite(currentPrice) || currentPrice <= 0 ? 'A current market price is required to validate the stop.'
       : draft.type === 'stop' ? draft.stopPrice! >= currentPrice ? 'Sell stop must be below the current market price.' : null
-        : currentPrice - draft.stopLossPrice! < 0.01 - 1e-9 ? 'Stop loss must be at least $0.01 below the current market price.' : null
+        : stopLossDistanceError(draft.side, draft.stopLossPrice!, currentPrice)
     : null;
   const error = !account || availableCapital === null ? 'Account balances are unavailable.'
     : !['open_long', 'open_short', 'close'].includes(intent) ? 'Choose an opening or closing action.'
+    : closing && draft.stopLossPrice !== undefined ? 'Attach a stop loss to an opening order only.'
     : closing && (!positionQty || draft.side !== (positionQty > 0 ? 'sell' : 'buy') || quantity > Math.abs(positionQty)) ? 'Insufficient confirmed inventory to close; refresh the position.'
     : !closing && (intent === 'open_long' ? draft.side !== 'buy' || positionQty < 0 : draft.side !== 'sell' || positionQty > 0) ? 'Close the opposite position before opening a new direction.'
     : intent === 'open_short' && account.shortingEnabled !== true ? 'Short selling is not enabled for this account.'
@@ -87,8 +88,9 @@ export function observeManualOrder(request: OrderRequest, previous: Order | null
   if (request.stopLoss) {
     const child = next.legs?.[0], prior = previous?.legs?.[0];
     if (next.orderClass !== 'oto' || next.legs?.length !== 1 || !child || child.id === next.id || child.parentOrderId !== next.id
-      || child.symbol !== next.symbol || child.side !== 'sell' || child.type !== 'stop' || child.qty !== request.qty
+      || child.symbol !== next.symbol || child.side !== (request.side === 'buy' ? 'sell' : 'buy') || child.type !== 'stop' || child.qty !== request.qty
       || child.timeInForce !== request.timeInForce || child.stopPrice !== request.stopLoss.stopPrice || child.legs?.length
+      || next.extendedHours || child.extendedHours
       || prior && prior.id !== child.id) throw new Error('Attached broker stop is unconfirmed or changed. Reconcile the original order; do not resubmit.');
     observed = { ...observed, legs: observeOrder(prior ? [prior] : [], child) };
   }

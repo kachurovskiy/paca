@@ -15,6 +15,14 @@ export function stopPriceError(price: number | undefined): string | null {
   return limitPriceError(price)?.replaceAll('limit', 'stop').replaceAll('Limit', 'Stop') ?? null;
 }
 
+/** Alpaca OTO stops must clear both the entry limit and current market price by a cent. */
+export function stopLossDistanceError(side: 'buy' | 'sell', stopPrice: number, basePrice: number | null | undefined,
+  reference = 'current market price'): string | null {
+  if (basePrice == null || !Number.isFinite(basePrice) || basePrice <= 0) return 'A current market price is required to validate the stop.';
+  const distance = side === 'buy' ? basePrice - stopPrice : stopPrice - basePrice;
+  return distance < 0.01 - 1e-9 ? `Stop loss must be at least $0.01 ${side === 'buy' ? 'below' : 'above'} the ${reference}.` : null;
+}
+
 export function executionRulesError(order: OrderRequest): string | null {
   if (order.timeInForce !== undefined && !['day', 'gtc'].includes(order.timeInForce)) return 'Unsupported order duration.';
   if (order.extendedHours && order.type !== 'limit') return 'Extended-hours trading requires a limit order.';
@@ -25,11 +33,11 @@ export function executionRulesError(order: OrderRequest): string | null {
     if (error) return error;
   }
   if (order.stopLoss) {
-    if (order.side !== 'buy' || !['market', 'limit'].includes(order.type)) return 'A stop loss can only be attached to a market or limit buy.';
-    if (order.extendedHours) return 'Buys with a stop loss require regular hours only.';
-    if (!Number.isInteger(order.qty)) return 'Buys with a stop loss require whole shares.';
+    if (!['market', 'limit'].includes(order.type)) return 'A stop loss can only be attached to a market or limit entry.';
+    if (order.extendedHours) return 'Orders with a stop loss require regular hours only.';
+    if (!Number.isInteger(order.qty)) return 'Orders with a stop loss require whole shares.';
     const error = stopPriceError(order.stopLoss.stopPrice); if (error) return error;
-    if (order.type === 'limit' && order.limitPrice! - order.stopLoss.stopPrice < 0.01 - 1e-9) return 'Stop loss must be at least $0.01 below the buy limit.';
+    if (order.type === 'limit') return stopLossDistanceError(order.side, order.stopLoss.stopPrice, order.limitPrice, `${order.side} limit`);
   }
   return null;
 }

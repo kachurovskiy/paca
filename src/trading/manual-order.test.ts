@@ -48,4 +48,18 @@ describe('limit defaults and manual stops', () => {
     expect(manualReviewKey(preview({ stopLossPrice: 95 }))).not.toBe(manualReviewKey(preview({ stopLossPrice: 94 })));
     expect(preview({ side: 'sell', type: 'stop', stopPrice: 95, quantity: 10 }).confirmationReasons).toEqual(['This sells your entire holding if the stop triggers.']);
   });
+  it.each([
+    [{ type:'market', stopLossPrice:101 }, null],
+    [{ type:'limit', limitPrice:100, stopLossPrice:100.01 }, null],
+    [{ type:'limit', limitPrice:102, stopLossPrice:101 }, 'above the sell limit'],
+    [{ type:'limit', limitPrice:99, stopLossPrice:99.5 }, 'above the current market price'],
+    [{ type:'market', stopLossPrice:100 }, 'above the current market price'],
+    [{ type:'market', stopLossPrice:101.001 }, 'increments'],
+  ] as const)('validates a short entry stop against both market and limit: %j',(patch,error)=>{
+    const result=previewManual({...draft,intent:'open_short',side:'sell',...patch},{...account,shortingEnabled:true},undefined,quote,10000,'paper');
+    if(error)expect(result.error).toContain(error);else expect(result.error).toBeNull();
+  });
+  it('does not permit an attached stop on a closing order',()=>{
+    expect(preview({intent:'close',side:'sell',stopLossPrice:105}).error).toContain('opening order only');
+  });
 });

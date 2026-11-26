@@ -11,22 +11,24 @@ const NOW=Date.parse('2026-09-17T15:00:00Z');
 const active:Trading[]=[];afterEach(async()=>{await Promise.all(active.splice(0).map(t=>t.dispose()));});
 async function setup(environment:'paper'|'live'='paper'){
   const account:Account={id:'test-account',equity:10000,lastEquity:10000,cash:10000,buyingPower:10000,portfolioValue:10000,daytradeCount:0,tradingBlocked:false,shortingEnabled:true,createdAt:null};
-  let positions:Position[]=[],orders:Order[]=[];const saved=new Map<string,ManualCommand>();
+  let positions:Position[]=[],orders:Order[]=[],now=NOW,price=100;const saved=new Map<string,ManualCommand>();
   const storage:ExecutionStorage={getManualCommands:async()=>[...saved.values()],saveManualIntent:async c=>{saved.set(c.id,structuredClone(c));}};
   const reads:AccountReads={getAccount:vi.fn(async()=>({...account})),getAsset:vi.fn(async symbol=>({symbol,tradable:true,shortable:true,easyToBorrow:true,overnightTradable:true})),
     getPositions:async()=>structuredClone(positions),getOrders:async()=>structuredClone(orders),getOrder:async id=>orders.find(o=>o.id===id)!,
     getOrderByClientOrderId:async id=>orders.find(o=>o.clientOrderId===id)??null,getTradeActivities:async()=>({activities:[],nextPageToken:null}),
-    getClock:async()=>({isOpen:true,timestamp:new Date(NOW).toISOString(),nextOpen:'2026-09-18T13:30:00Z',nextClose:'2026-09-17T20:00:00Z'})};
+    getClock:async()=>({isOpen:now>=Date.parse('2026-09-17T13:30:00Z')&&now<Date.parse('2026-09-17T20:00:00Z'),timestamp:new Date(now).toISOString(),nextOpen:'2026-09-18T13:30:00Z',nextClose:'2026-09-17T20:00:00Z'})};
   const writes:BrokerMutations={submitOrder:vi.fn(async request=>{
     expect([...saved.values()].some(c=>c.status==='pending'&&c.action.kind==='submit'&&c.action.request.clientOrderId===request.clientOrderId)).toBe(true);
-    const o:Order={...request,id:`order-${orders.length}`,qty:request.qty,filledQty:0,status:'new',submittedAt:new Date(NOW).toISOString()};orders.push(o);return o;
+    const o:Order={...request,id:`order-${orders.length}`,qty:request.qty,filledQty:0,status:'new',submittedAt:new Date(now).toISOString()};
+    if(request.stopLoss){o.orderClass='oto';o.legs=[{id:`${o.id}-stop`,parentOrderId:o.id,symbol:o.symbol,side:o.side==='buy'?'sell':'buy',type:'stop',qty:o.qty,filledQty:0,status:'held',submittedAt:o.submittedAt,stopPrice:request.stopLoss.stopPrice,timeInForce:request.timeInForce}];}
+    orders.push(o);return o;
   }),cancelOrder:vi.fn(async id=>{orders=orders.map(o=>o.id===id?{...o,status:'canceled'}:o);})};
   const locks={request:(_name:string,_opts:LockOptions,work:(lock:Lock)=>Promise<void>)=>work({name:'test',mode:'exclusive'} as Lock)} as LockManager;
   const owner=await AccountOwnership.acquire({broker:'alpaca',accountId:'test-account',environment},locks);
-  const market={ready:()=>true,quote:()=>({symbol:'SPY',price:100,bid:99.99,ask:100.01,quoteAt:NOW,tradeAt:NOW,receivedAt:NOW,feed:'sip' as const})};
-  const trading=new Trading(owner,reads,writes,market,storage,()=>NOW);active.push(trading);await trading.initialize();
+  const market={ready:()=>true,quote:()=>({symbol:'SPY',price,bid:price-.01,ask:price+.01,quoteAt:now,tradeAt:now,receivedAt:now,feed:'sip' as const})};
+  const trading=new Trading(owner,reads,writes,market,storage,()=>now);active.push(trading);await trading.initialize();
   const draft:ManualOrder={symbol:'SPY',side:'sell',intent:'open_short',type:'market',quantity:10,timeInForce:'day',extendedHours:false};
-  return {trading,reads,writes,storage,saved,account,draft,positions:(value:Position[])=>{positions=value;}};
+  return {trading,reads,writes,storage,saved,account,draft,orders,positions:(value:Position[])=>{positions=value;},time:(value:number)=>{now=value;},price:(value:number)=>{price=value;}};
 }
 describe('manual execution authority',()=>{
   it('persists before sending a short and deduplicates the same command',async()=>{
@@ -70,5 +72,44 @@ describe('manual execution authority',()=>{
     h.storage.saveManualIntent=async command=>{await save(command);if(command.action.kind==='cancel'&&command.status==='pending')disarm=h.trading.armLive(false);};
     expect((await h.trading.cancelManual('cancel',order.brokerOrderId!)).status).toBe('not_sent');
     await disarm;expect(h.writes.cancelOrder).not.toHaveBeenCalled();
+  });
+});
+
+describe('broker-held OTO stops',()=>{
+  for(const side of ['buy','sell'] as const)for(const type of ['market','limit'] as const)for(const timeInForce of ['day','gtc'] as const){
+    it(`journals and submits one ${timeInForce} ${type} ${side} with its opposite-side stop`,async()=>{
+      const h=await setup(),stop=side==='buy'?98:102;
+      const result=await h.trading.submitManual('protected',{...h.draft,side,intent:side==='buy'?'open_long':'open_short',type,timeInForce,limitPrice:type==='limit'?100:undefined,stopLossPrice:stop});
+      expect(result.status).toBe('acknowledged');expect(h.writes.submitOrder).toHaveBeenCalledOnce();
+      expect(result.order?.legs?.[0]).toMatchObject({side:side==='buy'?'sell':'buy',type:'stop',qty:10,stopPrice:stop,timeInForce,status:'held'});
+      await h.trading.initialize();await h.trading.reconcile();expect(h.trading.model.manual[0].order?.legs?.[0].stopPrice).toBe(stop);expect(h.writes.submitOrder).toHaveBeenCalledOnce();
+    });
+  }
+  it('rejects extended hours and closed sessions without journaling or writing',async()=>{
+    const h=await setup();
+    await expect(h.trading.submitManual('extended',{...h.draft,type:'limit',limitPrice:100,extendedHours:true,stopLossPrice:102})).rejects.toThrow('regular hours');
+    h.time(Date.parse('2026-09-17T20:00:00Z'));
+    await expect(h.trading.submitManual('closed',{...h.draft,stopLossPrice:102})).rejects.toThrow('regular hours');
+    expect(h.saved.size).toBe(0);expect(h.writes.submitOrder).not.toHaveBeenCalled();
+  });
+  it.each(['session closes','price crosses stop'])('rechecks the stop immediately before sending when %s during storage',async scenario=>{
+    const h=await setup(),save=h.storage.saveManualIntent;
+    if(scenario==='session closes')h.time(Date.parse('2026-09-17T19:59:59.999Z'));
+    h.storage.saveManualIntent=async command=>{await save(command);if(command.status==='pending'){if(scenario==='session closes')h.time(Date.parse('2026-09-17T20:00:00Z'));else h.price(103);}};
+    const result=await h.trading.submitManual('boundary',{...h.draft,stopLossPrice:102});
+    expect(result.status).toBe('not_sent');expect(result.commitmentCents).toBe(0);expect(h.writes.submitOrder).not.toHaveBeenCalled();
+  });
+  it('keeps partial-entry stops held and reconciles the active buy stop after a short fills',async()=>{
+    const h=await setup();await h.trading.submitManual('short-stop',{...h.draft,stopLossPrice:102});
+    const parent=h.orders[0],child=parent.legs![0];parent.status='partially_filled';parent.filledQty=5;
+    await h.trading.reconcile();expect(h.trading.model.manual[0].order?.legs?.[0].status).toBe('held');
+    parent.status='filled';parent.filledQty=10;child.status='new';
+    await h.trading.reconcile();expect(h.trading.model.manual[0].status).toBe('acknowledged');expect(h.trading.model.observation?.orders.find(o=>o.id===child.id)?.side).toBe('buy');
+    child.status='filled';child.filledQty=10;await h.trading.reconcile();expect(h.trading.model.manual[0].status).toBe('resolved');expect(h.writes.submitOrder).toHaveBeenCalledOnce();
+  });
+  it('an unconfirmed stop blocks another order without falling back to an unprotected entry',async()=>{
+    const h=await setup();vi.mocked(h.writes.submitOrder).mockImplementation(async request=>({...request,id:'missing-leg',qty:request.qty,filledQty:0,status:'new',submittedAt:new Date(NOW).toISOString(),orderClass:'oto'}));
+    expect((await h.trading.submitManual('missing',{...h.draft,stopLossPrice:102})).status).toBe('uncertain');
+    await expect(h.trading.submitManual('retry',h.draft)).rejects.toThrow('Reconcile uncertain');expect(h.writes.submitOrder).toHaveBeenCalledOnce();
   });
 });

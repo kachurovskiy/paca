@@ -1,6 +1,6 @@
 import type { AccountReads, BrokerMutations } from '../broker/capabilities';
 import { BrokerWriteError } from '../broker/capabilities';
-import { isWorkingOrder } from '../core/orders';
+import { isWorkingOrder, stopLossDistanceError } from '../core/orders';
 import { tradingSession } from '../core/trading-session';
 import type { AccountObservation, Order, OrderRequest } from '../core/types';
 import { observeOrder } from './facts';
@@ -57,6 +57,11 @@ export class Trading {
     requireFact(this.owner.scope.environment !== 'live' || this.armed, 'Enable live trading for this connection first.');
     requireFact(this.now() - facts.at <= 15_000, 'Account observations became stale.');
     const session = tradingSession(facts.clock, this.now());
+    if (request.stopLoss) {
+      requireFact(session === 'regular' && !request.extendedHours, 'Orders with a stop loss require regular hours only.');
+      const error = stopLossDistanceError(request.side, request.stopLoss.stopPrice, this.market.quote(request.symbol)?.price);
+      requireFact(!error, error ?? 'Invalid stop loss.');
+    }
     requireFact(request.extendedHours ? ['regular','extended','overnight'].includes(session) : session === 'regular', 'The selected trading session is closed.');
     requireFact(freshQuote(this.market.quote(request.symbol), this.now(), request.type === 'stop' ? 'market' : request.type), 'A fresh price and quote are required.');
   }

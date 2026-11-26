@@ -1,7 +1,8 @@
-import { useEffect, useRef, useState } from 'preact/hooks';
+import { useEffect, useLayoutEffect, useRef, useState } from 'preact/hooks';
 import type { Session } from '../app/session';
 import type { Position } from '../core/types';
 import { isWorkingOrder } from '../core/orders';
+import { tradingSession } from '../core/trading-session';
 import { suggestedManualLimit, type ManualOrder } from '../trading/manual-order';
 import { money, number, useFeature } from './hooks';
 import { Pnl } from './controls';
@@ -9,12 +10,15 @@ import { Pnl } from './controls';
 export function QuickTrade({session,symbol,replaying,notice,onCloseReady}:{session:Session;symbol:string;replaying:boolean;notice:(message:string)=>void;onCloseReady?:(close:(position:Position)=>Promise<void>)=>void}){
   const market=useFeature(session.market), portfolio=useFeature(session.portfolio),trading=useFeature(session.trading);
   const [quantity,setQuantity]=useState('1'),[type,setType]=useState<'market'|'limit'>('market'),[limit,setLimit]=useState(''),[duration,setDuration]=useState<'day'|'gtc'>('day'),[extended,setExtended]=useState(false);
+  const [stopEnabled,setStopEnabled]=useState(false),[stopPrice,setStopPrice]=useState(''),[now,setNow]=useState(Date.now());
   const [busy,setBusy]=useState(false),[hotkeys,setHotkeys]=useState(false),[last,setLast]=useState('');const sending=useRef(false);
   const quote=market.quotes[symbol],position=portfolio.positions.find(p=>p.symbol===symbol);
   const allowed=session.environment==='paper'||trading.liveArmed;
   const working=portfolio.orders.some(o=>o.symbol===symbol&&isWorkingOrder(o.status));
   const disabled=busy||!allowed||!session.market.ready()||!!trading.hold||replaying;
-  useEffect(()=>{setLimit('');setLast('');},[symbol]);
+  const regular=tradingSession(portfolio.clock,now)==='regular',entryDisabled=disabled||working||stopEnabled&&(!regular||extended);
+  useLayoutEffect(()=>{setLimit('');setStopEnabled(false);setStopPrice('');setLast('');},[symbol]);
+  useEffect(()=>{const timer=setInterval(()=>setNow(Date.now()),1000);return()=>clearInterval(timer);},[]);
   const send=async(intent:NonNullable<ManualOrder['intent']>,closing?:Position,fraction=1)=>{
     if(sending.current)return;
     if(replaying){notice('Exit replay before trading.');return;}
@@ -23,8 +27,10 @@ export function QuickTrade({session,symbol,replaying,notice,onCloseReady}:{sessi
     if(!Number.isFinite(qty)||qty<=0){notice('Enter a positive whole-share quantity.');return;}
     sending.current=true;setBusy(true);setLast('Submitting…');
     try{
+      const attachStop=intent!=='close'&&stopEnabled;
+      if(attachStop&&(extended||tradingSession(session.portfolio.model.clock,Date.now())!=='regular'))throw new Error('Orders with a stop loss require regular hours only.');
       const value=type==='limit'?(limit.trim()&&ticker===symbol?Number(limit):suggestedManualLimit(side,session.market.quote(ticker))??undefined):undefined;
-      const result=await session.trading.submitManual(crypto.randomUUID(),{symbol:ticker,intent,side,type,quantity:qty,limitPrice:value,timeInForce:!Number.isInteger(qty)?'day':duration,extendedHours:extended});
+      const result=await session.trading.submitManual(crypto.randomUUID(),{symbol:ticker,intent,side,type,quantity:qty,limitPrice:value,timeInForce:!Number.isInteger(qty)?'day':duration,extendedHours:extended,...(attachStop?{stopLossPrice:Number(stopPrice)}:{})});
       const status=result.status==='acknowledged'||result.status==='resolved'?`${ticker}: ${side==='buy'?'Buy':'Sell'} ${number(qty)} — ${result.order?.status??'accepted'}.`:result.status==='uncertain'?`${ticker}: response uncertain. Reconcile before another order.`:`${ticker}: ${result.error??result.status}`;
       setLast(status);notice(status);await session.portfolio.refresh();
     }catch(e){const message=e instanceof Error?e.message:'Order failed.';setLast(message);notice(message);}
@@ -35,17 +41,21 @@ export function QuickTrade({session,symbol,replaying,notice,onCloseReady}:{sessi
   useEffect(()=>{if(!hotkeys)return;const key=(event:KeyboardEvent)=>{
     if(!event.altKey||event.repeat||disabled||event.target instanceof HTMLElement&&event.target.closest('input,textarea,select,[contenteditable],dialog,[role=dialog]'))return;
     if(['l','s','x'].includes(event.key.toLowerCase())){event.preventDefault();const k=event.key.toLowerCase();if(k==='x'&&position)void send('close',position);else if(k==='l')void send('open_long');else if(k==='s')void send('open_short');}
-  };addEventListener('keydown',key);return()=>removeEventListener('keydown',key);},[hotkeys,disabled,position,symbol,quantity,type,limit,duration,extended]);
+  };addEventListener('keydown',key);return()=>removeEventListener('keydown',key);},[hotkeys,disabled,position,symbol,quantity,type,limit,duration,extended,stopEnabled,stopPrice]);
   return <section class="quick-trade" aria-label="Quick trade"><div class="section-heading"><h2>Trade <strong>{symbol}</strong></h2><span class={`mode-badge ${session.environment}`}>{session.environment}</span></div>
     <div class="quote-spread"><div><small>Bid</small><strong class="negative">{money(quote?.bid)}</strong></div><span>{quote?.ask!=null&&quote.bid!=null?`Spread ${(quote.ask-quote.bid).toFixed(2)}`:'Quote unavailable'}</span><div><small>Ask</small><strong class="positive">{money(quote?.ask)}</strong></div></div>
     <div class="trade-type"><button aria-pressed={type==='market'} onClick={()=>{setType('market');setExtended(false);}}>Market</button><button aria-pressed={type==='limit'} onClick={()=>setType('limit')}>Limit</button></div>
     <label>Shares<input aria-label="Order quantity" inputMode="numeric" type="number" min="1" max="100000" step="1" value={quantity} onInput={e=>setQuantity(e.currentTarget.value)}/></label>
     <div class="quantity-presets">{[1,10,100,500].map(q=><button onClick={()=>setQuantity(String(q))}>{q}</button>)}</div>
     {type==='limit'&&<label>Limit price<input aria-label="Limit price" type="number" min="0.0001" step="0.0001" placeholder="Ask to buy · bid to sell" value={limit} onInput={e=>setLimit(e.currentTarget.value)}/></label>}
-    <div class="trade-options"><label>Duration<select aria-label="Order duration" value={duration} onChange={e=>setDuration(e.currentTarget.value as 'day'|'gtc')}><option value="day">Day</option><option value="gtc">GTC</option></select></label><label class="checkbox"><input type="checkbox" checked={extended} onChange={e=>{setExtended(e.currentTarget.checked);if(e.currentTarget.checked)setType('limit');}}/>Extended hours</label></div>
+    <div class="trade-options"><label>Duration<select aria-label="Order duration" value={duration} onChange={e=>setDuration(e.currentTarget.value as 'day'|'gtc')}><option value="day">Day</option><option value="gtc">GTC</option></select></label><label class="checkbox"><input type="checkbox" checked={extended} disabled={stopEnabled} onChange={e=>{setExtended(e.currentTarget.checked);if(e.currentTarget.checked)setType('limit');}}/>Extended hours</label></div>
+    <div class="trade-stop"><label class="checkbox"><input type="checkbox" checked={stopEnabled} disabled={extended||!regular&&!stopEnabled} onChange={e=>setStopEnabled(e.currentTarget.checked)}/>Attach stop loss</label>
+      {stopEnabled?<><label>Stop price<input aria-label="Stop loss price" type="number" min="0.0001" step="0.0001" placeholder="Price" value={stopPrice} onInput={e=>setStopPrice(e.currentTarget.value)}/></label><p class="trade-help">Below price for longs; above price for shorts. Alpaca activates the stop after these shares fill completely. Both orders use {duration==='gtc'?'GTC':'Day'}.</p></>:null}
+      {(!regular||extended)&&<p class="trade-help">Attached stops are available during regular hours only.</p>}
+    </div>
     <div class="trade-estimate"><span>Est. value</span><strong>{money(Number(quantity)*(type==='limit'&&limit?Number(limit):quote?.price??NaN))}</strong></div>
     {session.environment==='live'&&<label class="live-enable"><input type="checkbox" checked={trading.liveArmed} onChange={e=>void session.trading.armLive(e.currentTarget.checked).catch(e=>notice(String(e)))}/>Enable live trading</label>}
-    <div class="quick-sides"><button class="buy-button" disabled={disabled||working||position?.side==='short'} onClick={()=>void send('open_long')}>Buy / Long <small>{money(quote?.ask)}</small></button><button class="sell-button" disabled={disabled||working||position?.side==='long'} onClick={()=>void send('open_short')}>Sell / Short <small>{money(quote?.bid)}</small></button></div>
+    <div class="quick-sides"><button class="buy-button" disabled={entryDisabled||position?.side==='short'} onClick={()=>void send('open_long')}>Buy / Long <small>{money(quote?.ask)}</small></button><button class="sell-button" disabled={entryDisabled||position?.side==='long'} onClick={()=>void send('open_short')}>Sell / Short <small>{money(quote?.bid)}</small></button></div>
     {replaying&&<p class="notice">Replay active · trading disabled</p>}
     {working&&<p class="trade-help">Working order for {symbol}. Cancel it in Orders before another action.</p>}
     {position?<div class="active-position"><div><span class={position.side==='long'?'positive':'negative'}>{position.side.toUpperCase()} {number(Math.abs(position.qty))}</span><Pnl value={position.unrealizedPl}/></div><small>Average {money(position.avgEntryPrice)}</small><div class="close-actions"><button disabled={disabled||working||Math.floor(Math.abs(position.qty)*.25)<1} onClick={()=>void send('close',position,.25)}>Close 25%</button><button disabled={disabled||working||Math.floor(Math.abs(position.qty)*.5)<1} onClick={()=>void send('close',position,.5)}>50%</button><button disabled={disabled||working} onClick={()=>void send('close',position)}>Close 100%</button></div></div>:<p class="trade-help">No position in {symbol}</p>}

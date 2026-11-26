@@ -91,7 +91,7 @@ export class BrokerFixture {
         await this.beforeWrite?.(route);
         if (method === 'POST' && path === '/v2/orders') {
           const order: RawOrder = { ...body, id: `order-${this.orders.length + 1}`, order_class: body.order_class || 'simple', qty: String(body.qty), status: 'new', filled_qty: '0', submitted_at: iso, updated_at: iso };
-          if (body.order_class === 'oto') order.legs = [{ id: `${order.id}-stop`, symbol: order.symbol, qty: order.qty, side: 'sell', type: 'stop',
+          if (body.order_class === 'oto') order.legs = [{ id: `${order.id}-stop`, symbol: order.symbol, qty: order.qty, side: order.side === 'buy' ? 'sell' : 'buy', type: 'stop',
             status: 'held', filled_qty: '0', submitted_at: iso, updated_at: iso, time_in_force: body.time_in_force, order_class: 'oto',
             client_order_id: `${order.id}-broker-stop`, stop_price: String(body.stop_loss.stop_price) }];
           this.orders.push(order);

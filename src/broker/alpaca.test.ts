@@ -67,6 +67,13 @@ describe('AlpacaApi', () => {
     expect(fetchMock).toHaveBeenCalledTimes(1);
   });
 
+  it('submits a short entry with a buy stop as one Alpaca OTO order',async()=>{
+    fetchMock.mockResolvedValueOnce(response({...order,side:'sell',type:'limit',limit_price:'100',time_in_force:'gtc',order_class:'oto',legs:[{...order,id:'cover-stop',side:'buy',type:'stop',status:'held',stop_price:'102',time_in_force:'gtc'}]}));
+    const result=await new AlpacaApi(credentials).submitOrder({symbol:'SPY',side:'sell',type:'limit',qty:2,limitPrice:100,timeInForce:'gtc',stopLoss:{stopPrice:102}});
+    expect(JSON.parse(String(fetchMock.mock.calls[0][1]?.body))).toMatchObject({side:'sell',order_class:'oto',stop_loss:{stop_price:'102'},extended_hours:false});
+    expect(result.legs?.[0]).toMatchObject({side:'buy',type:'stop',parentOrderId:order.id,stopPrice:102});expect(fetchMock).toHaveBeenCalledOnce();
+  });
+
   it('submits a standalone DAY fractional sell stop and validates its tick before networking', async () => {
     const api = new AlpacaApi(credentials);
     await expect(api.submitOrder({ symbol: 'SPY', side: 'sell', qty: .5, type: 'stop', stopPrice: .12345, timeInForce: 'day' })).rejects.toThrow('increments');
