@@ -1,7 +1,8 @@
-import type { Account, MarketClock, Order, OrderRequest, Position, TradeActivitiesPage } from '../core/types';
+import type { Account, Asset, MarketClock, Order, OrderRequest, Position, TradeActivitiesPage } from '../core/types';
 
 export interface AccountReads {
   getAccount(): Promise<Account>;
+  getAsset(symbol: string): Promise<Asset>;
   getPositions(): Promise<Position[]>;
   getOrders(): Promise<Order[]>;
   getOrder(id: string): Promise<Order>;

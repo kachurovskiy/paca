@@ -5,6 +5,7 @@ import type { Account, Environment, Order, OrderRequest, Position } from '../cor
 import { observeOrder } from './facts';
 
 export interface ManualOrder {
+  intent?: 'open_long' | 'open_short' | 'close';
   symbol: string;
   side: 'buy' | 'sell';
   type: 'market' | 'limit' | 'stop';
@@ -44,7 +45,10 @@ export function previewManual(draft: ManualOrder, account: Account | null, posit
     ...(draft.type === 'limit' ? { limitPrice: draft.limitPrice } : {}),
     ...(draft.type === 'stop' ? { stopPrice: draft.stopPrice } : {}),
     ...(draft.stopLossPrice !== undefined ? { stopLoss: { stopPrice: draft.stopLossPrice } } : {}) };
-  const estimatedValue = quantity * (price ?? NaN), positionQty = position?.qty ?? 0;
+  const positionQty = position ? Math.abs(position.qty) * (position.side === 'short' ? -1 : 1) : 0;
+  const intent = draft.intent ?? (draft.side === 'buy' ? 'open_long' : 'close');
+  const closing = intent === 'close';
+  const estimatedValue = quantity * (price ?? NaN);
   const confirmationReasons: string[] = [];
   if (draft.side === 'sell' && positionQty > 0 && quantity === positionQty) confirmationReasons.push(draft.type === 'stop'
     ? 'This sells your entire holding if the stop triggers.' : 'This closes your entire holding.');
@@ -59,20 +63,22 @@ export function previewManual(draft: ManualOrder, account: Account | null, posit
         : currentPrice - draft.stopLossPrice! < 0.01 - 1e-9 ? 'Stop loss must be at least $0.01 below the current market price.' : null
     : null;
   const error = !account || availableCapital === null ? 'Account balances are unavailable.'
-    : position && position.side !== 'long' ? 'Short selling is not supported.'
+    : !['open_long', 'open_short', 'close'].includes(intent) ? 'Choose an opening or closing action.'
+    : closing && (!positionQty || draft.side !== (positionQty > 0 ? 'sell' : 'buy') || quantity > Math.abs(positionQty)) ? 'Insufficient confirmed inventory to close; refresh the position.'
+    : !closing && (intent === 'open_long' ? draft.side !== 'buy' || positionQty < 0 : draft.side !== 'sell' || positionQty > 0) ? 'Close the opposite position before opening a new direction.'
+    : intent === 'open_short' && account.shortingEnabled !== true ? 'Short selling is not enabled for this account.'
     : !['market', 'limit', 'stop'].includes(draft.type) ? 'Choose a market, limit or stop order.'
     : !['day', 'gtc'].includes(draft.timeInForce) || typeof draft.extendedHours !== 'boolean' ? 'Choose an order duration and permitted trading sessions.'
     : executionRulesError(request) ?? stopError
       ?? (!price || !Number.isFinite(price) || price <= 0 ? 'A valid order price is required.'
-        : !Number.isFinite(quantity) || quantity <= 0 || quantity > (draft.side === 'sell' && quantity === positionQty ? 1e9 : 100_000)
-          || !(Number.isInteger(quantity) || draft.side === 'sell' && quantity === positionQty) ? 'Use whole shares or sell the full fractional remainder.'
-          : draft.side === 'buy' ? estimatedValue > availableCapital ? 'Insufficient available capital after Paca reservations.' : null
-            : quantity > positionQty ? 'Insufficient confirmed long inventory.' : null);
+        : !Number.isFinite(quantity) || quantity <= 0 || quantity > (closing && quantity === Math.abs(positionQty) ? 1e9 : 100_000)
+          || !(Number.isInteger(quantity) || closing && quantity === Math.abs(positionQty)) ? 'Use whole shares or close the full fractional remainder.'
+          : !closing && estimatedValue > availableCapital ? 'Insufficient available capital after Paca reservations.' : null);
   return { request, estimatedValue, positionQty, positionAfter: positionQty + (draft.side === 'buy' ? quantity : -quantity),
     availableCapital, confirmationReasons, error };
 }
 
-/** Reconcile the manual entry and its broker-held stop without adopting Robot ownership. */
+/** Reconcile the manual entry and its broker-held stop. */
 export function observeManualOrder(request: OrderRequest, previous: Order | null, next: Order): Order {
   if (next.type !== request.type || request.type === 'limit' && next.limitPrice !== request.limitPrice
     || (request.type === 'stop' || request.stopLoss) && next.timeInForce !== request.timeInForce
@@ -94,10 +100,4 @@ export function manualReviewKey(preview: ManualPreview): string {
   // A market order authorizes a variable fill price; a moving estimate alone must
   // not cause another confirmation unless it crosses a consequential threshold.
   return JSON.stringify([preview.request, preview.positionQty, preview.confirmationReasons]);
-}
-
-export class ManualReviewRequired extends Error {
-  constructor(readonly preview: ManualPreview) {
-    super('Review the current order details before submitting.');
-  }
 }

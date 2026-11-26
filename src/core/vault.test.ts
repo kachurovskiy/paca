@@ -26,7 +26,7 @@ describe('password vault', () => {
     const raw = storage(), password = 'correct horse private password';
     const created = await Vault.unlock(password, true);
     await created.set('credentials', { keyId: 'sensitive-key', secretKey: 'sensitive-secret' });
-    await created.set('watchlist', ['PRIVATE']); await created.set('scanner', { enabled: false });
+    await created.set('watchlist', ['PRIVATE']); await created.set('workspace', { enabled: false });
     const persisted = JSON.stringify([...raw]);
     for (const secret of [password, 'sensitive-key', 'sensitive-secret', 'PRIVATE']) expect(persisted).not.toContain(secret);
     await expect(Vault.unlock('wrong password')).rejects.toThrow('password');
@@ -34,7 +34,7 @@ describe('password vault', () => {
     const reopened = await Vault.unlock(password);
     expect(reopened.databaseName).toBe(created.databaseName);
     expect(reopened.get('credentials')).toEqual(created.get('credentials'));
-    expect(reopened.get('watchlist')).toEqual(['PRIVATE']); expect(reopened.get('scanner')).toEqual({ enabled: false });
+    expect(reopened.get('watchlist')).toEqual(['PRIVATE']); expect(reopened.get('workspace')).toEqual({ enabled: false });
     await Promise.all([reopened.set('credentials', { secretKey: 'replacement' }), reopened.set('credentials', undefined)]);
     expect((await Vault.unlock(password)).get('credentials')).toBeUndefined();
   });

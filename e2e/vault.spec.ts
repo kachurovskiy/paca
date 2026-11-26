@@ -14,8 +14,8 @@ for (const standalone of [false, true]) {
     expect(await page.evaluate(() => localStorage.getItem('paca.vault.1'))).toBeNull();
     await unlock(page); await broker.connected(page);
     await page.getByLabel('Add ticker').fill('STEADY'); await page.getByRole('button', { name: 'Add symbol' }).click();
-    await page.getByRole('button', { name: 'Buy SPY', exact: true }).click();
-    await expect(page.locator('.order-ticket')).toContainText('Order acknowledged');
+    await page.getByRole('button', { name: /Buy \/ Long/ }).click();
+    await expect(page.locator('.trade-feedback')).toContainText('SPY: Buy 1');
     const records = await stored(page, 'manualCommands'); expect(records).toHaveLength(1);
     const disk = JSON.stringify(await rawStored(page, 'manualCommands')) + await page.evaluate(() => JSON.stringify({ ...localStorage, ...sessionStorage }));
     for (const secret of [PASSWORD, 'synthetic-key', 'synthetic-secret', broker.accountId, 'STEADY', 'SPY']) expect(disk).not.toContain(secret);
@@ -28,7 +28,7 @@ for (const standalone of [false, true]) {
     expect(broker.requests).toHaveLength(requests); expect(broker.socketUrls).toHaveLength(sockets);
     await expect(page.getByRole('navigation')).toHaveCount(0);
     await unlock(page); await broker.ready(page);
-    await expect(page.getByRole('button', { name: 'Show STEADY chart', exact: true })).toBeVisible();
+    await expect(page.locator('.watchlist-items button').filter({ hasText: 'STEADY' })).toBeVisible();
     expect((await stored(page, 'manualCommands'))[0].id).toBe(records[0].id);
     const other = await context.newPage(); await broker.install(other, standalone, true);
     await expect(other.getByRole('heading', { name: 'Unlock your workspace' })).toBeVisible();
@@ -43,14 +43,14 @@ for (const standalone of [false, true]) {
 
 test('tampered encrypted execution records block trading and retain the ciphertext', async ({ page }) => {
   const broker = new BrokerFixture(); await broker.install(page); await broker.connected(page);
-  await page.getByRole('button', { name: 'Buy SPY', exact: true }).click();
-  await expect(page.locator('.order-ticket')).toContainText('Order acknowledged');
+  await page.getByRole('button', { name: /Buy \/ Long/ }).click();
+  await expect(page.locator('.trade-feedback')).toContainText('SPY: Buy 1');
   const [row] = await rawStored(page, 'manualCommands');
   const damaged = { ...row, ciphertext: (row.ciphertext[0] === 'A' ? 'B' : 'A') + row.ciphertext.slice(1) };
   await saveRaw(page, 'manualCommands', damaged);
   await page.reload(); await unlock(page); await broker.ready(page);
   await expect(page.locator('.notice')).toContainText('could not be authenticated');
-  await expect(page.locator('.submit-order')).toBeDisabled();
+  await expect(page.locator('.buy-button')).toBeDisabled();
   expect(await rawStored(page, 'manualCommands')).toEqual([damaged]);
   expect(broker.writes).toHaveLength(1); expect(broker.errors).toEqual([]);
 });

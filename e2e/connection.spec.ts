@@ -5,18 +5,14 @@ for (const standalone of [false, true]) for (const environment of ['paper', 'liv
   test(`${standalone ? 'standalone build' : 'development'} reconnects ${environment} after password unlock on reload and reopening until keys are forgotten`, async ({ page, context }) => {
     const broker = new BrokerFixture(); await broker.install(page, standalone); await broker.connect(page, environment); await broker.ready(page, environment);
     if (environment === 'live') {
-      await page.getByLabel('Arm live manual trading for this session').check();
-      await page.getByRole('link', { name: 'robots', exact: true }).click();
-      await page.getByLabel('Enable live Robot entries for this connection').check();
+      await page.getByLabel('Enable live trading').check();
       await page.getByRole('link', { name: 'terminal', exact: true }).click();
     }
     await page.reload(); await unlock(page); await broker.ready(page, environment);
     await expect(page.getByRole('dialog')).toHaveCount(0);
     if (environment === 'live') {
-      await expect(page.getByLabel('Arm live manual trading for this session')).not.toBeChecked();
-      await expect(page.locator('.submit-order')).toBeDisabled();
-      await page.getByRole('link', { name: 'robots', exact: true }).click();
-      await expect(page.getByLabel('Enable live Robot entries for this connection')).not.toBeChecked();
+      await expect(page.getByLabel('Enable live trading')).not.toBeChecked();
+      await expect(page.locator('.buy-button')).toBeDisabled();
     }
     await page.getByRole('button', { name: 'Disconnect', exact: true }).click();
     await page.getByRole('link', { name: 'history', exact: true }).click();

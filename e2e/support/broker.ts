@@ -1,6 +1,5 @@
 import { expect, type Page, type Route, type WebSocketRoute } from '@playwright/test';
 import { readFile } from 'node:fs/promises';
-import type { Bar } from '../../src/core/types';
 import { VaultCipher, type Sealed } from '../../src/core/vault';
 
 export const PASSWORD = 'synthetic workspace password';
@@ -13,8 +12,6 @@ export async function unlock(page: Page) {
 }
 
 export const OPEN = Date.parse('2026-09-17T13:30:00Z'), MINUTE = 60_000;
-export const watchlistRequest = (url: URL, now: number) => /^\/v2\/stocks\/[^/]+\/bars$/.test(url.pathname)
-  && url.searchParams.get('timeframe') === '5Min' && Math.abs(Date.parse(url.searchParams.get('start') ?? '') - (now - 14 * 24 * 60 * MINUTE)) < MINUTE;
 export const DATES: string[] = [];
 for (let i = 1; DATES.length < 20; i++) {
   const date = new Date(OPEN - i * 86_400_000), iso = date.toISOString().slice(0, 10);
@@ -50,14 +47,7 @@ export class BrokerFixture {
   hideOrders = false;
   deferCancellation = false;
   badHistory = false;
-  badResearch = false;
-  shortResearch = false;
-  sparseOvernightScanner = false;
-  scannerNoBars = new Set<string>();
-  watchlistBars: Record<string, Bar[]> = {};
-  watchlistFailures = new Set<string>();
   quoteTimestamp?: string;
-  delayChart: { symbol: string; release: (() => void) | null } | null = null;
   beforeWrite?: (route: Route) => Promise<void>;
   private sockets = new Map<Page, { socket: WebSocketRoute; subscriptions: Record<string, Set<string>> }>();
   private brokerOrders(): RawOrder[] {
@@ -116,33 +106,13 @@ export class BrokerFixture {
         }
         this.errors.push(`Unexpected write: ${method} ${path}`); return route.abort();
       }
-      if (path === '/v2/account') return json({ id: this.accountId, equity: String(this.equity), last_equity: String(this.equity), cash: String(this.cash), buying_power: String(this.buyingPower), regt_buying_power: String(this.buyingPower), portfolio_value: String(this.equity), daytrade_count: 0, status: 'ACTIVE', trading_blocked: false, created_at: '2026-01-02T14:30:00Z' });
+      if (path === '/v2/account') return json({ id: this.accountId, equity: String(this.equity), last_equity: String(this.equity), cash: String(this.cash), buying_power: String(this.buyingPower), regt_buying_power: String(this.buyingPower), portfolio_value: String(this.equity), daytrade_count: 0, status: 'ACTIVE', trading_blocked: false, shorting_enabled: true, created_at: '2026-01-02T14:30:00Z' });
       if (path === '/v2/clock') return json({ is_open: this.now >= OPEN && this.now < OPEN + 390 * MINUTE, timestamp: iso, next_open: new Date(OPEN + 86_400_000).toISOString(), next_close: new Date(OPEN + 390 * MINUTE).toISOString() });
-      if (path === '/v2/calendar') return json([...DATES, this.sparseOvernightScanner ? '2026-09-21' : '2026-09-17'].filter(date => date >= (query.get('start') ?? '') && date <= (query.get('end') ?? '9999')).map(date => ({ date, open: '09:30', close: '16:00' })));
-      if (path === '/v2/assets') return json(['STEADY', 'SPY', 'QQQ'].map(symbol => ({ id: `${symbol}-fixture`, symbol, name: `${symbol} fixture`, class: 'us_equity', exchange: 'NASDAQ', status: 'active', tradable: true, attributes: ['overnight_tradable'] })));
-      if (path === '/v1beta1/screener/stocks/most-actives') return json({ last_updated: iso, most_actives: [] });
-      if (path === '/v1beta1/screener/stocks/movers') return json({ last_updated: iso, gainers: [], losers: [] });
-      if (path === '/v1/corporate-actions') return json({ corporate_actions: {}, next_page_token: null });
+      if (path === '/v2/calendar') return json([...DATES, '2026-09-17'].filter(date => date >= (query.get('start') ?? '') && date <= (query.get('end') ?? '9999')).map(date => ({ date, open: '09:30', close: '16:00' })));
+      if (path.startsWith('/v2/assets/')) return json({ symbol: decodeURIComponent(path.split('/').at(-1)!), status: 'active', tradable: true, shortable: true, easy_to_borrow: true, attributes: ['overnight_tradable'] });
       if (path === '/v2/stocks/snapshots') return json(Object.fromEntries((query.get('symbols') ?? '').split(',').map(symbol => [symbol, { latestTrade: { p: this.tradePrice, t: this.quoteTimestamp ?? iso }, latestQuote: { bp: this.bid, ap: this.ask, bs: 10, as: 10, t: this.quoteTimestamp ?? iso }, prevDailyBar: { c: 110 }, dailyBar: { o: 100, h: 102, l: 99, c: 101.2, v: 3_900_000 } }])));
-      if (path === '/v2/stocks/bars') {
-        if (this.badResearch) return json({ message: 'Synthetic history unavailable' }, 403);
-        const start = Date.parse(query.get('start')!), end = Date.parse(query.get('end')!), daily = query.get('timeframe') === '1Day', step = query.get('timeframe') === '5Min' ? 5 : 1;
-        const currentDate = this.sparseOvernightScanner ? '2026-09-21' : '2026-09-17';
-        const overnight = this.sparseOvernightScanner && query.get('feed') === 'boats';
-        const rows = daily ? DATES.map(date => ({ ...bar(Date.parse(`${date}T13:30:00Z`), 0), v: 3_900_000 }))
-          : [...DATES, currentDate].flatMap(date => Array.from({ length: (overnight ? 480 : 390) / step }, (_, i) => bar(Date.parse(`${date}T${overnight ? '00:00' : '13:30'}:00Z`), i, date === currentDate, step))
-            .filter((_, i) => !overnight || i % 5 !== 1));
-        const selected = rows.filter(row => Date.parse(row.t) >= start && Date.parse(row.t) <= end
-          && !(this.shortResearch && step === 5 && Date.parse(row.t) < OPEN - 86_400_000));
-        const offset = Number(query.get('page_token') || 0), limit = 3000;
-        return json({ bars: Object.fromEntries((query.get('symbols') ?? '').split(',').map(symbol => [symbol, !daily && this.scannerNoBars.has(symbol) ? [] : selected.slice(offset, offset + limit)])), next_page_token: offset + limit < selected.length ? String(offset + limit) : null });
-      }
       if (/^\/v2\/stocks\/[^/]+\/bars$/.test(path)) {
         const symbol = path.split('/')[3];
-        const watchlist = watchlistRequest(url, this.now);
-        if (watchlist && this.watchlistFailures.has(symbol)) return json({ message: 'History unavailable' }, 403);
-        if (watchlist && this.watchlistBars[symbol]) return json({ bars: this.watchlistBars[symbol].filter(bar => Date.parse(bar.t) >= Date.parse(query.get('start')!)), next_page_token: null });
-        if (!watchlist && this.delayChart?.symbol === symbol) await new Promise<void>(resolve => { this.delayChart!.release = resolve; });
         const price = symbol === 'QQQ' ? 222 : 111;
         return json({ bars: Array.from({ length: 12 }, (_, i) => ({ ...bar(OPEN, i, true, 5), o: price - .1, c: price, h: price + .1, l: price - .2 })), next_page_token: null });
       }
@@ -193,13 +163,10 @@ export class BrokerFixture {
   }
   quote(page: Page) {
     const connection = this.sockets.get(page); if (!connection) return;
-    const open = this.sparseOvernightScanner ? Date.parse('2026-09-21T00:00:00Z') : OPEN;
-    const iso = this.quoteTimestamp ?? new Date(this.now).toISOString(), index = Math.floor((this.now - open) / MINUTE) - 1;
+    const iso = this.quoteTimestamp ?? new Date(this.now).toISOString();
     const frames = [
       ...[...connection.subscriptions.quotes].map(symbol => ({ T: 'q', S: symbol, bp: this.bid, ap: this.ask, bs: 10, as: 10, t: iso })),
       ...[...connection.subscriptions.trades].map(symbol => ({ T: 't', S: symbol, p: this.tradePrice, s: 100, t: iso })),
-      ...[...connection.subscriptions.bars].filter(symbol => !this.scannerNoBars.has(symbol) && (!this.sparseOvernightScanner || index % 5 !== 1))
-        .map(symbol => ({ T: 'b', S: symbol, ...bar(open, index, true) })),
     ];
     if (frames.length) connection.socket.send(JSON.stringify(frames));
   }
@@ -210,7 +177,7 @@ export class BrokerFixture {
     // Native mocked fetch and socket delivery need a task turn after virtual timers.
     await page.waitForTimeout(10);
   }
-  async ready(page: Page, environment = 'paper') { await expect(page.locator('.mode-badge')).toHaveText(environment === 'live' ? 'Live' : 'Paper'); await expect(page.locator('.stats-grid')).toContainText('ready'); }
+  async ready(page: Page, environment = 'paper') { await expect(page.locator('.app-header .mode-badge')).toHaveText(environment === 'live' ? 'Live' : 'Paper'); await expect(page.locator('.stats-grid')).toContainText('ready'); }
   async connected(page: Page) { await this.connect(page); await this.ready(page); }
 }
 

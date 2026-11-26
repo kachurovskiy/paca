@@ -1,6 +1,7 @@
 import type { TradeActivity } from '../core/types';
 
 export interface HistoryTrade {
+  side?: 'long' | 'short';
   id: string;
   symbol: string;
   /** Earliest contributing buy order; simultaneous orders may share a trade. */
@@ -17,6 +18,19 @@ export interface HistoryTrade {
   openCostBasis: number;
   realizedCostBasis: number;
   realizedPl: number;
+}
+
+/** A complete fill history can identify shorts: apply the same FIFO engine with sides inverted. */
+export function reconstructDirectionalTrades(activities: readonly TradeActivity[]): ReconstructedTradeHistory {
+  const longs = reconstructTrades(activities);
+  const shorts = reconstructTrades(activities.map(fill => ({ ...fill, side: fill.side === 'buy' ? 'sell' : 'buy' })));
+  return {
+    trades: [...longs.trades.map(trade => ({ ...trade, side: 'long' as const })),
+      ...shorts.trades.map(trade => ({ ...trade, id: `short:${trade.id}`, side: 'short' as const, realizedPl: -trade.realizedPl }))]
+      .sort((a,b) => compareTimes(b.lastActivityAt,a.lastActivityAt) || compareText(a.id,b.id)),
+    realizedExits: [...longs.realizedExits,...shorts.realizedExits.map(exit => ({ ...exit, tradeId: `short:${exit.tradeId}`, realizedPl: -exit.realizedPl }))],
+    unmatchedSellQty: 0, unmatchedSellCount: 0, excludedOptionCount: longs.excludedOptionCount,
+  };
 }
 
 /** The matched long portion of one sell fill, grouped by its assembled trade. */

@@ -47,10 +47,9 @@ describe('checked production architecture', () => {
     const forbidden = (from: string, to: string): boolean => {
       if (!from.startsWith('src/ui/') && from !== 'src/main.ts' && to.startsWith('src/ui/')) return true;
       if (from.startsWith('src/core/') && !to.startsWith('src/core/')) return true;
-      if (/^src\/(scanner|robots|market|portfolio)\//.test(from) && /^src\/broker\/(alpaca|market-data|stream|http|connection)\.ts$/.test(to)) return true;
-      if (/^src\/(scanner|robots|market)\//.test(from) && to.startsWith('src/trading/')) return true;
+      if (/^src\/(charting|market|portfolio)\//.test(from) && /^src\/broker\/(alpaca|stream|http|connection)\.ts$/.test(to)) return true;
+      if (/^src\/(charting|market)\//.test(from) && to.startsWith('src/trading/')) return true;
       if (from.startsWith('src/portfolio/') && to.startsWith('src/trading/') && to !== 'src/trading/records.ts') return true;
-      if (from.startsWith('src/trading/') && /^src\/robots\/(service|documents|research\/)/.test(to)) return true;
       if (from.startsWith('src/ui/') && /^src\/broker\//.test(to)) return true;
       return false;
     };
@@ -73,8 +72,7 @@ describe('checked production architecture', () => {
     expect(source).not.toMatch(/\bas\s+(?:unknown|AccountReads|DataReads|MarketReads)|\bPick</);
   });
   it('keeps numerical kernels free of ambient time, storage, DOM and network', () => {
-    const kernels = files.filter(file => /^src\/robots\/(math|templates)\//.test(file)
-      || /^src\/scanner\/(engine|state)\.ts$/.test(file) || file === 'src/portfolio/accounting.ts' || file === 'src/market/indicators.ts');
+    const kernels = files.filter(file => file === 'src/charting/indicators.ts' || file === 'src/portfolio/trades.ts');
     const violations: string[] = [];
     for (const file of kernels) {
       const source = fs.readFileSync(file, 'utf8');

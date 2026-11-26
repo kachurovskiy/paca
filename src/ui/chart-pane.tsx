@@ -1,0 +1,209 @@
+import { useEffect, useLayoutEffect, useMemo, useRef, useState } from 'preact/hooks';
+import { createChart, CandlestickSeries, BarSeries, LineSeries, AreaSeries, BaselineSeries, HistogramSeries, ColorType, CrosshairMode, PriceScaleMode, LineStyle, LineType,
+  type IChartApi, type ISeriesApi, type SeriesType, type UTCTimestamp, type Time, type IPriceLine } from 'lightweight-charts';
+import type { Session } from '../app/session';
+import { candles, liveCandle, regularBar, exchangeCalendarBars } from '../charting/data';
+import { INDICATORS, PALETTE, heikinAshi, indicatorLabel } from '../charting/indicators';
+import type { Candle, IndicatorInstance } from '../charting/types';
+import { BandFill, DrawingLayer } from '../charting/primitives';
+import { INTERVALS, type ChartConfig, type ChartPoint, type Drawing, type DrawingTool } from '../charting/workspace';
+import { money, useFeature } from './hooks';
+
+type CrosshairListener = (source: string, time: number | null) => void;
+export class ChartLink {
+  private listeners=new Set<CrosshairListener>(); private publishing=false;
+  subscribe(listener: CrosshairListener) { this.listeners.add(listener); return () => this.listeners.delete(listener); }
+  move(source: string, time: number | null) { if(this.publishing) return; this.publishing=true; try { this.listeners.forEach(l=>l(source,time)); } finally {this.publishing=false;} }
+}
+const up='#26b99a',down='#ed6478',blue='#73a5ff';
+type ChartRuntime = { chart: IChartApi; main: ISeriesApi<SeriesType>; indicators: ISeriesApi<SeriesType>[]; studyKey?: string; studies: Map<string,{series:ISeriesApi<SeriesType>[];fills:BandFill[]}>; lines: IPriceLine[]; layer: DrawingLayer; compare?: ISeriesApi<'Line'>; compareSymbol?: string };
+const timestamp=(time:number)=>time as UTCTimestamp;
+
+export function ChartPane({ session, config, active, maximized, tool, magnet, link, syncCrosshair, change, activate, maximize, indicators, replayChanged }: {
+  session: Session; config: ChartConfig; active: boolean; maximized: boolean; tool: DrawingTool; magnet: boolean; link: ChartLink; syncCrosshair: boolean;
+  change: (patch: Partial<ChartConfig>) => void; activate: () => void; maximize: () => void; indicators: () => void; replayChanged: (replaying: boolean) => void;
+}) {
+  const market=useFeature(session.market), portfolio=useFeature(session.portfolio);
+  const host=useRef<HTMLDivElement>(null), runtime=useRef<ChartRuntime>(), current=useRef({config,tool,magnet,change,active,syncCrosshair,activate});
+  current.current={config,tool,magnet,change,active,syncCrosshair,activate};
+  const dataRef=useRef<Candle[]>([]), firstPoint=useRef<ChartPoint>(), drag=useRef<{drawing:Drawing;point:number}>();
+  const [history,setHistory]=useState<Candle[]>([]), [comparison,setComparison]=useState<Candle[]>([]), [error,setError]=useState(''), [loading,setLoading]=useState(true);
+  const [hover,setHover]=useState<Candle>(), [replay,setReplay]=useState<number | null>(null), [playing,setPlaying]=useState(false), [speed,setSpeed]=useState(2), [now,setNow]=useState(Date.now());
+  const [selected,setSelected]=useState<string>(), [note,setNote]=useState(''), [anchor,setAnchor]=useState<ChartPoint>();
+  useEffect(()=>{ const timer=setInterval(()=>setNow(Date.now()),1000); return()=>clearInterval(timer); },[]);
+  useLayoutEffect(()=>{ setReplay(null); setPlaying(false); replayChanged(false); firstPoint.current=undefined; setSelected(undefined); setHover(undefined); },[config.symbol,config.timeframe]);
+  useLayoutEffect(()=>{firstPoint.current=undefined;},[tool]);
+  useEffect(()=>{
+    const controller=new AbortController(); let busy=false;
+    setHistory([]);setComparison([]);setError('');setLoading(true);
+    const load=async()=>{ if(busy)return;busy=true;
+      try {const bars=await session.market.bars(config.symbol,config.timeframe,controller.signal);if(!controller.signal.aborted){setHistory(candles(bars));setError('');}}
+      catch(e){if(!controller.signal.aborted)setError(e instanceof Error?e.message:'Chart history unavailable.');}
+      finally{if(!controller.signal.aborted)setLoading(false);busy=false;}
+    };
+    void load();const timer=setInterval(()=>void load(),30_000);
+    return()=>{controller.abort();clearInterval(timer);};
+  },[session,config.symbol,config.timeframe,market.feed]);
+  useEffect(()=>{
+    setComparison([]);if(!config.compare)return;const controller=new AbortController();
+    const load=()=>session.market.bars(config.compare,config.timeframe,controller.signal).then(b=>{if(!controller.signal.aborted)setComparison(candles(b));}).catch(e=>{if(!controller.signal.aborted)setError(`Compare: ${e instanceof Error?e.message:'data unavailable'}`);});
+    void load();const timer=setInterval(()=>void load(),30_000);
+    return()=>{controller.abort();clearInterval(timer);};
+  },[session,config.compare,config.timeframe,market.feed]);
+  useEffect(()=>{
+    const quote=market.quotes[config.symbol];if(!quote)return;
+    setHistory(previous=>liveCandle(previous,quote,config.timeframe).slice(-10000));
+  },[market.quotes[config.symbol],config.symbol,config.timeframe]);
+  const replayLength=config.extended||INTERVALS.find(t=>t.value===config.timeframe)!.seconds>=86400?history.length:history.filter(b=>regularBar(b.time)).length;
+  const bars=useMemo(()=>{
+    let values=liveCandle(history,market.quotes[config.symbol],config.timeframe);
+    if(!config.extended && INTERVALS.find(t=>t.value===config.timeframe)!.seconds<86400)values=values.filter(b=>regularBar(b.time));
+    return replay===null?values:values.slice(0,replay);
+  },[history,market.quotes[config.symbol],config.timeframe,config.extended,replay]);
+  dataRef.current=bars;
+  useEffect(()=>{
+    if(!playing || replay===null)return;
+    const timer=setInterval(()=>setReplay(value=>{if(value===null)return null;if(value>=replayLength){setPlaying(false);return value;}return value+1;}),1000/speed);
+    return()=>clearInterval(timer);
+  },[playing,replay===null,speed,replayLength]);
+  useEffect(()=>{
+    if(!host.current)return;
+    const chart=createChart(host.current,{autoSize:true,layout:{background:{type:ColorType.Solid,color:'#10151e'},textColor:'#8492a8',fontFamily:'DM Sans Variable, system-ui',fontSize:12,
+      panes:{separatorColor:'#293344',separatorHoverColor:'#4a658c',enableResize:true}},
+      grid:{vertLines:{color:'#1c2431'},horzLines:{color:'#1c2431'}},crosshair:{mode:CrosshairMode.Normal},
+      rightPriceScale:{borderColor:'#293344',minimumWidth:62},timeScale:{borderColor:'#293344',timeVisible:true,secondsVisible:false,rightOffset:5,
+        tickMarkFormatter:(time:Time,type:number)=>new Date(Number(time)*1000).toLocaleString('en-US',{timeZone:'America/New_York',...(type>=3?{hour:'2-digit',minute:'2-digit',hour12:false}:{month:'short',day:'numeric'})})},
+      localization:{locale:'en-US',timeFormatter:(time:Time)=>new Date(Number(time)*1000).toLocaleString('en-US',{timeZone:'America/New_York',month:'short',day:'numeric',hour:'2-digit',minute:'2-digit'})}});
+    let main: ISeriesApi<SeriesType>;
+    const common={priceLineVisible:true,lastValueVisible:true};
+    if(['Candles','Hollow candles','Heikin Ashi'].includes(config.type))main=chart.addSeries(CandlestickSeries,{...common,upColor:config.type==='Hollow candles'?'transparent':up,downColor:down,borderUpColor:up,borderDownColor:down,wickUpColor:up,wickDownColor:down});
+    else if(config.type==='Bars')main=chart.addSeries(BarSeries,{...common,upColor:up,downColor:down});
+    else if(config.type==='Area')main=chart.addSeries(AreaSeries,{...common,lineColor:blue,topColor:'#578fff50',bottomColor:'#578fff02',lineWidth:2});
+    else if(config.type==='Baseline')main=chart.addSeries(BaselineSeries,{...common,baseValue:{type:'price',price:bars[0]?.close??0},topLineColor:up,bottomLineColor:down});
+    else if(config.type==='Columns')main=chart.addSeries(HistogramSeries,{...common,color:blue});
+    else main=chart.addSeries(LineSeries,{...common,color:blue,lineWidth:2,lineType:config.type==='Step line'?LineType.WithSteps:LineType.Simple,pointMarkersVisible:config.type==='Line with markers'});
+    const layer=new DrawingLayer([],[]);main.attachPrimitive(layer);
+    runtime.current={chart,main,layer,indicators:[],studies:new Map(),lines:[]};
+    identity.current='';
+    const pointAt=(x:number,y:number):ChartPoint|undefined=>{
+      const time=chart.timeScale().coordinateToTime(x),price=main.coordinateToPrice(y);if(typeof time!=='number'||price===null)return;
+      const bar=dataRef.current.reduce<Candle|undefined>((nearest,b)=>!nearest||Math.abs(b.time-time)<Math.abs(nearest.time-time)?b:nearest,undefined);if(!bar)return;
+      const value=current.current.magnet?[bar.open,bar.high,bar.low,bar.close].sort((a,b)=>Math.abs(a-price)-Math.abs(b-price))[0]:price;
+      return {time:bar.time,price:value};
+    };
+    chart.subscribeCrosshairMove(param=>{
+      const b=typeof param.time==='number'?dataRef.current.find(b=>b.time===param.time):undefined;setHover(b);
+      if(current.current.syncCrosshair && param.sourceEvent)link.move(config.id,typeof param.time==='number'?param.time:null);
+    });
+    const unwatch=link.subscribe((id,time)=>{if(id===config.id||!current.current.syncCrosshair)return;if(time===null){chart.clearCrosshairPosition();return;}
+      const b=dataRef.current.find(b=>b.time===time);if(b)chart.setCrosshairPosition(b.close,timestamp(b.time),main);else chart.clearCrosshairPosition();
+    });
+    const finish=(points:ChartPoint[])=>{
+      const c=current.current;
+      c.change({drawings:[...c.config.drawings,{id:crypto.randomUUID(),symbol:c.config.symbol,tool:c.tool,points,color:'#e7b763'}].slice(-100)});
+      firstPoint.current=undefined;
+    };
+    const element=host.current;
+    const coordinates=(event:PointerEvent)=>{const rect=element.getBoundingClientRect();return {x:event.clientX-rect.left-chart.priceScale('left').width(),y:event.clientY-rect.top};};
+    const downEvent=(event:PointerEvent)=>{
+      if(event.button!==0)return;
+      const {x,y}=coordinates(event),c=current.current;
+      if(c.tool!=='Cursor'){
+        const size=chart.paneSize(0);if(x<0||x>size.width||y<0||y>size.height)return;
+        const point=pointAt(x,y);if(!point)return;
+        // Native pointer events retain rapid second clicks that the chart's double-click detector suppresses.
+        c.activate();event.stopImmediatePropagation();event.preventDefault();
+        if(c.tool==='Text'){setAnchor(point);setNote('');}
+        else if(['Horizontal','Vertical','Anchored VWAP'].includes(c.tool))finish([point]);
+        else if(firstPoint.current)finish([firstPoint.current,point]);else firstPoint.current=point;
+        return;
+      }
+      for(const drawing of [...current.current.config.drawings].reverse().filter(d=>d.symbol===current.current.config.symbol))for(let i=0;i<drawing.points.length;i++){
+        const p=drawing.points[i],px=chart.timeScale().timeToCoordinate(timestamp(p.time)),py=main.priceToCoordinate(p.price);
+        if(px!==null&&py!==null&&Math.hypot(px-x,py-y)<12){drag.current={drawing,point:i};setSelected(drawing.id);element.setPointerCapture(event.pointerId);event.stopImmediatePropagation();event.preventDefault();return;}
+      }
+      setSelected(undefined);
+    };
+    const moveEvent=(event:PointerEvent)=>{const d=drag.current;if(!d)return;const {x,y}=coordinates(event),point=pointAt(x,y);if(!point)return;
+      const next={...d.drawing,points:d.drawing.points.map((p,i)=>i===d.point?point:p)};drag.current={...d,drawing:next};
+      current.current.change({drawings:current.current.config.drawings.map(v=>v.id===next.id?next:v)});event.stopImmediatePropagation();
+    };
+    const upEvent=(event:PointerEvent)=>{if(!drag.current)return;drag.current=undefined;event.stopImmediatePropagation();if(element.hasPointerCapture(event.pointerId))element.releasePointerCapture(event.pointerId);};
+    element.addEventListener('pointerdown',downEvent,true);element.addEventListener('pointermove',moveEvent,true);element.addEventListener('pointerup',upEvent,true);
+    return()=>{unwatch();element.removeEventListener('pointerdown',downEvent,true);element.removeEventListener('pointermove',moveEvent,true);element.removeEventListener('pointerup',upEvent,true);chart.remove();runtime.current=undefined;};
+  },[session,config.id,config.type]);
+  const identity=useRef('');
+  useEffect(()=>{
+    const r=runtime.current;if(!r)return;
+    const prior=r.chart.timeScale().getVisibleLogicalRange();
+    const follow=r.chart.timeScale().scrollPosition()>=0;
+    const values=config.type==='Heikin Ashi'?heikinAshi(bars):bars;
+    const ohlc=['Candles','Hollow candles','Heikin Ashi','Bars'].includes(config.type);
+    r.main.setData(values.map(b=>ohlc?{time:timestamp(b.time),open:b.open,high:b.high,low:b.low,close:b.close}:{time:timestamp(b.time),value:b.close,color:b.close>=b.open?up:down}));
+    if(config.type==='Baseline'&&values.length)r.main.applyOptions({baseValue:{type:'price',price:values[0].close}});
+    r.chart.priceScale('right').applyOptions({mode:config.scale==='log'?PriceScaleMode.Logarithmic:config.scale==='percent'?PriceScaleMode.Percentage:PriceScaleMode.Normal});
+    const studyKey=JSON.stringify(config.indicators),rebuild=r.studyKey!==studyKey;
+    if(rebuild){for(const s of r.indicators)r.chart.removeSeries(s);r.indicators=[];r.studies.clear();r.studyKey=studyKey;}
+    // Keep series and pane sizes stable between quote updates.
+    let pane=1;
+    for(const instance of config.indicators.filter(i=>!i.hidden)){
+      const def=INDICATORS[instance.type];if(!def)continue;
+      const calculationBars=['vwap','vwapbands','pivots'].includes(instance.type)?exchangeCalendarBars(bars):bars;
+      const output=def.calc(calculationBars,instance.params,{tfSec:INTERVALS.find(t=>t.value===config.timeframe)!.seconds});
+      const paneIndex=def.overlay||def.scale==='volume'?0:pane++;
+      let first:ISeriesApi<SeriesType>|undefined;
+      const study=r.studies.get(instance.id)??{series:[],fills:[]};r.studies.set(instance.id,study);
+      for(const [plotIndex,plot] of def.plots.entries()){
+        const opts={color:instance.colors?.[plot.key]??(plot.color==='auto'?PALETTE[config.indicators.indexOf(instance)%PALETTE.length]:plot.color)??blue,title:'',priceLineVisible:false,lastValueVisible:false,
+          priceScaleId:def.scale==='volume'?`volume-${instance.id}`:'right',priceFormat:{type:def.format==='volume'?'volume' as const:'price' as const,precision:def.precision??2,minMove:10**-(def.precision??2)}};
+        const s:ISeriesApi<SeriesType>=study.series[plotIndex]??(plot.type==='histogram'?r.chart.addSeries(HistogramSeries,opts,paneIndex):r.chart.addSeries(LineSeries,{...opts,
+          lineWidth:(plot.width===1?1:2),lineType:plot.type==='step'?LineType.WithSteps:LineType.Simple,lineVisible:plot.type!=='dots',pointMarkersVisible:plot.type==='dots',pointMarkersRadius:2},paneIndex));
+        s.setData(bars.map((b,i)=>Number.isFinite(output[plot.key]?.[i])?{time:timestamp(b.time),value:output[plot.key][i],...(plot.colorFn?{color:instance.colors?.[plot.key]??plot.colorFn(i,output,bars)}:{})}:{time:timestamp(b.time)}));
+        if(rebuild){if(def.scale==='volume')s.priceScale().applyOptions({scaleMargins:{top:.83,bottom:0}});r.indicators.push(s);study.series.push(s);}first??=s;
+      }
+      if(first){
+        if(rebuild)for(const level of def.levels??[])first.createPriceLine({price:level,color:'#71809688',lineStyle:LineStyle.Dashed,lineWidth:1,axisLabelVisible:false});
+        for(const [fillIndex,fill] of (def.fills??[]).entries()){const array=(key:string)=>fill.consts?.[key]!==undefined?bars.map(()=>fill.consts![key]):output[key];
+          const arrays={a:array(fill.from),b:array(fill.to),times:bars.map(b=>b.time)};
+          if(rebuild){const primitive=new BandFill(arrays,fill);first.attachPrimitive(primitive);study.fills.push(primitive);}else study.fills[fillIndex].update(arrays);}
+      }
+    }
+    if(rebuild){for(let i=r.chart.panes().length-1;i>=pane;i--)if(r.chart.panes()[i].getSeries().length===0)r.chart.removePane(i);
+      r.chart.panes().forEach((p,i)=>p.setStretchFactor(i===0?4:1));}
+    r.layer.update(config.drawings.filter(d=>d.symbol===config.symbol),bars);
+    if(r.compare && config.compare!==r.compareSymbol){r.chart.removeSeries(r.compare);r.compare=undefined;}
+    if(config.compare && comparison.length){r.compare??=r.chart.addSeries(LineSeries,{color:'#e7b763',lineWidth:2,title:config.compare,priceScaleId:'left',priceLineVisible:false});r.compareSymbol=config.compare;
+      r.compare.setData(liveCandle(comparison,market.quotes[config.compare],config.timeframe).filter(b=>(config.extended||INTERVALS.find(t=>t.value===config.timeframe)!.seconds>=86400||regularBar(b.time))&&(!bars.length||b.time<=bars.at(-1)!.time)).map(b=>({time:timestamp(b.time),value:b.close})));
+      r.chart.applyOptions({leftPriceScale:{mode:PriceScaleMode.Percentage,visible:true}});
+    }else r.chart.applyOptions({leftPriceScale:{visible:false}});
+    const key=`${config.symbol}:${config.timeframe}:${config.type}`;
+    if(bars.length&&identity.current!==key){r.chart.timeScale().setVisibleLogicalRange({from:Math.max(0,bars.length-100),to:bars.length+4});identity.current=key;}
+    else if(follow)r.chart.timeScale().scrollToRealTime();else if(prior)r.chart.timeScale().setVisibleLogicalRange(prior);
+  },[bars,config.type,config.scale,config.indicators,config.drawings,comparison,config.compare,market.quotes[config.compare]]);
+  useEffect(()=>{
+    const r=runtime.current;if(!r)return;for(const l of r.lines)r.main.removePriceLine(l);r.lines=[];
+    if(replay!==null)return;
+    const position=portfolio.positions.find(p=>p.symbol===config.symbol);
+    if(position)r.lines.push(r.main.createPriceLine({price:position.avgEntryPrice,color:position.side==='long'?up:down,lineStyle:LineStyle.Dashed,lineWidth:1,axisLabelVisible:true,title:`${position.side.toUpperCase()} ${Math.abs(position.qty)}`}));
+    for(const order of portfolio.orders.filter(o=>o.symbol===config.symbol&&!['filled','canceled','expired','rejected','replaced'].includes(o.status))){const price=order.limitPrice??order.stopPrice;if(price)r.lines.push(r.main.createPriceLine({price,color:'#e7b763',lineStyle:LineStyle.Dotted,lineWidth:1,axisLabelVisible:true,title:`${order.side.toUpperCase()} ${order.qty??''}`}));}
+  },[portfolio.positions,portfolio.orders,replay,config.symbol,config.type]);
+  const last=hover??bars.at(-1), seconds=INTERVALS.find(t=>t.value===config.timeframe)!.seconds;
+  const remaining=last?Math.ceil(last.time+seconds-now/1000):0;
+  const saveImage=()=>{try{const canvas=runtime.current?.chart.takeScreenshot(true);if(!canvas)return;const link=document.createElement('a');link.download=`paca-${config.symbol}-${config.timeframe}.png`;link.href=canvas.toDataURL('image/png');link.click();}catch(e){setError(`PNG export: ${e instanceof Error?e.message:'unavailable'}`);}};
+  const toggle=(instance:IndicatorInstance)=>change({indicators:config.indicators.map(i=>i.id===instance.id?{...i,hidden:!i.hidden}:i)});
+  return <section class={`chart-pane ${active?'active':''}`} aria-label={`${config.symbol} chart`} data-chart-id={config.id} onPointerDown={activate}>
+    <div class="chart-heading"><button class="chart-symbol" onClick={activate}>{config.symbol}</button><span>{INTERVALS.find(t=>t.value===config.timeframe)?.label}</span><span class="chart-source">{market.feed.toUpperCase()}</span>
+      <div class="chart-actions"><button title="Indicators" aria-label={`Indicators for ${config.symbol}`} onClick={indicators}>ƒx</button><button title="Save chart as PNG" aria-label={`Save ${config.symbol} chart`} onClick={saveImage}>PNG</button><button title="Maximize chart" aria-label={maximized?'Restore charts':`Maximize ${config.symbol}`} onClick={maximize}>{maximized?'⊡':'⛶'}</button></div></div>
+    <div class="chart-ohlc">{last?<><span>O <b>{last.open.toFixed(2)}</b></span><span>H <b>{last.high.toFixed(2)}</b></span><span>L <b>{last.low.toFixed(2)}</b></span><span>C <b class={last.close>=last.open?'positive':'negative'}>{last.close.toFixed(2)}</b></span></>:<span>{loading?'Loading candles…':'No candles'}</span>}</div>
+    <div class="indicator-legend">{config.indicators.map(i=><span key={i.id} class={i.hidden?'hidden-indicator':''}><button onClick={()=>toggle(i)} title={i.hidden?'Show indicator':'Hide indicator'}>{indicatorLabel(INDICATORS[i.type],i)}</button><button aria-label={`Remove ${INDICATORS[i.type].short}`} onClick={()=>change({indicators:config.indicators.filter(v=>v.id!==i.id)})}>×</button></span>)}</div>
+    <div class="chart-canvas" ref={host} aria-label={`${config.symbol} interactive price chart`} />
+    {loading&&<div class="chart-overlay" role="status">Loading {config.symbol}…</div>}
+    {error&&<div class="chart-error" role="alert">{error}</div>}
+    {anchor&&<form class="chart-note" onSubmit={e=>{e.preventDefault();change({drawings:[...config.drawings,{id:crypto.randomUUID(),symbol:config.symbol,tool:'Text',points:[anchor],color:'#e7b763',text:note.slice(0,200)}]});setAnchor(undefined);}}><input autoFocus aria-label="Chart note" value={note} maxLength={200} onInput={e=>setNote(e.currentTarget.value)}/><button>Add note</button><button type="button" onClick={()=>setAnchor(undefined)}>Cancel</button></form>}
+    {selected&&<div class="drawing-edit"><span>Drawing selected</span><input type="color" aria-label="Drawing color" value={config.drawings.find(d=>d.id===selected)?.color} onInput={e=>change({drawings:config.drawings.map(d=>d.id===selected?{...d,color:e.currentTarget.value}:d)})}/><button onClick={()=>{change({drawings:config.drawings.filter(d=>d.id!==selected)});setSelected(undefined);}}>Delete</button></div>}
+    <div class="chart-bottom"><button aria-pressed={replay!==null} onClick={()=>{const next=replay===null?Math.max(1,Math.floor(replayLength*.7)):null;setReplay(next);setPlaying(false);replayChanged(next!==null);}} disabled={!replayLength}>{replay===null?'Replay':'Exit replay'}</button>
+      {replay!==null?<><button onClick={()=>setPlaying(!playing)}>{playing?'Pause':'Play'}</button><button aria-label="Next candle" onClick={()=>setReplay(Math.min(replayLength,replay+1))}>Step</button><input aria-label="Replay position" type="range" min="1" max={replayLength} value={replay} onInput={e=>setReplay(Number(e.currentTarget.value))}/><select aria-label="Replay speed" value={speed} onChange={e=>setSpeed(Number(e.currentTarget.value))}>{[.5,1,2,5,10].map(s=><option value={s}>{s}×</option>)}</select><span>{replay}/{replayLength}</span></>
+        :<><span>{config.type==='Heikin Ashi'?'Synthetic OHLC · ':''}{money(market.quotes[config.symbol]?.price)}{remaining>0&&remaining<=seconds&&seconds<86400?` · ${Math.floor(remaining/60)}:${String(remaining%60).padStart(2,'0')}`:''}</span><button onClick={()=>runtime.current?.chart.timeScale().scrollToRealTime()}>Latest</button></>}
+      <span class="chart-timezone">New York</span></div>
+  </section>;
+}

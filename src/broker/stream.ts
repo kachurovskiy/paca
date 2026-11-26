@@ -252,7 +252,7 @@ export class AlpacaStream {
       const reason = typeof frame.code === 'number' ? descriptions[frame.code] : undefined;
       const detail = typeof frame.msg === 'string' ? this.clean(frame.msg) : '';
       if (frame.code === 410 && this.authenticated && this.pendingCommand?.action === 'subscribe' && Array.isArray(this.pendingCommand.statuses) && this.pendingCommand.statuses.length) {
-        // Status access is separately entitled. Retry core scanner channels after removing only the optional request.
+        // Status access is separately entitled. Retry market channels after removing only the optional request.
         for (const [owner, requested] of this.owners) if (requested.statuses.size) {
           requested.statuses.clear(); this.reportStatusCapability(owner, 'unsupported');
         }
@@ -261,7 +261,7 @@ export class AlpacaStream {
         return;
       }
       if ((frame.code === 405 || frame.code === 410) && this.owners.size && this.authenticated) {
-        const message = this.clean(`${reason || 'Scanner subscriptions unavailable.'}${detail ? ` ${detail}` : ''}`);
+        const message = this.clean(`${reason || 'Market subscriptions unavailable.'}${detail ? ` ${detail}` : ''}`);
         const owners = [...this.owners.keys()];
         this.owners.clear();
         this.waitingForSubscription = false;

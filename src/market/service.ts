@@ -1,15 +1,9 @@
-import { fullTradingSession, FULL_SESSION_CALENDAR } from '../core/exchange-session';
-import type { DataReads, MarketReads, MarketStream } from '../broker/reads';
-import { MarketDataUnavailableError } from '../core/market-data';
+import type { MarketReads, MarketStream } from '../broker/reads';
 import type { StockFeed } from '../core/stream';
 import type { Bar, Quote, Timeframe } from '../core/types';
-import type { RobotProposal, RobotSession } from '../robots/domain';
-import { templates } from '../robots/templates/registry';
-import { freshQuote, type ExecutionQuote } from '../core/quote';
-import { RobotData } from './robot-data';
+import { type ExecutionQuote } from '../core/quote';
 import { ChartHistory } from './chart-history';
 import { isOvernightTime } from '../core/trading-session';
-import { WATCHLIST_LOOKBACK_MS } from './watchlist-history';
 
 export interface MarketModel { quotes: Readonly<Record<string, Quote>>; status: string; error: string; feed: StockFeed }
 export class Market {
@@ -23,26 +17,21 @@ export class Market {
   private readonly unsubscribe: () => void;
   private readonly displayTimer: ReturnType<typeof setInterval>;
   private readonly pollTimer: ReturnType<typeof setInterval>;
-  private readonly controller = new AbortController();
   private polling = false;
   private dirty = false;
-  private readonly robotData: RobotData;
-  private quoteRequests = new Map<string, Promise<void>>();
   private readonly charts: ChartHistory;
   model: MarketModel;
-  constructor(private readonly reads: MarketReads, private readonly critical: DataReads,
-    private readonly stream: MarketStream, private readonly routeFeed: (feed: StockFeed) => void,
+  constructor(private readonly reads: MarketReads, private readonly stream: MarketStream, private readonly routeFeed: (feed: StockFeed) => void,
     private readonly now: () => number = Date.now) {
     this.model = { quotes: {}, status: 'connecting', error: '', feed: this.expectedFeed() };
     this.charts = new ChartHistory(reads.getBars.bind(reads), now);
-    this.robotData = new RobotData(critical, this.controller.signal, now);
     this.unsubscribe = stream.addListener({
       onStatus: (status, error) => {
         if (this.disposed) return;
         this.authenticated = status === 'ready';
         // Subscription changes keep the authenticated feed and existing observations.
         // Readiness still waits for acknowledgement, and quote/cache ages still expire.
-        if (!this.authenticated && status !== 'subscribing') { this.generation++; this.facts.clear(); this.robotData.clear(); this.quoteRequests.clear(); }
+        if (!this.authenticated && status !== 'subscribing') { this.generation++; this.facts.clear();  }
         this.model = { ...this.model, status, error: ['error', 'disconnected'].includes(status) ? error : '' }; this.publish();
       },
       onTrade: trade => {
@@ -75,7 +64,7 @@ export class Market {
   private syncFeed(): void {
     const feed = this.expectedFeed(); if (this.disposed || feed === this.feed) return;
     this.generation++; this.authenticated = false; this.facts.clear(); this.quotes = {}; this.charts.clear();
-    this.robotData.clear(); this.quoteRequests.clear();
+
     this.model = { quotes: {}, status: 'connecting', error: '', feed }; this.publish(); this.routeFeed(feed);
   }
   private empty(symbol: string): ExecutionQuote { return { symbol, price: null, bid: null, ask: null, tradeAt: null, quoteAt: null, receivedAt: 0, feed: this.feed }; }
@@ -97,14 +86,17 @@ export class Market {
   async refresh(): Promise<void> {
     if (this.disposed || this.polling || !this.symbols.length) return;
     this.polling = true;
+    const generation = this.generation;
     try {
       const values = await this.reads.getSnapshots(this.symbols);
-      if (this.disposed) return;
+      if (this.disposed || generation !== this.generation) return;
       for (const [symbol, quote] of Object.entries(values)) {
+        if (!this.symbols.includes(symbol)) continue;
         const previous = this.quotes[symbol];
         this.quotes[symbol] = previous && Date.parse(previous.timestamp) > Date.parse(quote.timestamp)
           ? { ...quote, price: previous.price, timestamp: previous.timestamp, bid: previous.bid, ask: previous.ask } : quote;
       }
+      if (this.model.status === 'ready') this.model = { ...this.model, error: '' };
       this.dirty = true;
     } catch (error) { if (!this.disposed) { this.model = { ...this.model, error: error instanceof Error ? error.message : 'Quotes unavailable.' }; this.publish(); } }
     finally { this.polling = false; }
@@ -115,59 +107,10 @@ export class Market {
     if (this.disposed || signal.aborted || feed !== this.feed) throw new DOMException('Chart request cancelled.', 'AbortError');
     return bars;
   }
-  async watchlistBars(symbol: string, signal: AbortSignal): Promise<Bar[]> {
-    if (this.disposed || signal.aborted) throw new DOMException('Watchlist request cancelled.', 'AbortError');
-    const bars = await this.reads.getBars(symbol, '5Min', {
-      start: new Date(this.now() - WATCHLIST_LOOKBACK_MS).toISOString(), includeOvernight: true, signal,
-    });
-    if (this.disposed || signal.aborted) throw new DOMException('Watchlist request cancelled.', 'AbortError');
-    return bars;
-  }
-  async snapshot(plan: RobotProposal) {
-    if (!this.ready()) throw new MarketDataUnavailableError('Robots require current real-time market data.');
-    const feed = this.feed, generation = this.generation;
-    const date = plan.session.tradingDate;
-    const capabilities = templates.find(template => template.identity.id === plan.template.id)?.requiredCapabilities ?? [];
-    const [assets, calendar, , bars] = await Promise.all([
-      this.robotData.eligibleAssets(), this.robotData.calendar(date), this.refreshRobotQuote(plan.symbol),
-      capabilities.includes('completed_5min_bars') ? this.robotData.bars(plan.symbol, date, plan.sessionMode === '24x5').catch(() => []) : Promise.resolve([]),
-    ]).catch(error => {
-      if (!this.ready() || generation !== this.generation) throw new MarketDataUnavailableError('Market data feed changed during observation.');
-      throw error;
-    });
-    if (this.disposed) throw new Error('This market session is closed.');
-    if (!this.ready() || feed !== this.feed || generation !== this.generation) throw new MarketDataUnavailableError('Market data feed changed during observation.');
-    const asset = assets.find(asset => asset.symbol === plan.symbol);
-    if (!asset || feed === 'boats' && !asset.overnightTradable) throw new Error('The approved symbol is no longer a tradable US equity.');
-    const regular = calendar.values.find(value => value.date === date), today = regular && (plan.sessionMode === '24x5' ? fullTradingSession(regular) : regular);
-    const session: RobotSession | null = today ? { calendarId: plan.sessionMode === '24x5' ? FULL_SESSION_CALENDAR : 'alpaca-us-equity', tradingDate: today.date, timeZone: 'America/New_York',
-      openAt: new Date(today.open).toISOString(), closeAt: new Date(today.close).toISOString(), calendarAsOf: new Date(calendar.at).toISOString(), provenanceRef: `calendar/${date}` } : null;
-    const quote = this.quote(plan.symbol);
-    return { inputRef: `market-${crypto.randomUUID()}`, symbol: plan.symbol, dataCutoff: new Date(this.now()).toISOString(),
-      session, assetClass: 'us_equity' as const, capabilities,
-      quote: freshQuote(quote, this.now(), 'limit', true) ? { at: new Date(Math.min(quote!.tradeAt!, quote!.quoteAt!)).toISOString(),
-        priceUsd: quote!.price!, bidUsd: quote!.bid, askUsd: quote!.ask } : null, bars };
-  }
-  private async refreshRobotQuote(symbol: string): Promise<void> {
-    if (freshQuote(this.quote(symbol), this.now(), 'limit', true)) return;
-    const pending = this.quoteRequests.get(symbol); if (pending) return pending;
-    const feed = this.feed, generation = this.generation;
-    const request = this.critical.getResearchQuotes([symbol], this.controller.signal).then(values => {
-      if (!this.ready() || feed !== this.feed || generation !== this.generation) throw new MarketDataUnavailableError('Market feed changed during quote observation.');
-      const quote = values[symbol]; if (!quote) return;
-      const prior = this.quote(symbol) ?? this.empty(symbol);
-      const tradeAt = quote.tradeAt ? Date.parse(quote.tradeAt) : null, quoteAt = quote.quoteAt ? Date.parse(quote.quoteAt) : null;
-      this.facts.set(symbol, { ...prior, receivedAt: this.now(), feed,
-        ...(tradeAt !== null && tradeAt >= (prior.tradeAt ?? -Infinity) ? { price: quote.price, tradeAt } : {}),
-        ...(quoteAt !== null && quoteAt >= (prior.quoteAt ?? -Infinity) ? { bid: quote.bid, ask: quote.ask, quoteAt } : {}) });
-    });
-    this.quoteRequests.set(symbol, request);
-    try { await request; } finally { if (this.quoteRequests.get(symbol) === request) this.quoteRequests.delete(symbol); }
-  }
   dispose(): void {
-    this.disposed = true; this.controller.abort(); clearInterval(this.displayTimer); clearInterval(this.pollTimer);
+    this.disposed = true; clearInterval(this.displayTimer); clearInterval(this.pollTimer);
     this.charts.dispose();
-    this.robotData.clear(); this.quoteRequests.clear();
+
     this.unsubscribe(); this.stream.removeOwner('market'); this.listeners.clear(); this.facts.clear();
   }
 }

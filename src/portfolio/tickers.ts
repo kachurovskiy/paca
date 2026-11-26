@@ -27,7 +27,7 @@ export function aggregateTickerHistory(
   trades: readonly HistoryTrade[],
   priceForSymbol: (symbol: string) => number | null | undefined,
 ): TickerSummary[] {
-  const tickers = new Map<string, { summary: TickerSummary; openQty: number }>();
+  const tickers = new Map<string, { summary: TickerSummary; openQty: number; signedQty: number; signedBasis: number }>();
 
   for (const trade of trades) {
     let totals = tickers.get(trade.symbol);
@@ -40,6 +40,7 @@ export function aggregateTickerHistory(
           unrealizedPl: 0, totalPl: 0,
         },
         openQty: 0,
+        signedQty: 0, signedBasis: 0,
       };
       tickers.set(trade.symbol, totals);
     }
@@ -49,6 +50,9 @@ export function aggregateTickerHistory(
     summary.realizedCostBasis += trade.realizedCostBasis;
     summary.openCostBasis += trade.openCostBasis;
     totals.openQty += trade.openQty;
+    const sign = trade.side === 'short' ? -1 : 1;
+    totals.signedQty += trade.openQty * sign;
+    totals.signedBasis += trade.openCostBasis * sign;
 
     if (trade.openQty > 0) {
       summary.openTrades++;
@@ -60,11 +64,11 @@ export function aggregateTickerHistory(
     }
   }
 
-  return [...tickers.values()].map(({ summary, openQty }) => {
+  return [...tickers.values()].map(({ summary, openQty, signedQty, signedBasis }) => {
     const price = openQty > 0 ? priceForSymbol(summary.symbol) : null;
     const unrealizedPl = openQty === 0 ? 0
       : typeof price === 'number' && Number.isFinite(price) && price > 0
-        ? openQty * price - summary.openCostBasis
+        ? signedQty * price - signedBasis
         : null;
     return {
       ...summary,

@@ -1,7 +1,8 @@
 export type Environment = 'paper' | 'live';
-export type Timeframe = '1Min' | '5Min' | '15Min' | '1Hour' | '1Day' | '1Week';
+export type Timeframe = '1Min' | '2Min' | '3Min' | '5Min' | '10Min' | '15Min' | '30Min' | '45Min' | '1Hour' | '2Hour' | '4Hour' | '6Hour' | '1Day' | '1Week' | '1Month';
 export type Period = '1D' | '1W' | '1M' | 'ALL';
-export interface Account { /** Stable non-secret broker ID; missing identity blocks execution. */ id?: string | null; equity: number; lastEquity: number; buyingPower: number; regtBuyingPower?: number | null; cash: number; portfolioValue: number | null; daytradeCount: number | null; tradingBlocked: boolean; createdAt: string | null; }
+export interface Account { /** Stable non-secret broker ID; missing identity blocks execution. */ id?: string | null; equity: number; lastEquity: number; buyingPower: number; regtBuyingPower?: number | null; cash: number; portfolioValue: number | null; daytradeCount: number | null; tradingBlocked: boolean; shortingEnabled?: boolean; createdAt: string | null; }
+export interface Asset { symbol: string; tradable: boolean; shortable: boolean; easyToBorrow: boolean; overnightTradable: boolean }
 export interface Position { symbol: string; qty: number; avgEntryPrice: number; currentPrice: number | null; marketValue: number | null; unrealizedPl: number | null; unrealizedPlpc: number | null; side: 'long' | 'short'; }
 export interface Order { id: string; symbol: string; qty: number | null; filledQty: number | null; side: 'buy' | 'sell'; type: string; status: string; submittedAt: string; filledAvgPrice?: number; limitPrice?: number; stopPrice?: number; timeInForce?: string; orderClass?: string; extendedHours?: boolean; parentOrderId?: string; legs?: Order[]; clientOrderId?: string; filledAt?: string | null; updatedAt?: string | null; }
 export interface TradeActivity { id: string; orderId: string; symbol: string; side: 'buy' | 'sell'; qty: number; price: number; transactionTime: string; type: string; feeUsd?: string | null; }

@@ -1,0 +1,140 @@
+import type { Vault } from '../core/vault';
+import type { Timeframe } from '../core/types';
+import { defaultParams, INDICATORS } from './indicators';
+import type { IndicatorInstance, ParameterValues } from './types';
+
+export const INTERVALS: { value: Timeframe; label: string; seconds: number }[] = [
+  {
+    "value": "1Min",
+    "label": "1m",
+    "seconds": 60
+  },
+  {
+    "value": "2Min",
+    "label": "2m",
+    "seconds": 120
+  },
+  {
+    "value": "3Min",
+    "label": "3m",
+    "seconds": 180
+  },
+  {
+    "value": "5Min",
+    "label": "5m",
+    "seconds": 300
+  },
+  {
+    "value": "10Min",
+    "label": "10m",
+    "seconds": 600
+  },
+  {
+    "value": "15Min",
+    "label": "15m",
+    "seconds": 900
+  },
+  {
+    "value": "30Min",
+    "label": "30m",
+    "seconds": 1800
+  },
+  {
+    "value": "45Min",
+    "label": "45m",
+    "seconds": 2700
+  },
+  {
+    "value": "1Hour",
+    "label": "1h",
+    "seconds": 3600
+  },
+  {
+    "value": "2Hour",
+    "label": "2h",
+    "seconds": 7200
+  },
+  {
+    "value": "4Hour",
+    "label": "4h",
+    "seconds": 14400
+  },
+  {
+    "value": "6Hour",
+    "label": "6h",
+    "seconds": 21600
+  },
+  {
+    "value": "1Day",
+    "label": "1D",
+    "seconds": 86400
+  },
+  {
+    "value": "1Week",
+    "label": "1W",
+    "seconds": 604800
+  },
+  {
+    "value": "1Month",
+    "label": "1M",
+    "seconds": 2592000
+  }
+];
+export const CHART_TYPES = ['Candles', 'Hollow candles', 'Heikin Ashi', 'Bars', 'Line', 'Line with markers', 'Step line', 'Area', 'Baseline', 'Columns'] as const;
+export type ChartType = typeof CHART_TYPES[number];
+export const DRAWING_TOOLS = ['Cursor', 'Horizontal', 'Vertical', 'Trend line', 'Ray', 'Rectangle', 'Fibonacci', 'Measure', 'Long position', 'Short position', 'Anchored VWAP', 'Text'] as const;
+export type DrawingTool = typeof DRAWING_TOOLS[number];
+export interface ChartPoint { time: number; price: number }
+export interface Drawing { id: string; symbol: string; tool: DrawingTool; points: ChartPoint[]; color: string; text?: string }
+export interface PriceAlert { id: string; symbol: string; price: number; direction: 'crossing' | 'up' | 'down'; triggeredAt?: string; createdAt: string }
+export interface ChartConfig { id: string; symbol: string; timeframe: Timeframe; type: ChartType; scale: 'normal' | 'log' | 'percent'; extended: boolean; indicators: IndicatorInstance[]; drawings: Drawing[]; compare: string }
+export interface Workspace { version: 1; count: number; active: string; syncSymbol: boolean; syncTimeframe: boolean; syncCrosshair: boolean; charts: ChartConfig[]; alerts: PriceAlert[]; splits: Record<string,{columns:number[];rows:number[]}> }
+export const validSymbol = (symbol: string) => /^[A-Z][A-Z0-9.-]{0,14}$/.test(symbol);
+export const newIndicator = (type: string): IndicatorInstance => ({ id: crypto.randomUUID(), type, params: defaultParams(type) });
+export function initialWorkspace(symbols: string[]): Workspace {
+  const defaults = [...new Set([...symbols, 'SPY', 'QQQ', 'NVDA', 'AAPL', 'TSLA', 'AMD'])];
+  return { version: 1, count: 4, active: 'chart-1', syncSymbol: false, syncTimeframe: false, syncCrosshair: true, alerts: [], splits: {},
+    charts: Array.from({ length: 6 }, (_, i) => ({ id: `chart-${i+1}`, symbol: defaults[i], timeframe: '5Min', type: 'Candles', scale: 'normal', extended: true, compare: '',
+      indicators: [newIndicator('volume'), newIndicator('vwap')], drawings: [] })) };
+}
+const record = (v: unknown): v is Record<string, unknown> => !!v && typeof v === 'object' && !Array.isArray(v);
+const point = (v: unknown): v is ChartPoint => record(v) && typeof v.time === 'number' && Number.isFinite(v.time) && typeof v.price === 'number' && Number.isFinite(v.price) && v.price > 0;
+export function readWorkspace(vault: Pick<Vault, 'get'>, symbols: string[]): Workspace {
+  const base = initialWorkspace(symbols), saved = vault.get('workspace');
+  if (!record(saved) || saved.version !== 1 || !Array.isArray(saved.charts)) return base;
+  const charts = base.charts.map((chart, i) => {
+    const s: unknown = (saved.charts as unknown[])[i]; if (!record(s)) return chart;
+    const indicators: IndicatorInstance[] = [];
+    if (Array.isArray(s.indicators)) for (const item of s.indicators.slice(0, 12)) {
+      if (!record(item) || typeof item.type !== 'string' || !Object.hasOwn(INDICATORS,item.type)) continue;
+      const def = INDICATORS[item.type], params = defaultParams(item.type), incoming = record(item.params) ? item.params : {};
+      for (const p of def.params) { const v = incoming[p.key];
+        if (p.type === 'select' ? typeof v === 'string' && p.options?.includes(v) : typeof v === 'number' && Number.isFinite(v) && v >= (p.min ?? 1) && v <= (p.max ?? 1000)) params[p.key] = v as number | string;
+      }
+      const colors = record(item.colors) ? Object.fromEntries(Object.entries(item.colors).filter(([,v]) => typeof v === 'string' && /^#[0-9a-f]{6}$/i.test(v))) as Record<string,string> : {};
+      indicators.push({ id: typeof item.id === 'string' ? item.id : crypto.randomUUID(), type: item.type, params: params as ParameterValues, hidden: item.hidden === true, colors });
+    }
+    const drawings: Drawing[] = Array.isArray(s.drawings) ? s.drawings.filter((d): d is Drawing => record(d) && typeof d.id === 'string' && typeof d.symbol === 'string' && validSymbol(d.symbol)
+      && DRAWING_TOOLS.includes(d.tool as DrawingTool) && Array.isArray(d.points) && d.points.length > 0 && d.points.length <= 2 && d.points.every(point) && typeof d.color === 'string' && /^#[0-9a-f]{6}$/i.test(d.color)
+      && (d.text === undefined || typeof d.text === 'string' && d.text.length <= 200)).slice(0,100) : [];
+    return { ...chart, symbol: typeof s.symbol === 'string' && validSymbol(s.symbol) ? s.symbol : chart.symbol,
+      timeframe: INTERVALS.some(t => t.value === s.timeframe) ? s.timeframe as Timeframe : chart.timeframe,
+      type: CHART_TYPES.includes(s.type as ChartType) ? s.type as ChartType : chart.type,
+      scale: ['normal','log','percent'].includes(String(s.scale)) ? s.scale as ChartConfig['scale'] : 'normal' as const,
+      extended: s.extended !== false, compare: typeof s.compare === 'string' && validSymbol(s.compare) ? s.compare : '', indicators, drawings };
+  });
+  const alerts: PriceAlert[] = Array.isArray(saved.alerts) ? saved.alerts.filter((a): a is PriceAlert => record(a) && typeof a.id === 'string' && typeof a.symbol === 'string' && validSymbol(a.symbol)
+    && typeof a.price === 'number' && Number.isFinite(a.price) && a.price > 0 && ['crossing','up','down'].includes(String(a.direction)) && typeof a.createdAt === 'string'
+    && (a.triggeredAt === undefined || typeof a.triggeredAt === 'string')).slice(0,100) : [];
+  const splits: Workspace['splits'] = {};
+  if(record(saved.splits))for(const [key,split] of Object.entries(saved.splits)){
+    const weights=(value:unknown):value is number[]=>Array.isArray(value)&&value.length>0&&value.length<=3&&value.every(n=>typeof n==='number'&&Number.isFinite(n)&&n>=.05&&n<=1)&&Math.abs(value.reduce((sum,n)=>sum+n,0)-1)<.001;
+    if(/^[1-6]$/.test(key)&&record(split)&&weights(split.columns)&&weights(split.rows))splits[key]={columns:split.columns,rows:split.rows};
+  }
+  return { ...base, charts, alerts, splits, count: typeof saved.count === 'number' && Number.isInteger(saved.count) && saved.count >= 1 && saved.count <= 6 ? saved.count : base.count,
+    active: charts.some(c => c.id === saved.active) ? String(saved.active) : base.active, syncSymbol: saved.syncSymbol === true, syncTimeframe: saved.syncTimeframe === true, syncCrosshair: saved.syncCrosshair !== false };
+}
+export function crossed(alert: Pick<PriceAlert,'price'|'direction'>, previous: number, current: number): boolean {
+  const up = previous < alert.price && current >= alert.price, down = previous > alert.price && current <= alert.price;
+  return alert.direction === 'up' ? up : alert.direction === 'down' ? down : up || down;
+}

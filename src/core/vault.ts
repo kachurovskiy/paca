@@ -72,7 +72,7 @@ export class Vault {
       const cipher = await VaultCipher.derive(password, decode(header.salt));
       if (await cipher.open(header.check, HEADER_KEY) !== 'paca-vault-1') throw new Error('Saved password settings are damaged.');
       const vault = new Vault(cipher, raw!, header.salt);
-      for (const name of ['credentials', 'watchlist', 'scanner']) {
+      for (const name of ['credentials', 'watchlist', 'workspace']) {
         const value = localStorage.getItem(PREFIX + name);
         if (value !== null) {
           let sealed: Sealed;

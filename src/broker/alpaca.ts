@@ -11,7 +11,7 @@ const PAPER_URL = 'https://paper-api.alpaca.markets';
 const LIVE_URL = 'https://api.alpaca.markets';
 const DATA_URL = 'https://data.alpaca.markets';
 const MAX_BARS = 400;
-const BAR_LOOKBACK: Record<Timeframe, number> = { '1Min': 5, '5Min': 14, '15Min': 21, '1Hour': 90, '1Day': 600, '1Week': 3000 };
+const BAR_LOOKBACK: Record<Timeframe, number> = { '1Min': 5, '2Min': 7, '3Min': 7, '10Min': 21, '30Min': 45, '45Min': 60, '2Hour': 90, '4Hour': 180, '6Hour': 180, '1Month': 7300, '5Min': 14, '15Min': 21, '1Hour': 90, '1Day': 600, '1Week': 3000 };
 const ACTIVITY_PAGE_SIZE = 100;
 const CASH_TRANSFER_TYPES = ['CSD', 'CSW', 'JNLC', 'ACATC'] as const;
 
@@ -122,7 +122,16 @@ export class AlpacaApi {
       cash: Number(data.cash), portfolioValue: nullableNumeric(data.portfolio_value), daytradeCount: nonnegativeNumeric(data.daytrade_count),
       tradingBlocked: data.trading_blocked === true || data.account_blocked === true || data.trade_suspended_by_user === true || (typeof data.status === 'string' && data.status !== 'ACTIVE'),
       createdAt: this.accountCreatedAt,
+      shortingEnabled: data.shorting_enabled === true,
     };
+  }
+
+  async getAsset(ticker: string) {
+    const data = object(await this.request(`/v2/assets/${encodeURIComponent(symbol(ticker))}`));
+    if (data.symbol !== symbol(ticker) || typeof data.tradable !== 'boolean') throw new Error('Asset eligibility is unavailable.');
+    return { symbol: string(data.symbol), tradable: data.tradable === true && data.status === 'active',
+      shortable: data.shortable === true, easyToBorrow: data.easy_to_borrow === true,
+      overnightTradable: Array.isArray(data.attributes) && data.attributes.includes('overnight_tradable') && !data.attributes.includes('overnight_halted') };
   }
 
   async getPositions(): Promise<Position[]> {
@@ -152,7 +161,7 @@ export class AlpacaApi {
     // hide an order, so fail closed instead of presenting a possibly incomplete pending set.
     if (open.length >= 500) throw new Error('500 or more open orders prevent a complete safety check. Reduce open orders in Alpaca before trading here.');
     // Keep the public list flat for account conflict checks, while retaining legs
-    // on each parent so all Robots can reconcile from the same broker batch.
+    // on each parent for manual reconciliation from the same broker batch.
     const flatten = (values: unknown[]): Order[] => values.flatMap(value => { const order = mapOrder(value); return [order, ...(order.legs ?? [])]; });
     const pending = [...new Map(flatten(open).map(order => [order.id, order])).values()];
     const pendingIds = new Set(pending.map(order => order.id));
@@ -238,7 +247,7 @@ export class AlpacaApi {
     const maxBars = options.extendedHistory ? MAX_CHART_BARS : MAX_BARS;
     const history = (feed: 'sip' | 'boats', end?: string) => this.getBarsForFeed(normalized, timeframe, start, feed, maxBars, end, options.signal);
     const histories = [history('sip')];
-    if ((isOvernightTime(now) || options.includeOvernight) && timeframe !== '1Day' && timeframe !== '1Week') {
+    if ((isOvernightTime(now) || options.includeOvernight) && (timeframe.endsWith('Min') || timeframe.endsWith('Hour'))) {
       histories.push(history('boats', new Date(now).toISOString()));
     }
     const bars = new Map<string, Bar>();

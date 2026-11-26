@@ -1,0 +1,90 @@
+import { expect, test } from '@playwright/test';
+import { INDICATORS } from '../src/charting/indicators';
+import { CHART_TYPES } from '../src/charting/workspace';
+import { BrokerFixture, MINUTE } from './support/broker';
+
+async function chartFixture(page: Parameters<BrokerFixture['install']>[0]) {
+  const broker = new BrokerFixture();
+  page.on('console', message => { if (message.type() === 'error' && /(?:^|\n)(?:Error|TypeError):/.test(message.text())) broker.errors.push(message.text()); });
+  await broker.install(page);
+  await page.route('**/v2/stocks/*/bars?*', route => {
+    const values = Array.from({ length: 600 }, (_, i) => {
+      const o = 100 + i * .005 + Math.sin(i * .19) * 2, c = o + Math.sin(i * .8) * .8;
+      return { t: new Date(broker.now - (600 - i) * 5 * MINUTE).toISOString(), o, c,
+        h: Math.max(o, c) + .5, l: Math.min(o, c) - .5, v: 1000 + i * 7 };
+    });
+    return route.fulfill({ json: { bars: values, next_page_token: null } });
+  });
+  await broker.connected(page);
+  await page.getByRole('button', { name: '1 chart', exact: true }).click();
+  await expect(page.locator('.chart-overlay')).toHaveCount(0);
+  return broker;
+}
+
+const paint = (page: Parameters<BrokerFixture['install']>[0]) => page.evaluate(() => new Promise<void>(resolve => requestAnimationFrame(() => requestAnimationFrame(() => resolve()))));
+
+test('all 100 indicator definitions render without browser errors', async ({ page }) => {
+  test.setTimeout(120_000);
+  const broker = await chartFixture(page);
+  await page.locator('.indicators-trigger').click();
+  while (await page.locator('.active-studies [aria-label^="Remove"]').count()) await page.locator('.active-studies [aria-label^="Remove"]').first().click();
+  for (const def of Object.values(INDICATORS)) {
+    await page.getByLabel('Search indicators').fill(def.name);
+    await page.locator('.indicator-result strong').getByText(def.name, { exact: true }).click();
+    await expect(page.locator('.indicator-legend')).toContainText(def.short);
+    await paint(page);
+    expect(broker.errors, def.name).toEqual([]);
+    await page.locator('.active-studies [aria-label^="Remove"]').click();
+  }
+});
+
+test('chart styles, filled studies, drawings, comparison and PNG export work together', async ({ page }, info) => {
+  const broker = await chartFixture(page);
+  await page.locator('.indicators-trigger').click();
+  for (const key of ['sma', 'bb', 'ichimoku', 'macd']) {
+    await page.getByLabel('Search indicators').fill(INDICATORS[key].name);
+    await page.locator('.indicator-result strong').getByText(INDICATORS[key].name, { exact: true }).click();
+  }
+  await page.getByLabel('Close indicators').click();
+  for (const type of CHART_TYPES) {
+    await page.getByLabel('Chart type', { exact: true }).selectOption(type);
+    await paint(page);
+    expect(broker.errors, type).toEqual([]);
+  }
+  await page.getByLabel('Chart type', { exact: true }).selectOption('Candles');
+  await page.getByLabel('Compare symbol').fill('QQQ');
+  await page.getByRole('button', { name: 'Compare', exact: true }).click();
+  await page.getByLabel('Drawing tool').selectOption('Horizontal');
+  const box = (await page.locator('.chart-canvas').boundingBox())!;
+  await page.mouse.click(box.x + box.width * .55, box.y + box.height * .25);
+  await expect(page.getByRole('button', { name: 'Undo drawing', exact: true })).toBeEnabled();
+  await page.getByLabel('Drawing tool').selectOption('Fibonacci');
+  await page.mouse.click(box.x + box.width * .3, box.y + box.height * .2);
+  await page.mouse.click(box.x + box.width * .7, box.y + box.height * .4);
+  await page.getByLabel('Drawing tool').selectOption('Cursor');
+  await paint(page);
+  const download = page.waitForEvent('download', { timeout: 5000 });
+  await page.getByRole('button', { name: 'Save SPY chart', exact: true }).click();
+  expect(broker.errors).toEqual([]);
+  const png = await download;
+  expect(png.suggestedFilename()).toBe('paca-SPY-5Min.png');
+  await png.saveAs(info.outputPath('studies.png'));
+  await page.screenshot({ path: info.outputPath('chart-workspace.png'), fullPage: true });
+  await page.getByRole('button', { name: 'Undo drawing', exact: true }).click();
+  await expect(page.getByRole('button', { name: 'Undo drawing', exact: true })).toBeEnabled();
+  await page.getByRole('button', { name: 'Undo drawing', exact: true }).click();
+  await expect(page.getByRole('button', { name: 'Undo drawing', exact: true })).toBeDisabled();
+  expect(broker.errors).toEqual([]);
+});
+
+test('API activity and bundled license details remain accessible', async ({ page }) => {
+  const broker = await chartFixture(page);
+  await page.locator('.api-activity-trigger').click();
+  const details = page.getByRole('dialog', { name: 'Alpaca API requests' });
+  await expect(details).toContainText('/v2/account');
+  await expect(details).toContainText('Market Data');
+  await page.getByLabel('Close API request details').click();
+  await page.getByRole('button', { name: 'Licenses', exact: true }).click();
+  await expect(page.getByRole('dialog')).toContainText('Copyright (c) 2026 Wickline contributors');
+  expect(broker.errors).toEqual([]);
+});

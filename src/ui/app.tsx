@@ -3,14 +3,12 @@ import { Session } from '../app/session';
 import type { Credentials } from '../core/types';
 import { forgetCredentials, savedCredentials, saveCredentials, saveWatchlist, watchlist } from '../core/preferences';
 import { TerminalView } from './terminal';
-import { ScannerView } from './scanner';
-import { RobotsView } from './robots';
 import { PortfolioView } from './portfolio';
 import { money, useFeature } from './hooks';
 import { marketStatus } from '../core/market-status';
-import { protectionStatus } from '../trading/protection';
 import { Segmented, Pnl } from './controls';
 import { ApiActivityView } from './api-activity';
+import { THIRD_PARTY_NOTICES } from '../charting/notices';
 import type { Vault } from '../core/vault';
 
 function Connection({ vault, connecting, error, connect, cancel }: { vault: Vault; connecting: boolean; error: string; connect: (credentials: Credentials) => void; cancel: () => void }) {
@@ -28,8 +26,7 @@ function Connection({ vault, connecting, error, connect, cancel }: { vault: Vaul
       <label>API key<input aria-label="API key" disabled={connecting} autoComplete="off" spellcheck={false} value={keyId} onInput={event => setKey(event.currentTarget.value)} /></label>
       <label>Secret key<input aria-label="Secret key" disabled={connecting} type="password" autoComplete="off" value={secretKey} onInput={event => setSecret(event.currentTarget.value)} /></label>
       <p>Real-time SIP market data is required.</p>
-      <p>Keys are encrypted in this browser and used to reconnect after you unlock with your password. Live manual trading and Robot entries must be enabled separately after connecting.</p>
-      <p>Before using this version, stop old bots, close old Paca tabs, and resolve old broker orders and inventory explicitly. Existing positions remain external.</p>
+      <p>Keys are encrypted in this browser and used to reconnect after you unlock with your password. Live trading must be enabled after connecting.</p>
       {(error || storageError) && <p role="alert">{error || storageError}</p>}
       <div class="dialog-actions"><button class="primary" disabled={connecting || !keyId.trim() || !secretKey.trim()}>{connecting ? 'Connecting…' : 'Connect account'}</button><button type="button" onClick={cancel}>Cancel</button>
         {saved && <button type="button" disabled={connecting || forgetting} onClick={() => void forget()}>Forget saved keys</button>}</div>
@@ -50,26 +47,22 @@ function Status({ session }: { session: Session }) {
   const portfolio = useFeature(session.portfolio), market = useFeature(session.market), trading = useFeature(session.trading);
   return <div class="session-status">
     {(trading.hold || market.error || portfolio.error) && <p class="notice" role="alert">{trading.hold || market.error || portfolio.error}</p>}
-    {trading.runs.filter(run => run.active && run.orders.some(order => order.side === 'buy' && (order.filledQty ?? 0) > 0))
-      .filter(run => ['unprotected', 'unknown', 'pending', 'exiting'].includes(protectionStatus(run).state))
-      .map(run => <p class="notice" role="alert" key={run.id}>{run.approved.plan.symbol}: {protectionStatus(run).message}</p>)}
     </div>;
 }
 function SessionFooter({ session }: { session: Session }) {
-  const trading = useFeature(session.trading);
+  const [licenses, setLicenses] = useState(false);
   return <footer class="session-footer"><span>Connected to Alpaca · {session.environment === 'paper' ? 'Paper account' : 'Live account'}</span>
     <ApiActivityView activity={session.apiActivity} />
-    <details><summary>Browser supervision required{session.environment === 'live' && ` · Live Robot entries ${trading.liveRobotsArmed ? 'enabled' : 'disabled'}`}</summary>
-      <p>Keep this tab open to supervise Robots. Other devices and external broker clients are outside this tab’s lock.</p></details></footer>;
+    <span class="chart-attribution"><a href="https://github.com/keptaduona/wickline" target="_blank" rel="noreferrer">Wickline indicators</a> · <a href="https://www.tradingview.com/" target="_blank" rel="noreferrer">TradingView Lightweight Charts™</a> · <button onClick={() => setLicenses(true)}>Licenses</button></span>{licenses && <div class="modal-backdrop"><section class="panel license-dialog" role="dialog" aria-modal="true" aria-label="Third-party licenses"><div class="dialog-heading"><h2>Third-party licenses</h2><button onClick={() => setLicenses(false)}>Close</button></div><pre>{THIRD_PARTY_NOTICES}</pre></section></div>}</footer>;
 }
 
-const pages = ['terminal', 'scanner', 'robots', 'performance', 'history'] as const;
+const pages = ['terminal', 'performance', 'history'] as const;
 type Page = typeof pages[number];
 const currentPage = (): Page => pages.find(page => location.hash === `#${page}`) ?? 'terminal';
 export function App({ vault }: { vault: Vault }) {
   const [initialCredentials] = useState(() => savedCredentials(vault));
   const [session, setSession] = useState<Session | null>(null), [page, setPage] = useState<Page>(currentPage);
-  const [symbols, setSymbols] = useState(() => watchlist(vault)), [symbol, setSymbol] = useState(() => watchlist(vault)[0] ?? 'SPY');
+  const [symbols, setSymbols] = useState(() => watchlist(vault));
   const [dialog, setDialog] = useState(false), [connecting, setConnecting] = useState(!!initialCredentials), [error, setError] = useState('');
   const [storageNotice, setStorageNotice] = useState('');
   const [locking, setLocking] = useState(false);
@@ -79,7 +72,6 @@ export function App({ vault }: { vault: Vault }) {
     if (initialCredentials) void connect(initialCredentials);
     return () => { removeEventListener('hashchange', navigate); request.current?.abort(); void current.current?.dispose(); };
   }, []);
-  useEffect(() => { session?.watch([...symbols, symbol]); }, [session, symbols, symbol]);
   const disconnect = async () => {
     request.current?.abort(); request.current = null; const prior = current.current;
     current.current = null; setSession(null); await prior?.dispose();
@@ -107,17 +99,16 @@ export function App({ vault }: { vault: Vault }) {
   };
   const changeWatchlist = (values: string[]) => { setSymbols(values); void saveWatchlist(vault, values).catch(() => setStorageNotice('Watchlist preferences could not be saved.')); };
   if (locking) return <main class="unlock-page"><p role="status">Locking workspace…</p></main>;
-  return <div class="app"><header class="app-header"><a class="brand" href="#terminal">paca<span>trading terminal</span></a><nav aria-label="Main navigation">{pages.map(value => <a key={value} href={`#${value}`} aria-current={page === value ? 'page' : undefined}>{value}</a>)}</nav>
+  return <div class="app"><header class="app-header"><a class="brand" href="#terminal">paca<span>DAY TRADING</span></a><nav aria-label="Main navigation">{pages.map(value => <a key={value} href={`#${value}`} aria-current={page === value ? 'page' : undefined}>{value}</a>)}</nav>
     <div class="header-actions"><span class={`mode-badge ${session?.environment ?? ''}`}>{session ? session.environment === 'paper' ? 'Paper' : 'Live' : connecting ? 'Connecting' : 'Disconnected'}</span>
       {session ? <button onClick={() => void disconnect()}>Disconnect</button> : <button class="primary" disabled={connecting} onClick={() => { setDialog(true); setError(''); }}>{connecting ? 'Connecting…' : 'Connect Alpaca'}</button>}
-      <button title="Disconnect and stop browser supervision" onClick={() => { setLocking(true); void disconnect().then(() => location.reload(), () => location.reload()); }}>Lock app</button></div>
+      <button title="Disconnect and lock this workspace" onClick={() => { setLocking(true); void disconnect().then(() => location.reload(), () => location.reload()); }}>Lock app</button></div>
     {session && <AccountSummary session={session} />}</header>
     {storageNotice && <p class="notice" role="alert">{storageNotice}</p>}
     {session && <Status session={session} />}
     <main aria-label="Trading terminal">{!session ? connecting && !dialog ? <section class="panel welcome" aria-busy="true"><span class="eyebrow">ALPACA CONNECTION</span><h1>Connecting to your account</h1><p role="status">Reconnecting to your saved {initialCredentials?.environment} account…</p><button onClick={cancelConnection}>Cancel connection</button></section>
-      : <section class="panel welcome"><span class="eyebrow">YOUR MARKETS. ONE WORKSPACE.</span><h1>Your trading workspace</h1><p>Connect Alpaca to load quotes, charts, positions, orders, scanner candidates and supervised Robots.</p><div class="welcome-features"><span>Live market data</span><span>Portfolio insights</span><span>Supervised Robots</span></div><button class="primary" disabled={connecting} onClick={() => setDialog(true)}>Connect account</button><p>Account values and market evidence remain unavailable until connected.</p><small>Watchlist: {symbols.join(', ') || 'Empty'}</small></section>
-      : page === 'terminal' ? <TerminalView session={session} symbols={symbols} symbol={symbol} select={setSymbol} changeWatchlist={changeWatchlist} />
-        : page === 'scanner' ? <ScannerView session={session} /> : page === 'robots' ? <RobotsView session={session} />
+      : <section class="panel welcome"><span class="eyebrow">YOUR MARKETS. ONE WORKSPACE.</span><h1>Your trading workspace</h1><p>Six charts. One trading workspace. Connect Alpaca for live market data and fast long and short execution.</p><div class="welcome-features"><span>Live market data</span><span>Portfolio insights</span><span>100 indicators</span></div><button class="primary" disabled={connecting} onClick={() => setDialog(true)}>Connect account</button><p>Account values and market evidence remain unavailable until connected.</p><small>Watchlist: {symbols.join(', ') || 'Empty'}</small></section>
+      : page === 'terminal' ? <TerminalView session={session} vault={vault} symbols={symbols} changeWatchlist={changeWatchlist} />
           : <PortfolioView session={session} history={page === 'history'} />}</main>
     {session && <SessionFooter session={session} />}
     {dialog && <Connection vault={vault} connecting={connecting} error={error} connect={credentials => void connect(credentials)} cancel={cancelConnection} />}
