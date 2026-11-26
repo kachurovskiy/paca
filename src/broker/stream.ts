@@ -1,5 +1,6 @@
 import type { OwnerSubscriptions, StatusCapability, StockFeed, StreamChannel, StreamHandlers, StreamStatus } from '../core/stream';
 import type { Credentials } from '../core/types';
+import { updatesTradePrice } from './trade-conditions';
 type Channel = StreamChannel;
 type Subscription = Record<Channel, Set<string>>;
 type Frame = Record<string, unknown>;
@@ -322,6 +323,7 @@ export class AlpacaStream {
     }
     if (frame.T === 't') {
       if (!isPrice(frame.p)) { this.fail('Alpaca returned an invalid real-time trade price.'); return; }
+      if (!updatesTradePrice(this.feed, frame.z, frame.c)) return;
       const trade = { symbol: frame.S, price: frame.p, timestamp: frame.t };
       if (mainReady) this.handlers.onTrade(trade);
       for (const listener of this.listeners) listener.onTrade?.(trade);

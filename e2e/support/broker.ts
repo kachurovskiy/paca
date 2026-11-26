@@ -166,7 +166,8 @@ export class BrokerFixture {
     const iso = this.quoteTimestamp ?? new Date(this.now).toISOString();
     const frames = [
       ...[...connection.subscriptions.quotes].map(symbol => ({ T: 'q', S: symbol, bp: this.bid, ap: this.ask, bs: 10, as: 10, t: iso })),
-      ...[...connection.subscriptions.trades].map(symbol => ({ T: 't', S: symbol, p: this.tradePrice, s: 100, t: iso })),
+      ...[...connection.subscriptions.trades].map(symbol => ({ T: 't', S: symbol, p: this.tradePrice, s: 100, t: iso,
+        c: connection.socket.url().endsWith('/boats') ? [] : [' '], z: connection.socket.url().endsWith('/boats') ? 'N' : 'B' })),
     ];
     if (frames.length) connection.socket.send(JSON.stringify(frames));
   }

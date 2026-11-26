@@ -2,6 +2,10 @@ import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { AlpacaStream } from './stream';
 import { type StockFeed, type StreamHandlers } from '../core/stream';
 import type { Credentials } from '../core/types';
+import type { MarketReads } from './reads';
+import { Market } from '../market/service';
+import { freshQuote } from '../core/quote';
+import { liveCandle } from '../charting/data';
 
 class MockSocket extends EventTarget {
   static readonly CONNECTING = 0;
@@ -95,6 +99,31 @@ describe('AlpacaStream', () => {
     expect(latestSocket().url).toBe('wss://stream.data.alpaca.markets/v1beta1/boats');
     expect(latestSocket().sent.at(-1)).toEqual({ action: 'subscribe', trades: ['SPY'], quotes: ['SPY'], bars: ['SPY'] });
     expect(handlers.onStatus).toHaveBeenLastCalledWith('ready', expect.stringContaining('real-time trades, quotes, and bars'));
+    latestSocket().receive([{ T: 't', S: 'SPY', p: 600, t: timestamp, c: [], z: 'N' }]);
+    expect(handlers.onTrade).toHaveBeenCalledExactlyOnceWith({ symbol: 'SPY', price: 600, timestamp });
+  });
+
+  it.each(['P', 'I', 'B'])('a %s print cannot distort display or candles, or refresh execution freshness', async condition => {
+    vi.setSystemTime(new Date(timestamp));
+    const stream = make();
+    const reads = { getBars: vi.fn(async () => []), getSnapshots: vi.fn(async () => ({})) } as unknown as MarketReads;
+    const market = new Market(reads, stream, () => {});
+    try {
+      await ready(stream);
+      const bar = { time: Date.parse('2026-09-17T14:31:00Z') / 1000, open: 100, high: 100, low: 100, close: 100, volume: 500 };
+      latestSocket().receive([{ T: 't', S: 'SPY', p: 100, t: timestamp, c: [' '], z: 'B' }]);
+      await vi.advanceTimersByTimeAsync(250);
+      expect(freshQuote(market.quote('SPY'), Date.now(), 'market')).toBe(true);
+      latestSocket().receive([{ T: 't', S: 'SPY', p: 50, t: new Date().toISOString(), c: [' ', condition], z: 'B' }]);
+      await vi.advanceTimersByTimeAsync(250);
+      expect(market.model.quotes.SPY.price).toBe(100);
+      expect(liveCandle([bar], market.model.quotes.SPY, '1Min')[0]).toEqual(bar);
+      await vi.advanceTimersByTimeAsync(91_000);
+      latestSocket().receive([{ T: 't', S: 'SPY', p: 50, t: new Date().toISOString(), c: [' ', condition], z: 'B' }]);
+      expect(market.quote('SPY')).toMatchObject({ price: 100, tradeAt: Date.parse(timestamp) });
+      expect(freshQuote(market.quote('SPY'), Date.now(), 'market')).toBe(false);
+      expect(handlers.onTrade).toHaveBeenCalledOnce();
+    } finally { market.dispose(); }
   });
 
   it('switches sessions with fresh authentication and acknowledgments, preserving consumers and ignoring old-socket events', async () => {
@@ -188,13 +217,13 @@ describe('AlpacaStream', () => {
     const stream = make();
     const pending = stream.connect(['SPY']);
     authenticate();
-    latestSocket().receive([{ T: 't', S: 'SPY', p: 600, t: timestamp }]);
+    latestSocket().receive([{ T: 't', c: [' '], z: 'B', S: 'SPY', p: 600, t: timestamp }]);
     expect(handlers.onTrade).not.toHaveBeenCalled();
     latestSocket().receive(acknowledgment(['SPY']));
     await pending;
     latestSocket().receive([
-      { T: 't', S: 'QQQ', p: 450, t: timestamp },
-      { T: 't', S: 'SPY', p: 605.15, t: timestamp },
+      { T: 't', c: [' '], z: 'B', S: 'QQQ', p: 450, t: timestamp },
+      { T: 't', c: [' '], z: 'B', S: 'SPY', p: 605.15, t: timestamp },
       { T: 'q', S: 'SPY', bp: 0, ap: 605.16, t: timestamp },
       { T: 'b', S: 'SPY', o: 605, h: 606, l: 604, c: 605.15, v: 1200, t: '2026-09-17T14:31:00Z' },
       { T: 'c', S: 'SPY', cp: 604, t: timestamp },
@@ -211,7 +240,7 @@ describe('AlpacaStream', () => {
     const socket = latestSocket();
     stream.setSymbols(['SPY', 'AAPL']);
     expect(socket.sent.at(-1)).toEqual({ action: 'unsubscribe', trades: ['QQQ'], quotes: ['QQQ'], bars: ['QQQ'] });
-    socket.receive([{ T: 't', S: 'SPY', p: 600, t: timestamp }]);
+    socket.receive([{ T: 't', c: [' '], z: 'B', S: 'SPY', p: 600, t: timestamp }]);
     expect(handlers.onTrade).not.toHaveBeenCalled();
     socket.receive(acknowledgment(['SPY']));
     expect(socket.sent.at(-1)).toEqual({ action: 'subscribe', trades: ['AAPL'], quotes: ['AAPL'], bars: ['AAPL'] });
@@ -261,7 +290,7 @@ describe('AlpacaStream', () => {
     const old = latestSocket();
     old.close();
     expect(handlers.onStatus).toHaveBeenLastCalledWith('disconnected', expect.stringContaining('1 seconds'));
-    old.receive([{ T: 't', S: 'SPY', p: 999, t: timestamp }]);
+    old.receive([{ T: 't', c: [' '], z: 'B', S: 'SPY', p: 999, t: timestamp }]);
     expect(handlers.onTrade).not.toHaveBeenCalled();
     await vi.advanceTimersByTimeAsync(999);
     expect(sockets()).toHaveLength(1);
@@ -313,8 +342,8 @@ describe('AlpacaStream', () => {
   });
 
   it.each([
-    { T: 't', S: 'SPY', p: '605', t: timestamp },
-    { T: 't', S: 'SPY', p: 605, t: 'not-a-timestamp' },
+    { T: 't', c: [' '], z: 'B', S: 'SPY', p: '605', t: timestamp },
+    { T: 't', c: [' '], z: 'B', S: 'SPY', p: 605, t: 'not-a-timestamp' },
     { T: 'q', S: 'SPY', bp: -1, ap: 605, t: timestamp },
     { T: 'b', S: 'SPY', c: 605, t: timestamp },
   ])('fails closed without fabricating values for invalid real-time data: $T', async frame => {
@@ -373,7 +402,7 @@ describe('AlpacaStream', () => {
     expect(listener.onSubscriptionError).toHaveBeenCalledWith('scanner', expect.any(String));
     expect(stream.ownerSubscriptionError('scanner')).toContain('not supported');
     expect(handlers.onStatus).toHaveBeenLastCalledWith('ready', expect.any(String));
-    latestSocket().receive([{ T: 't', S: 'SPY', p: 605.15, t: timestamp }]);
+    latestSocket().receive([{ T: 't', c: [' '], z: 'B', S: 'SPY', p: 605.15, t: timestamp }]);
     expect(handlers.onTrade).toHaveBeenCalledOnce();
     expect(sockets()).toHaveLength(1);
   });
@@ -409,7 +438,7 @@ describe('AlpacaStream', () => {
     stream.setOwnerSubscriptions('scanner', { bars: ['AAPL'], updatedBars: ['AAPL'], quotes: ['AAPL'] });
     latestSocket().receive([
       { T: 'b', S: 'AAPL', t: '2026-09-17T14:31:00Z', o: 100, h: 101, l: 99, c: 100.5, v: 1000, vw: 100.25 },
-      { T: 't', S: 'SPY', p: 605, t: timestamp },
+      { T: 't', c: [' '], z: 'B', S: 'SPY', p: 605, t: timestamp },
     ]);
     expect(listener.onBar).toHaveBeenCalledOnce();
     expect(handlers.onTrade).not.toHaveBeenCalled();

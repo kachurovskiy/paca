@@ -16,12 +16,16 @@ export interface TradingModel { manual: readonly ManualCommand[]; hold: string |
 const message = (error: unknown): string => error instanceof Error ? error.message : 'Execution failed.';
 const iso = (time: number): string => new Date(time).toISOString();
 const requireFact = (value: unknown, reason: string): void => { if (!value) throw new Error(reason); };
+const REVIEW_LOOKUP_INTERVAL = 15_000;
+const REVIEW_RECHECK_INTERVAL = 60_000;
 /** One account queue. Persist each command before sending; uncertain writes are never retried. */
 export class Trading {
   private tail: Promise<unknown> = Promise.resolve();
   private disposed = false;
   private tickPending = false;
   private manual = new Map<string, ManualCommand>();
+  private reviewedChecks = new Map<string, number>();
+  private nextReviewedCheck = 0;
   private hold: string | null = null;
   private observation: AccountObservation | null = null;
   private reconciliationError: string | null = null;
@@ -72,7 +76,7 @@ export class Trading {
     if (this.tickPending || this.disposed) return Promise.resolve();
     this.tickPending = true;
     return this.enqueue(async () => {
-      const working = [...this.manual.values()].some(c => !['not_sent','rejected','resolved'].includes(c.status)) || this.observation?.orders.some(o => isWorkingOrder(o.status));
+      const working = [...this.manual.values()].some(c => !['not_sent','rejected','resolved','reviewed_absent'].includes(c.status)) || this.observation?.orders.some(o => isWorkingOrder(o.status));
       if (!working && !this.reconciliationError && this.observation && this.now() - this.observation.at < 15000) return;
       await this.reconcileAccount();
     }).finally(() => { this.tickPending = false; });
@@ -112,7 +116,7 @@ export class Trading {
       this.ready();
       const prior = this.manual.get(id); if (prior) return prior;
       // Recheck reviewed absences before allowing further risk; never resend them.
-      if ([...this.manual.values()].some(command => command.status === 'reviewed_absent')) await this.reconcileAccount();
+      if ([...this.manual.values()].some(command => command.status === 'reviewed_absent')) await this.reconcileAccount(true);
       requireFact(!this.ambiguous(captured), 'Reconcile uncertain commands before submitting another order. Review missing submissions in Orders.');
       const facts = await this.facts(), quote = this.market.quote(captured.symbol);
       const position = facts.positions.find(position => position.symbol === captured.symbol);
@@ -120,7 +124,11 @@ export class Trading {
       requireFact(asset.tradable, 'This symbol is not tradable.');
       if (captured.intent === 'open_short') requireFact(facts.account.shortingEnabled === true && asset.shortable && asset.easyToBorrow, 'Short selling requires an enabled margin account and an easy-to-borrow symbol.');
       if (captured.extendedHours && tradingSession(facts.clock, this.now()) === 'overnight') requireFact(asset.overnightTradable, 'This symbol is not eligible for overnight trading.');
-      requireFact(!facts.orders.some(order => order.symbol === captured.symbol && isWorkingOrder(order.status)), 'Resolve this symbol’s existing order first.');
+      // An account list can lag an acknowledgement or exact-ID lookup. Retain
+      // the journal's working parent/stop until reconciliation proves completion.
+      const journalWorking = [...this.manual.values()].some(command => command.status === 'acknowledged'
+        && command.action.kind === 'submit' && command.action.request.symbol === captured.symbol);
+      requireFact(!journalWorking && !facts.orders.some(order => order.symbol === captured.symbol && isWorkingOrder(order.status)), 'Resolve this symbol’s existing order first.');
       const capital = capitalAvailable(facts.account, [...this.manual.values()], captured.extendedHours);
       const preview = previewManual(captured, facts.account, position, quote, capital.availableCents / 100, this.owner.scope.environment);
       requireFact(!preview.error, preview.error ?? 'Invalid order.');
@@ -201,7 +209,7 @@ export class Trading {
         absenceReview: { at: iso(this.now()), clientOrderId, basis: 'confirmed_with_broker' } });
     });
   }
-  private async reconcileAccount(): Promise<void> {
+  private async reconcileAccount(checkAllReviewed = false): Promise<void> {
     let facts: Promise<Facts> | undefined;
     const readFacts = () => facts ??= this.facts();
     const sharedOrders = this.orderReads(readFacts);
@@ -216,7 +224,26 @@ export class Trading {
     const errors: string[] = [];
     try {
       this.ready();
+      const observed = await readFacts();
+      // Reviewed history must not turn into an unbounded request queue. Inspect
+      // every listed order, but rotate at most one extra lookup per 15 seconds.
+      // Keep that budget after lookup errors restore uncertainty, too. New
+      // submissions bypass the budget to verify all reviewed absences afresh.
+      const listedClients = new Set(observed.orders.map(order => order.clientOrderId));
+      const reviewedMissing = [...this.manual.values()].filter(command => command.absenceReview && !command.order && !command.brokerOrderId
+        && ['reviewed_absent', 'uncertain'].includes(command.status) && command.action.kind === 'submit'
+        && !listedClients.has(command.action.request.clientOrderId));
+      const reviewedIds = new Set(reviewedMissing.map(command => command.id));
+      const lastCheck = (command: ManualCommand) => this.reviewedChecks.get(command.id) ?? -Infinity;
+      const due = this.now() >= this.nextReviewedCheck ? reviewedMissing
+        .filter(command => this.now() - lastCheck(command) >= REVIEW_RECHECK_INTERVAL)
+        .sort((a, b) => lastCheck(a) - lastCheck(b))[0]?.id : undefined;
       for (const command of [...this.manual.values()]) {
+        if (reviewedIds.has(command.id)) {
+          if (!checkAllReviewed && command.id !== due) continue;
+          this.reviewedChecks.set(command.id, this.now());
+          this.nextReviewedCheck = this.now() + REVIEW_LOOKUP_INTERVAL;
+        }
         try { await this.reconcileManual(command, lookup); }
         catch (error) {
           this.ready(); // A storage failure or closed session must stop the cycle.
@@ -224,7 +251,6 @@ export class Trading {
           await this.saveManual({ ...command, ...(command.status === 'reviewed_absent' ? { status: 'uncertain' as const } : {}), error: message(error) });
         }
       }
-      const observed = await readFacts();
       // Direct journal observations include terminal orders omitted by broker lists.
       // Keep the displayed order state tied to the evidence used for commitments.
       const orders = new Map(observed.orders.map(order => [order.id, order]));

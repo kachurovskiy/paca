@@ -4,7 +4,7 @@ import { BrokerWriteError } from '../broker/capabilities';
 import type { Account, Order, Position } from '../core/types';
 import { AccountOwnership } from './ownership';
 import { Trading } from './executor';
-import type { ExecutionStorage, ManualCommand } from './records';
+import { recordKey, type ExecutionStorage, type ManualCommand } from './records';
 import type { ManualOrder } from './manual-order';
 import { capitalAvailable } from './capital';
 
@@ -36,6 +36,20 @@ describe('manual execution authority',()=>{
     const h=await setup();await Promise.all([h.trading.submitManual('same',h.draft),h.trading.submitManual('same',h.draft)]);
     expect(h.writes.submitOrder).toHaveBeenCalledOnce();expect(h.saved.get('same')?.commitmentCents).toBe(100000);
     await expect(h.trading.submitManual('next',h.draft)).rejects.toThrow('existing order');
+  });
+  it.each([false,true])('retains a working journal order omitted from broker lists (attached stop: %s) until terminal reconciliation',async protectedOrder=>{
+    const h=await setup();
+    await h.trading.submitManual('entry',{...h.draft,...(protectedOrder?{stopLossPrice:102}:{})});
+    h.reads.getOrders=async()=>[];
+    if(protectedOrder){h.orders[0]={...h.orders[0],status:'filled',filledQty:10};await h.trading.reconcile();}
+    h.positions([{symbol:'SPY',side:'short',qty:-10,avgEntryPrice:100,currentPrice:100,marketValue:-1000,unrealizedPl:0,unrealizedPlpc:0}]);
+    await expect(h.trading.submitManual('duplicate',h.draft)).rejects.toThrow('existing order');
+    await expect(h.trading.submitManual('close',{...h.draft,intent:'close',side:'buy'})).rejects.toThrow('existing order');
+    expect(h.writes.submitOrder).toHaveBeenCalledOnce();
+    h.orders[0]={...h.orders[0],status:'canceled',legs:h.orders[0].legs?.map(child=>({...child,status:'canceled'}))};
+    await h.trading.reconcile();
+    await h.trading.submitManual('allowed',{...h.draft,intent:'close',side:'buy'});
+    expect(h.writes.submitOrder).toHaveBeenCalledTimes(2);
   });
   it('covers a short without an opening capital requirement and never over-closes',async()=>{
     const h=await setup();h.account.buyingPower=0;
@@ -158,6 +172,13 @@ describe('uncertain submission recovery',()=>{
     expect(h.saved.get('lost')).toMatchObject({status:'acknowledged',brokerOrderId:'late',commitmentCents:100000});
     expect(h.writes.submitOrder).toHaveBeenCalledOnce();
   });
+  it('blocks the same symbol when a late working order is found only by its exact client ID',async()=>{
+    const h=await missing();await h.trading.reviewAbsentSubmission('lost','paca-lost',true);
+    h.reads.getOrderByClientOrderId=async()=>lateOrder();
+    await expect(h.trading.submitManual('duplicate',h.draft)).rejects.toThrow('existing order');
+    expect(h.saved.get('lost')?.status).toBe('acknowledged');
+    expect(h.writes.submitOrder).toHaveBeenCalledOnce();
+  });
   it.each(['conflicting order','lookup failure'])('restores uncertainty and the reservation after a reviewed absence encounters %s',async scenario=>{
     const h=await missing();await h.trading.reviewAbsentSubmission('lost','paca-lost',true);
     if(scenario==='conflicting order')h.orders.push(lateOrder({qty:20}));
@@ -165,6 +186,61 @@ describe('uncertain submission recovery',()=>{
     await expect(h.trading.submitManual('next',{...h.draft,symbol:'QQQ'})).rejects.toThrow('Reconcile uncertain');
     expect(h.saved.get('lost')?.status).toBe('uncertain');
     expect(capitalAvailable(h.account,h.trading.model.manual).reservedCents).toBe(100000);
+  });
+  async function reviewedHistory(count:number) {
+    const h=await missing();await h.trading.reviewAbsentSubmission('lost','paca-lost',true);
+    const template=h.saved.get('lost')!;h.saved.clear();
+    if(template.action.kind!=='submit')throw new Error('Expected a submission');
+    for(let i=0;i<count;i++){
+      const id=`history-${i}`;
+      h.saved.set(id,{...template,id,key:recordKey(h.trading.scope,id),action:{kind:'submit',request:{...template.action.request,clientOrderId:`paca-${id}`}}});
+    }
+    await h.trading.initialize();vi.mocked(h.reads.getAccount).mockClear();
+    h.reads.getOrderByClientOrderId=vi.fn(async()=>null);
+    return h;
+  }
+  it.each([13,130])('bounds background requests for %i reviewed absences, including repeated refreshes',async count=>{
+    const h=await reviewedHistory(count);
+    for(let i=0;i<12;i++){h.time(NOW+60_000+i*5000);await h.trading.tick();}
+    expect(h.reads.getAccount).toHaveBeenCalledTimes(4);
+    expect(h.reads.getOrderByClientOrderId).toHaveBeenCalledTimes(4);
+    for(let i=0;i<10;i++)await h.trading.reconcile();
+    expect(h.reads.getOrderByClientOrderId).toHaveBeenCalledTimes(4);
+    expect(h.writes.submitOrder).toHaveBeenCalledOnce();
+  });
+  it('rotates through reviewed history fairly and waits a minute before rechecking a single absence',async()=>{
+    const h=await reviewedHistory(13);
+    for(let i=0;i<13;i++){h.time(NOW+60_000+i*15_000);await h.trading.tick();}
+    expect(new Set(vi.mocked(h.reads.getOrderByClientOrderId).mock.calls.map(([id])=>id)).size).toBe(13);
+    const single=await reviewedHistory(1);
+    for(let i=0;i<12;i++){single.time(NOW+60_000+i*5000);await single.trading.tick();}
+    expect(single.reads.getOrderByClientOrderId).toHaveBeenCalledOnce();
+    single.time(NOW+120_000);await single.trading.tick();
+    expect(single.reads.getOrderByClientOrderId).toHaveBeenCalledTimes(2);
+  });
+  it('keeps the lookup budget when failures restore uncertainty and reservations',async()=>{
+    const h=await reviewedHistory(13);
+    vi.mocked(h.reads.getOrderByClientOrderId).mockRejectedValue(new Error('rate limited'));
+    for(let i=0;i<24;i++){h.time(NOW+60_000+i*5000);await h.trading.tick();}
+    expect(h.reads.getOrderByClientOrderId).toHaveBeenCalledTimes(8);
+    expect(h.trading.model.manual.filter(c=>c.status==='uncertain')).toHaveLength(8);
+    await expect(h.trading.submitManual('blocked',{...h.draft,symbol:'QQQ'})).rejects.toThrow('Reconcile uncertain');
+    expect(h.writes.submitOrder).toHaveBeenCalledOnce();
+  });
+  it('finds every late order in the account list without waiting for its individual lookup slot',async()=>{
+    const h=await reviewedHistory(13);await h.trading.tick();
+    h.orders.push(lateOrder({clientOrderId:'paca-history-12'}));
+    await h.trading.reconcile();
+    expect(h.saved.get('history-12')).toMatchObject({status:'acknowledged',brokerOrderId:'late',commitmentCents:100000});
+    expect(h.reads.getOrderByClientOrderId).toHaveBeenCalledOnce();
+  });
+  it('bypasses the background budget before a new trade and discovers unlisted late orders',async()=>{
+    const h=await reviewedHistory(13);await h.trading.tick();
+    vi.mocked(h.reads.getOrderByClientOrderId).mockImplementation(async id=>id==='paca-history-12'?lateOrder({clientOrderId:id}):null);
+    await h.trading.submitManual('new-symbol',{...h.draft,symbol:'QQQ'});
+    expect(h.reads.getOrderByClientOrderId).toHaveBeenCalledTimes(14);
+    expect(h.saved.get('history-12')).toMatchObject({status:'acknowledged',brokerOrderId:'late',commitmentCents:100000});
+    expect(h.writes.submitOrder).toHaveBeenCalledTimes(2);
   });
 });
 
