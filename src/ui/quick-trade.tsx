@@ -39,7 +39,8 @@ export function QuickTrade({session,symbol,replaying,notice,onCloseReady}:{sessi
   const sendRef=useRef(send);sendRef.current=send;
   useEffect(()=>{onCloseReady?.(p=>sendRef.current('close',p));},[onCloseReady]);
   useEffect(()=>{if(!hotkeys)return;const key=(event:KeyboardEvent)=>{
-    if(!event.altKey||event.repeat||disabled||event.target instanceof HTMLElement&&event.target.closest('input,textarea,select,[contenteditable],dialog,[role=dialog]'))return;
+    if(!event.altKey||event.repeat||event.defaultPrevented||disabled||document.querySelector('dialog[open],[role="dialog"],[role="alertdialog"]')
+      ||event.target instanceof HTMLElement&&event.target.closest('input,textarea,select,[contenteditable],dialog,[role=dialog]'))return;
     if(['l','s','x'].includes(event.key.toLowerCase())){event.preventDefault();const k=event.key.toLowerCase();if(k==='x'&&position)void send('close',position);else if(k==='l')void send('open_long');else if(k==='s')void send('open_short');}
   };addEventListener('keydown',key);return()=>removeEventListener('keydown',key);},[hotkeys,disabled,position,symbol,quantity,type,limit,duration,extended,stopEnabled,stopPrice]);
   return <section class="quick-trade" aria-label="Quick trade"><div class="section-heading"><h2>Trade <strong>{symbol}</strong></h2><span class={`mode-badge ${session.environment}`}>{session.environment}</span></div>

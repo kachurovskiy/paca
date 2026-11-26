@@ -6,6 +6,7 @@ import { AccountOwnership } from './ownership';
 import { Trading } from './executor';
 import type { ExecutionStorage, ManualCommand } from './records';
 import type { ManualOrder } from './manual-order';
+import { capitalAvailable } from './capital';
 
 const NOW=Date.parse('2026-09-17T15:00:00Z');
 const active:Trading[]=[];afterEach(async()=>{await Promise.all(active.splice(0).map(t=>t.dispose()));});
@@ -25,7 +26,7 @@ async function setup(environment:'paper'|'live'='paper'){
   }),cancelOrder:vi.fn(async id=>{orders=orders.map(o=>o.id===id?{...o,status:'canceled'}:o);})};
   const locks={request:(_name:string,_opts:LockOptions,work:(lock:Lock)=>Promise<void>)=>work({name:'test',mode:'exclusive'} as Lock)} as LockManager;
   const owner=await AccountOwnership.acquire({broker:'alpaca',accountId:'test-account',environment},locks);
-  const market={ready:()=>true,quote:()=>({symbol:'SPY',price,bid:price-.01,ask:price+.01,quoteAt:now,tradeAt:now,receivedAt:now,feed:'sip' as const})};
+  const market={ready:()=>true,quote:(symbol:string)=>({symbol,price,bid:price-.01,ask:price+.01,quoteAt:now,tradeAt:now,receivedAt:now,feed:'sip' as const})};
   const trading=new Trading(owner,reads,writes,market,storage,()=>now);active.push(trading);await trading.initialize();
   const draft:ManualOrder={symbol:'SPY',side:'sell',intent:'open_short',type:'market',quantity:10,timeInForce:'day',extendedHours:false};
   return {trading,reads,writes,storage,saved,account,draft,orders,positions:(value:Position[])=>{positions=value;},time:(value:number)=>{now=value;},price:(value:number)=>{price=value;}};
@@ -72,6 +73,98 @@ describe('manual execution authority',()=>{
     h.storage.saveManualIntent=async command=>{await save(command);if(command.action.kind==='cancel'&&command.status==='pending')disarm=h.trading.armLive(false);};
     expect((await h.trading.cancelManual('cancel',order.brokerOrderId!)).status).toBe('not_sent');
     await disarm;expect(h.writes.cancelOrder).not.toHaveBeenCalled();
+  });
+});
+
+describe('uncertain submission recovery',()=>{
+  async function missing(environment:'paper'|'live'='paper') {
+    const h=await setup(environment);
+    if(environment==='live')await h.trading.armLive(true);
+    vi.mocked(h.writes.submitOrder).mockRejectedValueOnce(new BrokerWriteError('request never delivered',true));
+    await h.trading.submitManual('lost',h.draft);h.time(NOW+60_000);
+    return h;
+  }
+  const position=(symbol:string,side:'long'|'short'='long'):Position=>({symbol,side,qty:side==='long'?10:-10,avgEntryPrice:100,currentPrice:100,marketValue:1000,unrealizedPl:0,unrealizedPlpc:0});
+  const lateOrder=(patch:Partial<Order>={}):Order=>({id:'late',clientOrderId:'paca-lost',symbol:'SPY',side:'sell',type:'market',qty:10,filledQty:0,status:'new',submittedAt:new Date(NOW).toISOString(),...patch});
+  it.each(['long','short'] as const)('allows an unrelated confirmed %s close while retaining uncertain entry and same-symbol blocks',async side=>{
+    const h=await missing();h.positions([position('QQQ',side),position('SPY')]);
+    await h.trading.initialize();await h.trading.reconcile();
+    const close={...h.draft,symbol:'QQQ',intent:'close' as const,side:side==='long'?'sell' as const:'buy' as const};
+    await expect(h.trading.submitManual('entry',{...h.draft,symbol:'QQQ'})).rejects.toThrow('Reconcile uncertain');
+    await expect(h.trading.submitManual('same-symbol',{...close,symbol:'SPY',side:'sell'})).rejects.toThrow('Reconcile uncertain');
+    await expect(h.trading.submitManual('overclose',{...close,quantity:11})).rejects.toThrow('inventory');
+    await h.trading.submitManual('safe-exit',close);
+    expect(h.writes.submitOrder).toHaveBeenCalledTimes(2);
+    expect(h.saved.get('lost')?.status).toBe('uncertain');
+  });
+  it('keeps pending cancellations blocking their symbol, including closes',async()=>{
+    const h=await setup();const entry=await h.trading.submitManual('entry',h.draft);
+    await h.trading.cancelManual('cancel',entry.brokerOrderId!);h.positions([position('SPY')]);
+    await expect(h.trading.submitManual('close',{...h.draft,intent:'close'})).rejects.toThrow('Reconcile uncertain');
+  });
+  it('requires elapsed time, exact identity and explicit broker confirmation; a missing lookup alone changes nothing',async()=>{
+    const h=await missing();await h.trading.reconcile();
+    expect(h.saved.get('lost')?.status).toBe('uncertain');
+    await expect(h.trading.reviewAbsentSubmission('lost','paca-lost',false)).rejects.toThrow('Confirm with Alpaca');
+    await expect(h.trading.reviewAbsentSubmission('lost','wrong-id',true)).rejects.toThrow('exact client order ID');
+    h.time(NOW+59_999);
+    await expect(h.trading.reviewAbsentSubmission('lost','paca-lost',true)).rejects.toThrow('one minute');
+    expect(h.saved.get('lost')?.absenceReview).toBeUndefined();
+  });
+  it('retains reviewed evidence across reload, releases the reservation, and never retries the original ID',async()=>{
+    const h=await missing();
+    expect(capitalAvailable(h.account,h.trading.model.manual).reservedCents).toBe(100000);
+    await h.trading.reviewAbsentSubmission('lost','paca-lost',true);await h.trading.initialize();await h.trading.reconcile();
+    expect(h.saved.get('lost')).toMatchObject({status:'reviewed_absent',order:null,absenceReview:{clientOrderId:'paca-lost',basis:'confirmed_with_broker'}});
+    expect(capitalAvailable(h.account,h.trading.model.manual).reservedCents).toBe(0);
+    expect((await h.trading.submitManual('lost',h.draft)).status).toBe('reviewed_absent');
+    expect(h.writes.submitOrder).toHaveBeenCalledOnce();
+    await h.trading.submitManual('new-intent',h.draft);expect(h.writes.submitOrder).toHaveBeenCalledTimes(2);
+  });
+  it('reconciles an existing broker order instead of clearing it',async()=>{
+    const h=await missing();h.orders.push(lateOrder());
+    await expect(h.trading.reviewAbsentSubmission('lost','paca-lost',true)).rejects.toThrow('exists at Alpaca');
+    expect(h.saved.get('lost')).toMatchObject({status:'acknowledged',brokerOrderId:'late'});
+    expect(h.saved.get('lost')?.absenceReview).toBeUndefined();expect(h.writes.submitOrder).toHaveBeenCalledOnce();
+  });
+  it('refuses conflicting account lists and direct lookups',async()=>{
+    const h=await missing();h.orders.push(lateOrder());h.reads.getOrderByClientOrderId=async()=>null;
+    await expect(h.trading.reviewAbsentSubmission('lost','paca-lost',true)).rejects.toThrow('observations conflict');
+    expect(h.saved.get('lost')?.status).toBe('uncertain');
+  });
+  it('retains the block on failed or stale broker lookups',async()=>{
+    const h=await missing();h.reads.getOrderByClientOrderId=async()=>{throw new Error('lookup unavailable');};
+    await expect(h.trading.reviewAbsentSubmission('lost','paca-lost',true)).rejects.toThrow('lookup unavailable');
+    h.reads.getOrderByClientOrderId=async()=>{h.time(NOW+76_000);return null;};
+    await expect(h.trading.reviewAbsentSubmission('lost','paca-lost',true)).rejects.toThrow('stale');
+    expect(h.saved.get('lost')?.status).toBe('uncertain');
+  });
+  it('requires live arming, including after a slow lookup',async()=>{
+    const h=await missing('live');await h.trading.armLive(false);
+    await expect(h.trading.reviewAbsentSubmission('lost','paca-lost',true)).rejects.toThrow('Enable live');
+    await h.trading.armLive(true);let disarm:Promise<void>|undefined;
+    h.reads.getOrderByClientOrderId=async()=>{disarm=h.trading.armLive(false);return null;};
+    await expect(h.trading.reviewAbsentSubmission('lost','paca-lost',true)).rejects.toThrow('Enable live');
+    await disarm;expect(h.saved.get('lost')?.status).toBe('uncertain');
+  });
+  it('cannot release the block if the review cannot be committed',async()=>{
+    const h=await missing();h.storage.saveManualIntent=async()=>{throw new Error('disk full');};
+    await expect(h.trading.reviewAbsentSubmission('lost','paca-lost',true)).rejects.toThrow('disk full');
+    expect(h.trading.model.manual[0].status).toBe('uncertain');expect(h.trading.model.hold).toContain('storage failed');
+  });
+  it('checks reviewed absences for late orders before new submissions',async()=>{
+    const h=await missing();await h.trading.reviewAbsentSubmission('lost','paca-lost',true);h.orders.push(lateOrder());
+    await expect(h.trading.submitManual('next',h.draft)).rejects.toThrow('existing order');
+    expect(h.saved.get('lost')).toMatchObject({status:'acknowledged',brokerOrderId:'late',commitmentCents:100000});
+    expect(h.writes.submitOrder).toHaveBeenCalledOnce();
+  });
+  it.each(['conflicting order','lookup failure'])('restores uncertainty and the reservation after a reviewed absence encounters %s',async scenario=>{
+    const h=await missing();await h.trading.reviewAbsentSubmission('lost','paca-lost',true);
+    if(scenario==='conflicting order')h.orders.push(lateOrder({qty:20}));
+    else h.reads.getOrderByClientOrderId=async()=>{throw new Error('lookup failed');};
+    await expect(h.trading.submitManual('next',{...h.draft,symbol:'QQQ'})).rejects.toThrow('Reconcile uncertain');
+    expect(h.saved.get('lost')?.status).toBe('uncertain');
+    expect(capitalAvailable(h.account,h.trading.model.manual).reservedCents).toBe(100000);
   });
 });
 

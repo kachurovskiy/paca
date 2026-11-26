@@ -28,7 +28,7 @@ function validateOrder(value: unknown): asserts value is Order {
 function validateCommand(value: unknown): asserts value is CommandEvidence {
   const command = row(value), action = row(command.action);
   check(typeof command.id === 'string' && command.id.length > 0 && validTime(command.createdAt));
-  check(['pending', 'acknowledged', 'rejected', 'uncertain', 'not_sent', 'resolved'].includes(String(command.status)));
+  check(['pending', 'acknowledged', 'rejected', 'uncertain', 'not_sent', 'resolved', 'reviewed_absent'].includes(String(command.status)));
   check(command.brokerOrderId === null || typeof command.brokerOrderId === 'string');
   check(command.error === null || typeof command.error === 'string');
   if (action.kind === 'cancel') check(typeof action.orderId === 'string' && typeof action.symbol === 'string');
@@ -54,6 +54,13 @@ function validateManual(value: unknown, scope: string): asserts value is ManualC
   const command = row(value);
   check(command.contract === EXECUTION_CONTRACT && command.scope === scope && command.key === recordKey(scope, value.id));
   check(Number.isSafeInteger(command.commitmentCents) && Number(command.commitmentCents) >= 0);
+  if (command.absenceReview !== undefined) {
+    const review = row(command.absenceReview);
+    check(value.action.kind === 'submit' && review.clientOrderId === value.action.request.clientOrderId
+      && review.basis === 'confirmed_with_broker' && validTime(review.at) && Date.parse(String(review.at)) >= Date.parse(value.createdAt));
+  }
+  if (value.status === 'reviewed_absent') check(command.absenceReview !== undefined && value.action.kind === 'submit'
+    && command.order === null && value.brokerOrderId === null);
   if (command.order !== null) {
     validateOrder(command.order);
     if (value.action.kind === 'submit' && (value.action.request.stopLoss || value.action.request.type === 'stop')) {

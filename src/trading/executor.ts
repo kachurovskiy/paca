@@ -50,7 +50,10 @@ export class Trading {
     return this.enqueue(async () => { if (generation !== this.armingGeneration) return; this.armed = this.owner.scope.environment === 'live' && armed; this.publish(); });
   }
   async dispose(): Promise<void> { this.disposed = true; this.armed = false; this.listeners.clear(); await this.tail; await this.owner.release(); }
-  private ambiguous(): boolean { return [...this.manual.values()].some(unresolved); }
+  private ambiguous(draft: ManualOrder): boolean {
+    return [...this.manual.values()].some(command => unresolved(command) && (draft.intent !== 'close'
+      || (command.action.kind === 'submit' ? command.action.request.symbol : command.action.symbol) === draft.symbol));
+  }
   private sessionGate(facts: Facts, request: OrderRequest): void {
     this.ready();
     requireFact(!facts.account.tradingBlocked && this.market.ready(), 'A current account and real-time feed are required.');
@@ -108,7 +111,9 @@ export class Trading {
     return this.enqueue(async () => {
       this.ready();
       const prior = this.manual.get(id); if (prior) return prior;
-      requireFact(!this.ambiguous(), 'Reconcile uncertain commands before submitting another order.');
+      // Recheck reviewed absences before allowing further risk; never resend them.
+      if ([...this.manual.values()].some(command => command.status === 'reviewed_absent')) await this.reconcileAccount();
+      requireFact(!this.ambiguous(captured), 'Reconcile uncertain commands before submitting another order. Review missing submissions in Orders.');
       const facts = await this.facts(), quote = this.market.quote(captured.symbol);
       const position = facts.positions.find(position => position.symbol === captured.symbol);
       const asset = await this.reads.getAsset(captured.symbol);
@@ -171,6 +176,31 @@ export class Trading {
   reconcile(): Promise<void> {
     return this.enqueue(() => this.reconcileAccount());
   }
+  reviewAbsentSubmission(id: string, clientOrderId: string, confirmedWithBroker: boolean): Promise<void> {
+    return this.enqueue(async () => {
+      this.ready();
+      const command = this.manual.get(id);
+      if (!command || command.action.kind !== 'submit' || !['pending', 'uncertain'].includes(command.status)
+        || command.order || command.brokerOrderId) throw new Error('Only an unconfirmed submission without a known broker order can be reviewed.');
+      requireFact(confirmedWithBroker === true && clientOrderId === command.action.request.clientOrderId,
+        'Confirm with Alpaca that this order was never accepted, then enter its exact client order ID.');
+      requireFact(this.now() - Date.parse(command.createdAt) >= 60_000, 'Wait at least one minute after submission before reviewing a missing order.');
+      requireFact(this.owner.scope.environment !== 'live' || this.armed, 'Enable live trading for this connection first.');
+      const facts = await this.facts();
+      // A 404 alone never authorizes recovery: it must accompany explicit external
+      // broker confirmation. Recheck the exact ID and complete open-order set now.
+      const order = await this.reads.getOrderByClientOrderId(clientOrderId); this.ready();
+      if (order) {
+        await this.saveManual(this.observeManual(command, order));
+        throw new Error('This order exists at Alpaca and has been reconciled. Review its broker status before another action.');
+      }
+      requireFact(!facts.orders.some(order => order.clientOrderId === clientOrderId), 'Broker order observations conflict. Reconcile again before reviewing.');
+      requireFact(this.now() - facts.at <= 15_000, 'Account observations became stale.');
+      requireFact(this.owner.scope.environment !== 'live' || this.armed, 'Enable live trading for this connection first.');
+      await this.saveManual({ ...command, status: 'reviewed_absent', error: null,
+        absenceReview: { at: iso(this.now()), clientOrderId, basis: 'confirmed_with_broker' } });
+    });
+  }
   private async reconcileAccount(): Promise<void> {
     let facts: Promise<Facts> | undefined;
     const readFacts = () => facts ??= this.facts();
@@ -191,7 +221,7 @@ export class Trading {
         catch (error) {
           this.ready(); // A storage failure or closed session must stop the cycle.
           errors.push(message(error));
-          await this.saveManual({ ...command, error: message(error) });
+          await this.saveManual({ ...command, ...(command.status === 'reviewed_absent' ? { status: 'uncertain' as const } : {}), error: message(error) });
         }
       }
       const observed = await readFacts();
