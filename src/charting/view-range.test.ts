@@ -1,0 +1,41 @@
+import { describe, expect, it, vi } from 'vitest';
+import { ViewRangeLink, indexAtTime, timeAtIndex, type ViewRange } from './view-range';
+
+describe('linked time windows',()=>{
+  it('matches timestamps across different histories and candle intervals, retaining whitespace',()=>{
+    const five=Array.from({length:100},(_,i)=>10000+i*300),one=Array.from({length:600},(_,i)=>4000+i*60);
+    for(const index of [-3.5,0,12.25,99,104.5]){
+      const time=timeAtIndex(index,five,300);
+      expect(timeAtIndex(indexAtTime(time,one,60),one,60)).toBeCloseTo(time,6);
+      expect(indexAtTime(time,five,300)).toBeCloseTo(index,6);
+    }
+    expect(indexAtTime(13000,five,300)).toBe(10);
+    expect(indexAtTime(13000,one,60)).toBe(150);
+  });
+  it('interpolates through actual gaps and supports a single candle without inventing data',()=>{
+    const times=[1000,1300,4900];
+    expect(timeAtIndex(1.5,times,300)).toBe(3100);
+    expect(indexAtTime(3100,times,300)).toBe(1.5);
+    expect(timeAtIndex(4,[1000],300)).toBe(2200);
+    expect(indexAtTime(2200,[1000],300)).toBe(4);
+    expect(Number.isNaN(timeAtIndex(0,[],300))).toBe(true);
+  });
+  it('only the last interacted chart broadcasts, including delayed follower callbacks',async()=>{
+    const link=new ViewRangeLink(),values:Record<string,ViewRange>={a:{from:100,to:500},b:{from:10,to:50},c:{from:1,to:5}};
+    const applied=vi.fn((id:string,range:ViewRange)=>{values[id]={...range};queueMicrotask(()=>link.changed(id));});
+    for(const id of Object.keys(values))link.attach(id,{read:()=>values[id],apply:range=>applied(id,range)});
+    link.changed('a');await Promise.resolve();expect(values.b).toEqual(values.a);expect(values.c).toEqual(values.a);expect(applied).toHaveBeenCalledTimes(2);
+    link.lead('b');values.b={from:200,to:400};link.changed('b');await Promise.resolve();
+    expect(values.a).toEqual(values.b);expect(values.c).toEqual(values.b);expect(applied).toHaveBeenCalledTimes(4);
+    link.changed('b');expect(applied).toHaveBeenCalledTimes(4);
+  });
+  it('restores late panes to the shared window and reenables from the selected chart',()=>{
+    const link=new ViewRangeLink(),a={from:100,to:500},b={from:20,to:60},apply=vi.fn();
+    link.attach('a',{read:()=>a,apply});link.changed('a');
+    const detach=link.attach('b',{read:()=>b,apply});expect(link.align('b')).toBe(true);expect(apply).toHaveBeenLastCalledWith(a);
+    link.configure(false,'b');a.from=200;link.changed('a');expect(link.align('b')).toBe(false);
+    link.configure(true,'b');expect(apply).toHaveBeenLastCalledWith(b);
+    detach();expect(link.follows('a')).toBe(false);
+    link.silence('a',()=>{a.from=300;link.changed('a');});expect(apply).toHaveBeenLastCalledWith(b);
+  });
+});

@@ -4,6 +4,12 @@ import { candles, liveCandle, exchangeCalendarBars } from './data';
 import type { Quote } from '../core/types';
 
 describe('chart workspace',()=>{
+  it('enables view syncing for new and existing workspaces and remembers an explicit opt-out',()=>{
+    const saved=initialWorkspace(['SPY']);expect(saved.syncViewRange).toBe(true);
+    const {syncViewRange:_removed,...legacy}=saved;
+    expect(readWorkspace({get:()=>legacy},['SPY']).syncViewRange).toBe(true);
+    expect(readWorkspace({get:()=>({...saved,syncViewRange:false})},['SPY']).syncViewRange).toBe(false);
+  });
   it('restores six independent charts and rejects corrupt settings',()=>{
     const saved=initialWorkspace(['SPY']);saved.count=6;saved.charts[1].symbol='NVDA';saved.charts[1].timeframe='1Min';
     const result=readWorkspace({get:()=>saved},['SPY']);expect(result.count).toBe(6);expect(result.charts[1]).toMatchObject({symbol:'NVDA',timeframe:'1Min'});

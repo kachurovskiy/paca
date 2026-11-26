@@ -1,4 +1,4 @@
-import { useEffect, useRef, useState } from 'preact/hooks';
+import { useEffect, useLayoutEffect, useRef, useState } from 'preact/hooks';
 import type { Session } from '../app/session';
 import type { Vault } from '../core/vault';
 import type { Position } from '../core/types';
@@ -19,6 +19,7 @@ export function TerminalView({session,vault,symbols,changeWatchlist}:{session:Se
   const [replays,setReplays]=useState<Record<string,boolean>>({}),[sidebar,setSidebar]=useState(true),[dock,setDock]=useState(true);
   const link=useRef(new ChartLink()),prices=useRef(new Map<string,number>()),closePosition=useRef<(p:Position)=>Promise<void>>(),commandBusy=useRef(false);
   const visible=workspace.charts.slice(0,workspace.count),active=visible.find(c=>c.id===workspace.active)??visible[0];
+  useLayoutEffect(()=>{link.current.views.configure(workspace.syncViewRange,active.id);},[workspace.syncViewRange,active.id]);
   const current=useRef(workspace);current.current=workspace;
   useEffect(()=>{setTicker(active.symbol);setCompare(active.compare);},[active.id,active.symbol,active.compare]);
   useEffect(()=>{const timer=setTimeout(()=>{void vault.set('workspace',workspace).catch(()=>setNotice('Workspace could not be saved. Check browser storage.'));},250);return()=>clearTimeout(timer);},[workspace,vault]);
@@ -49,7 +50,7 @@ export function TerminalView({session,vault,symbols,changeWatchlist}:{session:Se
       <button class="indicators-trigger" onClick={()=>setDialog(active.id)}>ƒx <span>Indicators</span></button>
       <button onClick={()=>{setAlertPrice(String(market.quotes[active.symbol]?.price??''));setAlertDialog(true);}}>＋ Alert</button>
       <div class="toolbar-spacer"/><div class="layout-controls" role="group" aria-label="Chart layout">{[1,2,3,4,5,6].map(n=><button aria-label={`${n} ${n===1?'chart':'charts'}`} aria-pressed={workspace.count===n} onClick={()=>{setMaximized(undefined);setWorkspace(w=>({...w,count:n,active:w.charts.slice(0,n).some(c=>c.id===w.active)?w.active:w.charts[0].id}));}}><span class={`layout-icon count-${n}`}>{Array.from({length:n},()=> <i/>)}</span>{n}</button>)}</div>
-      <details class="sync-menu"><summary>Sync</summary><div>{(['syncSymbol','syncTimeframe','syncCrosshair'] as const).map(key=><label class="checkbox"><input type="checkbox" checked={workspace[key]} onChange={e=>setWorkspace(w=>({...w,[key]:e.currentTarget.checked}))}/>{key==='syncSymbol'?'Symbol':key==='syncTimeframe'?'Timeframe':'Crosshair'}</label>)}</div></details>
+      <details class="sync-menu"><summary>Sync</summary><div>{(['syncSymbol','syncTimeframe','syncCrosshair','syncViewRange'] as const).map(key=><label class="checkbox"><input type="checkbox" checked={workspace[key]} onChange={e=>setWorkspace(w=>({...w,[key]:e.currentTarget.checked}))}/>{key==='syncSymbol'?'Symbol':key==='syncTimeframe'?'Timeframe':key==='syncCrosshair'?'Crosshair':'View range'}</label>)}</div></details>
       <button aria-pressed={sidebar} title="Toggle watchlist and trading" onClick={()=>setSidebar(!sidebar)}>Sidebar</button>
     </div>
     <div class="drawing-toolbar"><select aria-label="Drawing tool" value={tool} onChange={e=>setTool(e.currentTarget.value as DrawingTool)}>{DRAWING_TOOLS.map(t=><option>{t}</option>)}</select><button aria-pressed={magnet} title="Snap drawings to OHLC" onClick={()=>setMagnet(!magnet)}>Magnet</button>

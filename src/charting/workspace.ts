@@ -88,12 +88,12 @@ export interface ChartPoint { time: number; price: number }
 export interface Drawing { id: string; symbol: string; tool: DrawingTool; points: ChartPoint[]; color: string; text?: string }
 export interface PriceAlert { id: string; symbol: string; price: number; direction: 'crossing' | 'up' | 'down'; triggeredAt?: string; createdAt: string }
 export interface ChartConfig { id: string; symbol: string; timeframe: Timeframe; type: ChartType; scale: 'normal' | 'log' | 'percent'; extended: boolean; indicators: IndicatorInstance[]; drawings: Drawing[]; compare: string }
-export interface Workspace { version: 1; count: number; active: string; syncSymbol: boolean; syncTimeframe: boolean; syncCrosshair: boolean; charts: ChartConfig[]; alerts: PriceAlert[]; splits: Record<string,{columns:number[];rows:number[]}> }
+export interface Workspace { version: 1; count: number; active: string; syncSymbol: boolean; syncTimeframe: boolean; syncCrosshair: boolean; syncViewRange: boolean; charts: ChartConfig[]; alerts: PriceAlert[]; splits: Record<string,{columns:number[];rows:number[]}> }
 export const validSymbol = (symbol: string) => /^[A-Z][A-Z0-9.-]{0,14}$/.test(symbol);
 export const newIndicator = (type: string): IndicatorInstance => ({ id: crypto.randomUUID(), type, params: defaultParams(type) });
 export function initialWorkspace(symbols: string[]): Workspace {
   const defaults = [...new Set([...symbols, 'SPY', 'QQQ', 'NVDA', 'AAPL', 'TSLA', 'AMD'])];
-  return { version: 1, count: 4, active: 'chart-1', syncSymbol: false, syncTimeframe: false, syncCrosshair: true, alerts: [], splits: {},
+  return { version: 1, count: 4, active: 'chart-1', syncSymbol: false, syncTimeframe: false, syncCrosshair: true, syncViewRange: true, alerts: [], splits: {},
     charts: Array.from({ length: 6 }, (_, i) => ({ id: `chart-${i+1}`, symbol: defaults[i], timeframe: '5Min', type: 'Candles', scale: 'normal', extended: true, compare: '',
       indicators: [newIndicator('volume'), newIndicator('vwap')], drawings: [] })) };
 }
@@ -132,7 +132,7 @@ export function readWorkspace(vault: Pick<Vault, 'get'>, symbols: string[]): Wor
     if(/^[1-6]$/.test(key)&&record(split)&&weights(split.columns)&&weights(split.rows))splits[key]={columns:split.columns,rows:split.rows};
   }
   return { ...base, charts, alerts, splits, count: typeof saved.count === 'number' && Number.isInteger(saved.count) && saved.count >= 1 && saved.count <= 6 ? saved.count : base.count,
-    active: charts.some(c => c.id === saved.active) ? String(saved.active) : base.active, syncSymbol: saved.syncSymbol === true, syncTimeframe: saved.syncTimeframe === true, syncCrosshair: saved.syncCrosshair !== false };
+    active: charts.some(c => c.id === saved.active) ? String(saved.active) : base.active, syncSymbol: saved.syncSymbol === true, syncTimeframe: saved.syncTimeframe === true, syncCrosshair: saved.syncCrosshair !== false, syncViewRange: saved.syncViewRange !== false };
 }
 export function crossed(alert: Pick<PriceAlert,'price'|'direction'>, previous: number, current: number): boolean {
   const up = previous < alert.price && current >= alert.price, down = previous > alert.price && current <= alert.price;
