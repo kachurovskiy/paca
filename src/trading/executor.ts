@@ -36,7 +36,8 @@ export class Trading {
   readonly scope: string;
   constructor(private readonly owner: AccountOwnership, private readonly reads: AccountReads,
     private readonly writes: BrokerMutations, private readonly market: ExecutionMarket,
-    private readonly storage: ExecutionStorage, private readonly now: () => number = Date.now) { this.scope = accountKey(owner.scope); }
+    private readonly storage: ExecutionStorage, private readonly now: () => number = Date.now,
+    private readonly assertAccess: () => void = () => {}) { this.scope = accountKey(owner.scope); }
   get model(): TradingModel { return this.snapshot; }
   private publish(): void {
     if (this.disposed) return;
@@ -82,7 +83,7 @@ export class Trading {
     }).finally(() => { this.tickPending = false; });
   }
   subscribe(listener: () => void): () => void { this.listeners.add(listener); return () => this.listeners.delete(listener); }
-  private assert(): void { requireFact(!this.disposed, 'This account session is closed.'); this.owner.assert(); }
+  private assert(): void { requireFact(!this.disposed, 'This account session is closed.'); this.assertAccess(); this.owner.assert(); }
   private enqueue<T>(work: () => Promise<T>): Promise<T> {
     try { this.assert(); } catch (error) { return Promise.reject(error); }
     const task = this.tail.then(() => { this.assert(); return work(); });

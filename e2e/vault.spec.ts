@@ -2,7 +2,7 @@ import { test, expect } from '@playwright/test';
 import { BrokerFixture, PASSWORD, rawStored, saveRaw, stored, unlock } from './support/broker';
 
 for (const standalone of [false, true]) {
-  test(`${standalone ? 'standalone' : 'development'} password gates all app access and decrypts saved credentials and records`, async ({ page, context }) => {
+  test(`${standalone ? 'standalone' : 'development'} remembers the password unlock across reloads and tabs, with immediate manual revocation`, async ({ page, context }) => {
     const broker = new BrokerFixture(); await broker.install(page, standalone, true);
     await expect(page.getByRole('heading', { name: 'Protect your workspace' })).toBeVisible();
     await expect(page.getByRole('navigation')).toHaveCount(0);
@@ -20,6 +20,18 @@ for (const standalone of [false, true]) {
     const disk = JSON.stringify(await rawStored(page, 'manualCommands')) + await page.evaluate(() => JSON.stringify({ ...localStorage, ...sessionStorage }));
     for (const secret of [PASSWORD, 'synthetic-key', 'synthetic-secret', broker.accountId, 'STEADY', 'SPY']) expect(disk).not.toContain(secret);
     await page.reload();
+    await broker.ready(page);
+    await expect(page.getByLabel('Password', { exact: true })).toHaveCount(0);
+    await expect(page.locator('.watchlist-items button').filter({ hasText: 'STEADY' })).toBeVisible();
+    expect((await stored(page, 'manualCommands'))[0].id).toBe(records[0].id);
+    const other = await context.newPage(); await broker.install(other, standalone, true);
+    await expect(other.getByRole('navigation')).toBeVisible();
+    await expect(other.getByLabel('Password', { exact: true })).toHaveCount(0);
+    await page.getByRole('button', { name: 'Lock app', exact: true }).click();
+    await expect(page.getByRole('heading', { name: 'Unlock your workspace' })).toBeVisible();
+    await expect(other.getByRole('heading', { name: 'Unlock your workspace' })).toBeVisible();
+    await other.close();
+    await page.reload();
     await expect(page.getByRole('heading', { name: 'Unlock your workspace' })).toBeVisible();
     const requests = broker.requests.length, sockets = broker.socketUrls.length;
     await page.getByLabel('Password', { exact: true }).fill('incorrect password');
@@ -30,9 +42,6 @@ for (const standalone of [false, true]) {
     await unlock(page); await broker.ready(page);
     await expect(page.locator('.watchlist-items button').filter({ hasText: 'STEADY' })).toBeVisible();
     expect((await stored(page, 'manualCommands'))[0].id).toBe(records[0].id);
-    const other = await context.newPage(); await broker.install(other, standalone, true);
-    await expect(other.getByRole('heading', { name: 'Unlock your workspace' })).toBeVisible();
-    await expect(other.getByRole('navigation')).toHaveCount(0); await other.close();
     await page.getByRole('button', { name: 'Lock app', exact: true }).click();
     await expect(page.getByRole('heading', { name: 'Unlock your workspace' })).toBeVisible();
     await expect(page.getByLabel('Password', { exact: true })).toHaveValue('');
@@ -40,6 +49,67 @@ for (const standalone of [false, true]) {
     expect(broker.writes).toHaveLength(1); expect(broker.errors).toEqual([]);
   });
 }
+
+const HOUR = 60 * 60 * 1000;
+async function remembered(page: import('@playwright/test').Page) {
+  return page.evaluate(async () => {
+    const db = await new Promise<IDBDatabase>((resolve, reject) => {
+      const request = indexedDB.open('paca-unlock-session-1'); request.onsuccess = () => resolve(request.result); request.onerror = () => reject(request.error);
+    });
+    try {
+      const value = await new Promise<{ createdAt: number; expiresAt: number; encryption: CryptoKey; indexing: CryptoKey } | undefined>((resolve, reject) => {
+        const request = db.transaction('session').objectStore('session').get('current'); request.onsuccess = () => resolve(request.result); request.onerror = () => reject(request.error);
+      });
+      return value ? { createdAt: value.createdAt, expiresAt: value.expiresAt,
+        extractable: [value.encryption.extractable, value.indexing.extractable] } : null;
+    } finally { db.close(); }
+  });
+}
+
+for (const standalone of [false, true]) test(`${standalone ? 'standalone' : 'development'} reopening remembers the original deadline and requires a password at exactly 14 hours`, async ({ page, context }) => {
+  const broker = new BrokerFixture(); await broker.install(page, standalone);
+  const initial = (await remembered(page))!;
+  expect(initial.expiresAt - initial.createdAt).toBe(14 * HOUR);
+  expect(initial.extractable).toEqual([false, false]);
+  await page.close();
+  const reopened = await context.newPage(); broker.now += 13 * HOUR;
+  await broker.install(reopened, standalone, true);
+  await expect(reopened.getByRole('navigation')).toBeVisible();
+  await expect(reopened.getByLabel('Password', { exact: true })).toHaveCount(0);
+  expect(await remembered(reopened)).toEqual(initial);
+  await reopened.clock.setFixedTime(new Date(initial.expiresAt));
+  await reopened.reload();
+  await expect(reopened.getByRole('heading', { name: 'Unlock your workspace' })).toBeVisible();
+  await expect(reopened.getByRole('navigation')).toHaveCount(0);
+  expect(await remembered(reopened)).toBeNull();
+  expect(broker.requests).toEqual([]); expect(broker.socketUrls).toEqual([]);
+  await unlock(reopened);
+  expect((await remembered(reopened))?.expiresAt).toBe(initial.expiresAt + 14 * HOUR);
+});
+
+test('an open workspace locks at the deadline and checks expiry after waking', async ({ page }) => {
+  const broker = new BrokerFixture(true); await broker.install(page);
+  await page.clock.fastForward(14 * HOUR);
+  await expect(page.getByRole('heading', { name: 'Unlock your workspace' })).toBeVisible();
+  await unlock(page);
+  const next = (await remembered(page))!;
+  await page.clock.setSystemTime(new Date(next.expiresAt));
+  await page.evaluate(() => window.dispatchEvent(new Event('focus')));
+  await expect(page.getByRole('heading', { name: 'Unlock your workspace' })).toBeVisible();
+  expect(broker.requests).toEqual([]);
+});
+
+test('unlocking one waiting tab also unlocks another without a second password', async ({ page, context }) => {
+  const broker = new BrokerFixture(); await broker.install(page);
+  await page.getByRole('button', { name: 'Lock app', exact: true }).click();
+  await expect(page.getByRole('heading', { name: 'Unlock your workspace' })).toBeVisible();
+  const other = await context.newPage(); await broker.install(other, false, true);
+  await expect(other.getByRole('heading', { name: 'Unlock your workspace' })).toBeVisible();
+  await unlock(page);
+  await expect(other.getByRole('navigation')).toBeVisible();
+  await expect(other.getByLabel('Password', { exact: true })).toHaveCount(0);
+  expect(broker.requests).toEqual([]);
+});
 
 test('tampered encrypted execution records block trading and retain the ciphertext', async ({ page }) => {
   const broker = new BrokerFixture(); await broker.install(page); await broker.connected(page);

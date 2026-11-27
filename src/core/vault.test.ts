@@ -1,9 +1,13 @@
+import 'fake-indexeddb/auto';
 import { afterEach, describe, expect, it, vi } from 'vitest';
 import { Vault, VaultCipher } from './vault';
+import { IDBFactory } from 'fake-indexeddb';
+import { deleteUnlock, readUnlock, saveUnlock, UNLOCK_DURATION, UNLOCK_MARKER } from './unlock-session';
 import { testCipher } from './vault-test-fixtures';
 
-afterEach(() => vi.unstubAllGlobals());
+afterEach(() => { vi.restoreAllMocks(); vi.unstubAllGlobals(); });
 function storage() {
+  vi.stubGlobal('indexedDB', new IDBFactory());
   const values = new Map<string, string>();
   vi.stubGlobal('localStorage', { getItem: (key: string) => values.get(key) ?? null,
     setItem: (key: string, value: string) => { values.set(key, value); }, removeItem: (key: string) => { values.delete(key); } });
@@ -22,7 +26,7 @@ describe('password vault', () => {
     const other = await VaultCipher.derive('different password', new Uint8Array(32));
     await expect(other.open(first, 'credentials')).rejects.toThrow('password');
   });
-  it('round-trips all preferences only with the password and never persists it or plaintext', async () => {
+  it('round-trips encrypted preferences without persisting passwords or plaintext', async () => {
     const raw = storage(), password = 'correct horse private password';
     const created = await Vault.unlock(password, true);
     await created.set('credentials', { keyId: 'sensitive-key', secretKey: 'sensitive-secret' });
@@ -47,5 +51,67 @@ describe('password vault', () => {
     await expect(Vault.unlock(password)).rejects.toThrow('authenticated');
     raw.set('paca.vault.1', '{');
     await expect(Vault.unlock(password)).rejects.toThrow('damaged'); expect(raw.get('paca.vault.1')).toBe('{');
+  });
+  it('restores non-extractable keys across instances without deriving a password or extending the 14-hour deadline', async () => {
+    storage(); const start = Date.now(), clock = vi.spyOn(Date, 'now').mockReturnValue(start);
+    const created = await Vault.unlock('synthetic long password', true);
+    await created.set('credentials', { keyId: 'private-key', secretKey: 'private-secret' });
+    const saved = (await readUnlock())!;
+    expect(saved.expiresAt - saved.createdAt).toBe(UNLOCK_DURATION);
+    for (const key of [saved.encryption, saved.indexing]) {
+      expect(key).toBeInstanceOf(CryptoKey); expect(key.extractable).toBe(false);
+      await expect(crypto.subtle.exportKey('raw', key)).rejects.toThrow();
+    }
+    const derive = vi.spyOn(VaultCipher, 'derive');
+    clock.mockReturnValue(start + UNLOCK_DURATION - 1);
+    const resumed = await Vault.resume();
+    expect(resumed?.get('credentials')).toEqual(created.get('credentials'));
+    expect(resumed?.expiresAt).toBe(start + UNLOCK_DURATION);
+    expect(resumed?.databaseName).toBe(created.databaseName);
+    expect(derive).not.toHaveBeenCalled();
+    clock.mockReturnValue(start + UNLOCK_DURATION);
+    expect(created.isUnlocked()).toBe(false); expect(resumed?.isUnlocked()).toBe(false);
+    await expect(created.set('watchlist', [])).rejects.toThrow('locked');
+    expect(await Vault.resume()).toBeNull(); expect(await readUnlock()).toBeUndefined();
+    expect(localStorage.getItem(UNLOCK_MARKER)).toBeNull();
+  });
+  it('manual locking revokes the remembered unlock and every resumed instance immediately', async () => {
+    storage(); const created = await Vault.unlock('synthetic long password', true), resumed = (await Vault.resume())!;
+    const locking = created.lock();
+    expect(created.isUnlocked()).toBe(false); expect(resumed.isUnlocked()).toBe(false);
+    await locking; expect(await Vault.resume()).toBeNull(); expect(await readUnlock()).toBeUndefined();
+    expect((await Vault.unlock('synthetic long password')).isUnlocked()).toBe(true);
+  });
+  it.each(['expired', 'future', 'extended deadline', 'wrong header', 'wrong id', 'missing keys'])('rejects a %s remembered unlock', async reason => {
+    const raw = storage(); await Vault.unlock('synthetic long password', true);
+    const saved = (await readUnlock())!;
+    if (reason === 'expired') { saved.createdAt -= UNLOCK_DURATION; saved.expiresAt -= UNLOCK_DURATION; }
+    if (reason === 'future') { saved.createdAt += UNLOCK_DURATION; saved.expiresAt += UNLOCK_DURATION; }
+    if (reason === 'extended deadline') saved.expiresAt++;
+    if (reason === 'wrong header') saved.header += ' ';
+    if (reason === 'wrong id') saved.id = 'wrong';
+    if (reason === 'missing keys') saved.encryption = {} as CryptoKey;
+    await saveUnlock(saved);
+    expect(await Vault.resume()).toBeNull(); expect(await readUnlock()).toBeUndefined();
+    expect(raw.has('paca.vault.1')).toBe(true);
+  });
+  it('damaged preferences fail closed on automatic resume without replacing encrypted data', async () => {
+    const raw = storage(); const created = await Vault.unlock('synthetic long password', true);
+    await created.set('credentials', { keyId: 'private' }); raw.set('paca.vault.1.credentials', '{}');
+    expect(await Vault.resume()).toBeNull(); expect(raw.get('paca.vault.1.credentials')).toBe('{}');
+    await expect(Vault.unlock('synthetic long password')).rejects.toThrow('authenticated');
+  });
+  it('still permits password entry when remembered-unlock storage is unavailable', async () => {
+    storage(); vi.stubGlobal('indexedDB', { open() { throw new Error('Storage unavailable'); } });
+    const created = await Vault.unlock('synthetic long password', true);
+    expect(created.isUnlocked()).toBe(true); expect(created.rememberError).toContain('could not remember');
+    await created.set('watchlist', ['SPY']);
+    expect(await Vault.resume()).toBeNull();
+  });
+  it('does not restore keys without the matching revocation marker', async () => {
+    storage(); await Vault.unlock('synthetic long password', true);
+    localStorage.removeItem(UNLOCK_MARKER);
+    expect(await Vault.resume()).toBeNull(); expect(await readUnlock()).toBeUndefined();
+    await deleteUnlock();
   });
 });

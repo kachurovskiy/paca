@@ -66,6 +66,8 @@ export function App({ vault }: { vault: Vault }) {
   const [dialog, setDialog] = useState(false), [connecting, setConnecting] = useState(!!initialCredentials), [error, setError] = useState('');
   const [storageNotice, setStorageNotice] = useState('');
   const [locking, setLocking] = useState(false);
+  const [lockError, setLockError] = useState('');
+  const lockStarted = useRef(false);
   const current = useRef<Session | null>(null), request = useRef<AbortController | null>(null);
   useLayoutEffect(() => {
     const navigate = () => setPage(currentPage()); addEventListener('hashchange', navigate);
@@ -76,6 +78,29 @@ export function App({ vault }: { vault: Vault }) {
     request.current?.abort(); request.current = null; const prior = current.current;
     current.current = null; setSession(null); await prior?.dispose();
   };
+  const lock = async (forget = true) => {
+    if (lockStarted.current) return;
+    lockStarted.current = true; setLocking(true); setLockError('');
+    const disconnected = disconnect().catch(() => {});
+    try {
+      if (forget) await vault.lock();
+      await disconnected; location.reload();
+    } catch {
+      await disconnected; lockStarted.current = false;
+      setLockError('The saved unlock could not be cleared. Retry locking this workspace.');
+    }
+  };
+  useLayoutEffect(() => {
+    const check = () => { if (!vault.isUnlocked()) void lock(false); };
+    const timer = setTimeout(check, Math.max(0, vault.expiresAt - Date.now()));
+    // Also check after sleep/background throttling and revocation in another tab.
+    addEventListener('focus', check); addEventListener('pageshow', check); addEventListener('storage', check);
+    document.addEventListener('visibilitychange', check); check();
+    return () => {
+      clearTimeout(timer); removeEventListener('focus', check); removeEventListener('pageshow', check); removeEventListener('storage', check);
+      document.removeEventListener('visibilitychange', check);
+    };
+  }, [vault]);
   const cancelConnection = () => {
     request.current?.abort(); request.current = null; setConnecting(false); setDialog(false);
   };
@@ -98,13 +123,14 @@ export function App({ vault }: { vault: Vault }) {
     finally { if (request.current === controller) setConnecting(false); }
   };
   const changeWatchlist = (values: string[]) => { setSymbols(values); void saveWatchlist(vault, values).catch(() => setStorageNotice('Watchlist preferences could not be saved.')); };
-  if (locking) return <main class="unlock-page"><p role="status">Locking workspace…</p></main>;
+  if (locking) return <main class="unlock-page">{lockError ? <section><p role="alert">{lockError}</p><button onClick={() => void lock()}>Retry lock</button></section> : <p role="status">Locking workspace…</p>}</main>;
   return <div class="app"><header class="app-header"><a class="brand" href="#terminal">paca<span>DAY TRADING</span></a><nav aria-label="Main navigation">{pages.map(value => <a key={value} href={`#${value}`} aria-current={page === value ? 'page' : undefined}>{value}</a>)}</nav>
     <div class="header-actions"><span class={`mode-badge ${session?.environment ?? ''}`}>{session ? session.environment === 'paper' ? 'Paper' : 'Live' : connecting ? 'Connecting' : 'Disconnected'}</span>
       {session ? <button onClick={() => void disconnect()}>Disconnect</button> : <button class="primary" disabled={connecting} onClick={() => { setDialog(true); setError(''); }}>{connecting ? 'Connecting…' : 'Connect Alpaca'}</button>}
-      <button title="Disconnect and lock this workspace" onClick={() => { setLocking(true); void disconnect().then(() => location.reload(), () => location.reload()); }}>Lock app</button></div>
+      <button title="Disconnect and lock this workspace in all tabs" onClick={() => void lock()}>Lock app</button></div>
     {session && <AccountSummary session={session} />}</header>
     {storageNotice && <p class="notice" role="alert">{storageNotice}</p>}
+    {vault.rememberError && <p class="notice" role="alert">{vault.rememberError}</p>}
     {session && <Status session={session} />}
     <main aria-label="Trading terminal">{!session ? connecting && !dialog ? <section class="panel welcome" aria-busy="true"><span class="eyebrow">ALPACA CONNECTION</span><h1>Connecting to your account</h1><p role="status">Reconnecting to your saved {initialCredentials?.environment} account…</p><button onClick={cancelConnection}>Cancel connection</button></section>
       : <section class="panel welcome"><span class="eyebrow">YOUR MARKETS. ONE WORKSPACE.</span><h1>Your trading workspace</h1><p>Six charts. One trading workspace. Connect Alpaca for live market data and fast long and short execution.</p><div class="welcome-features"><span>Live market data</span><span>Portfolio insights</span><span>100 indicators</span></div><button class="primary" disabled={connecting} onClick={() => setDialog(true)}>Connect account</button><p>Account values and market evidence remain unavailable until connected.</p><small>Watchlist: {symbols.join(', ') || 'Empty'}</small></section>

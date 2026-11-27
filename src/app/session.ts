@@ -26,7 +26,7 @@ export class Session {
     const feed = isOvernightTime() ? 'boats' : 'sip';
     const broker = createBroker(credentials, feed);
     let owner: AccountOwnership | null = null, db: Database | null = null, session: Session | null = null;
-    const active = () => { if (signal.aborted) throw new DOMException('Connection cancelled.', 'AbortError'); };
+    const active = () => { vault.assertUnlocked(); if (signal.aborted) throw new DOMException('Connection cancelled.', 'AbortError'); };
     const abort = () => broker.stopReads(); signal.addEventListener('abort', abort, { once: true });
     try {
       active(); const account = await broker.account.getAccount(); active();
@@ -35,7 +35,7 @@ export class Session {
       owner = await AccountOwnership.acquire(scope); active(); db = await openDatabase(vault.cipher, vault.databaseName); active();
       const storage = new ExecutionStore(db);
       const market = new Market(broker.market, broker.stream, broker.routeFeed);
-      const trading = new Trading(owner, broker.account, broker.mutations, market, storage);
+      const trading = new Trading(owner, broker.account, broker.mutations, market, storage, Date.now, () => vault.assertUnlocked());
       const portfolio = new Portfolio(broker.account, broker.market, trading);
       session = new Session(credentials.environment, account.id, market, portfolio, trading, broker, db);
       await trading.initialize(); active();

@@ -10,7 +10,7 @@ import { capitalAvailable } from './capital';
 
 const NOW=Date.parse('2026-09-17T15:00:00Z');
 const active:Trading[]=[];afterEach(async()=>{await Promise.all(active.splice(0).map(t=>t.dispose()));});
-async function setup(environment:'paper'|'live'='paper'){
+async function setup(environment:'paper'|'live'='paper',assertAccess:()=>void=()=>{}){
   const account:Account={id:'test-account',equity:10000,lastEquity:10000,cash:10000,buyingPower:10000,portfolioValue:10000,daytradeCount:0,tradingBlocked:false,shortingEnabled:true,createdAt:null};
   let positions:Position[]=[],orders:Order[]=[],now=NOW,price=100;const saved=new Map<string,ManualCommand>();
   const storage:ExecutionStorage={getManualCommands:async()=>[...saved.values()],saveManualIntent:async c=>{saved.set(c.id,structuredClone(c));}};
@@ -27,11 +27,28 @@ async function setup(environment:'paper'|'live'='paper'){
   const locks={request:(_name:string,_opts:LockOptions,work:(lock:Lock)=>Promise<void>)=>work({name:'test',mode:'exclusive'} as Lock)} as LockManager;
   const owner=await AccountOwnership.acquire({broker:'alpaca',accountId:'test-account',environment},locks);
   const market={ready:()=>true,quote:(symbol:string)=>({symbol,price,bid:price-.01,ask:price+.01,quoteAt:now,tradeAt:now,receivedAt:now,feed:'sip' as const})};
-  const trading=new Trading(owner,reads,writes,market,storage,()=>now);active.push(trading);await trading.initialize();
+  const trading=new Trading(owner,reads,writes,market,storage,()=>now,assertAccess);active.push(trading);await trading.initialize();
   const draft:ManualOrder={symbol:'SPY',side:'sell',intent:'open_short',type:'market',quantity:10,timeInForce:'day',extendedHours:false};
   return {trading,reads,writes,storage,saved,account,draft,orders,positions:(value:Position[])=>{positions=value;},time:(value:number)=>{now=value;},price:(value:number)=>{price=value;}};
 }
 describe('manual execution authority',()=>{
+  it('fences queued broker writes when the workspace expires during durable storage',async()=>{
+    let locked=false;const h=await setup('paper',()=>{if(locked)throw new Error('Workspace locked');});
+    const save=h.storage.saveManualIntent;
+    h.storage.saveManualIntent=async command=>{await save(command);if(command.status==='pending')locked=true;};
+    expect((await h.trading.submitManual('expired',h.draft)).status).toBe('not_sent');
+    expect(h.writes.submitOrder).not.toHaveBeenCalled();
+    await expect(h.trading.submitManual('later',h.draft)).rejects.toThrow('locked');
+  });
+  it('still journals an in-flight broker acknowledgement after the workspace locks',async()=>{
+    let locked=false;const h=await setup('paper',()=>{if(locked)throw new Error('Workspace locked');});
+    const send=h.writes.submitOrder;
+    h.writes.submitOrder=vi.fn(async request=>{const result=await send(request);locked=true;return result;});
+    expect((await h.trading.submitManual('sent',h.draft)).status).toBe('acknowledged');
+    expect(h.saved.get('sent')?.brokerOrderId).toBe('order-0');
+    await expect(h.trading.cancelManual('cancel','order-0')).rejects.toThrow('locked');
+    expect(h.writes.cancelOrder).not.toHaveBeenCalled();
+  });
   it('persists before sending a short and deduplicates the same command',async()=>{
     const h=await setup();await Promise.all([h.trading.submitManual('same',h.draft),h.trading.submitManual('same',h.draft)]);
     expect(h.writes.submitOrder).toHaveBeenCalledOnce();expect(h.saved.get('same')?.commitmentCents).toBe(100000);

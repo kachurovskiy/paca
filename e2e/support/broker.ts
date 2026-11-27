@@ -4,7 +4,8 @@ import { VaultCipher, type Sealed } from '../../src/core/vault';
 
 export const PASSWORD = 'synthetic workspace password';
 export async function unlock(page: Page) {
-  await expect(page.getByLabel('Password', { exact: true })).toBeVisible();
+  await expect(page.getByLabel('Password', { exact: true }).or(page.getByRole('navigation'))).toBeVisible();
+  if (await page.getByRole('navigation').count()) return;
   await page.getByLabel('Password', { exact: true }).fill(PASSWORD);
   if (await page.getByLabel('Confirm password', { exact: true }).count()) await page.getByLabel('Confirm password', { exact: true }).fill(PASSWORD);
   await page.getByRole('button', { name: /^(Create password|Unlock)$/ }).click();
