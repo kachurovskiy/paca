@@ -6,6 +6,8 @@ import { observeOrder } from './facts';
 
 export interface ManualOrder {
   intent?: 'open_long' | 'open_short' | 'close';
+  /** Full-close UI intent; the captured quantity remains the maximum authorized holding. */
+  closeAll?: boolean;
   symbol: string;
   side: 'buy' | 'sell';
   type: 'market' | 'limit' | 'stop';

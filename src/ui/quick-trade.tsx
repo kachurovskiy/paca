@@ -4,6 +4,7 @@ import type { Position } from '../core/types';
 import { isWorkingOrder } from '../core/orders';
 import { tradingSession } from '../core/trading-session';
 import { suggestedManualLimit, type ManualOrder } from '../trading/manual-order';
+import { hasOrderConflict, stopsForFullClose } from '../trading/order-conflicts';
 import { money, number, useFeature } from './hooks';
 import { Pnl } from './controls';
 
@@ -15,8 +16,10 @@ export function QuickTrade({session,symbol,replaying,notice,onCloseReady}:{sessi
   const quote=market.quotes[symbol],position=portfolio.positions.find(p=>p.symbol===symbol);
   const allowed=session.environment==='paper'||trading.liveArmed;
   const working=portfolio.orders.some(o=>o.symbol===symbol&&isWorkingOrder(o.status));
+  const entryWorking=hasOrderConflict({symbol,type,intent:position?.side==='short'?'open_short':'open_long',side:position?.side==='short'?'sell':'buy'},position,portfolio.orders,quote?.price);
+  const protectedClose=!!stopsForFullClose(symbol,position,portfolio.orders)?.length;
   const disabled=busy||!allowed||!session.market.ready()||!!trading.hold||replaying;
-  const regular=tradingSession(portfolio.clock,now)==='regular',entryDisabled=disabled||working||stopEnabled&&(!regular||extended);
+  const regular=tradingSession(portfolio.clock,now)==='regular',entryDisabled=disabled||entryWorking||stopEnabled&&(!regular||extended);
   useLayoutEffect(()=>{setLimit('');setStopEnabled(false);setStopPrice('');setLast('');},[symbol]);
   useEffect(()=>{const timer=setInterval(()=>setNow(Date.now()),1000);return()=>clearInterval(timer);},[]);
   const send=async(intent:NonNullable<ManualOrder['intent']>,closing?:Position,fraction=1)=>{
@@ -25,13 +28,13 @@ export function QuickTrade({session,symbol,replaying,notice,onCloseReady}:{sessi
     const ticker=closing?.symbol??symbol,side=intent==='open_long'?'buy':intent==='open_short'?'sell':closing?.side==='short'?'buy':'sell';
     const qty=closing?fraction===1?Math.abs(closing.qty):Math.floor(Math.abs(closing.qty)*fraction):Number(quantity);
     if(!Number.isFinite(qty)||qty<=0){notice('Enter a positive whole-share quantity.');return;}
-    sending.current=true;setBusy(true);setLast('Submitting…');
+    sending.current=true;setBusy(true);setLast(intent==='close'?'Closing position…':'Submitting…');
     try{
       const attachStop=intent!=='close'&&stopEnabled;
       if(attachStop&&(extended||tradingSession(session.portfolio.model.clock,Date.now())!=='regular'))throw new Error('Orders with a stop loss require regular hours only.');
       const value=type==='limit'?(limit.trim()&&ticker===symbol?Number(limit):suggestedManualLimit(side,session.market.quote(ticker))??undefined):undefined;
-      const result=await session.trading.submitManual(crypto.randomUUID(),{symbol:ticker,intent,side,type,quantity:qty,limitPrice:value,timeInForce:!Number.isInteger(qty)?'day':duration,extendedHours:extended,...(attachStop?{stopLossPrice:Number(stopPrice)}:{})});
-      const status=result.status==='acknowledged'||result.status==='resolved'?`${ticker}: ${side==='buy'?'Buy':'Sell'} ${number(qty)} — ${result.order?.status??'accepted'}.`:result.status==='uncertain'?`${ticker}: response uncertain. Reconcile before another order.`:`${ticker}: ${result.error??result.status}`;
+      const result=await session.trading.submitManual(crypto.randomUUID(),{symbol:ticker,intent,side,type,quantity:qty,limitPrice:value,timeInForce:!Number.isInteger(qty)?'day':duration,extendedHours:extended,...(intent==='close'?{closeAll:fraction===1}:{}),...(attachStop?{stopLossPrice:Number(stopPrice)}:{})});
+      const status=result.status==='acknowledged'||result.status==='resolved'?`${ticker}: ${side==='buy'?'Buy':'Sell'} ${number(result.order?.qty??qty)} — ${result.order?.status??'accepted'}.`:result.status==='uncertain'?`${ticker}: response uncertain. Reconcile before another order.${intent==='close'&&result.error?` ${result.error}`:''}`:`${ticker}: ${result.error??result.status}`;
       setLast(status);notice(status);await session.portfolio.refresh();
     }catch(e){const message=e instanceof Error?e.message:'Order failed.';setLast(message);notice(message);}
     finally{sending.current=false;setBusy(false);}
@@ -58,8 +61,9 @@ export function QuickTrade({session,symbol,replaying,notice,onCloseReady}:{sessi
     {session.environment==='live'&&<label class="live-enable"><input type="checkbox" checked={trading.liveArmed} onChange={e=>void session.trading.armLive(e.currentTarget.checked).catch(e=>notice(String(e)))}/>Enable live trading</label>}
     <div class="quick-sides"><button class="buy-button" disabled={entryDisabled||position?.side==='short'} onClick={()=>void send('open_long')}>Buy / Long <small>{money(quote?.ask)}</small></button><button class="sell-button" disabled={entryDisabled||position?.side==='long'} onClick={()=>void send('open_short')}>Sell / Short <small>{money(quote?.bid)}</small></button></div>
     {replaying&&<p class="notice">Replay active · trading disabled</p>}
-    {working&&<p class="trade-help">Working order for {symbol}. Cancel it in Orders before another action.</p>}
-    {position?<div class="active-position"><div><span class={position.side==='long'?'positive':'negative'}>{position.side.toUpperCase()} {number(Math.abs(position.qty))}</span><Pnl value={position.unrealizedPl}/></div><small>Average {money(position.avgEntryPrice)}</small><div class="close-actions"><button disabled={disabled||working||Math.floor(Math.abs(position.qty)*.25)<1} onClick={()=>void send('close',position,.25)}>Close 25%</button><button disabled={disabled||working||Math.floor(Math.abs(position.qty)*.5)<1} onClick={()=>void send('close',position,.5)}>50%</button><button disabled={disabled||working} onClick={()=>void send('close',position)}>Close 100%</button></div></div>:<p class="trade-help">No position in {symbol}</p>}
+    {working&&(entryWorking&&!protectedClose?<p class="trade-help">Working entry or exit order for {symbol}. Wait for it to complete, or manage it in Orders.</p>
+      :<p class="trade-help">{!entryWorking&&'Existing stops keep their current quantities. Attach a stop loss to protect added shares. '}Full close cancels attached stops first. Manage stops in Orders before a partial close.</p>)}
+    {position?<div class="active-position"><div><span class={position.side==='long'?'positive':'negative'}>{position.side.toUpperCase()} {number(Math.abs(position.qty))}</span><Pnl value={position.unrealizedPl}/></div><small>Average {money(position.avgEntryPrice)}</small><div class="close-actions"><button disabled={disabled||working||Math.floor(Math.abs(position.qty)*.25)<1} onClick={()=>void send('close',position,.25)}>Close 25%</button><button disabled={disabled||working||Math.floor(Math.abs(position.qty)*.5)<1} onClick={()=>void send('close',position,.5)}>50%</button><button disabled={disabled||working&&!protectedClose} onClick={()=>void send('close',position)}>Close 100%</button></div></div>:<p class="trade-help">No position in {symbol}</p>}
     <div class="trade-estimate"><span>Buying power</span><strong>{money(portfolio.account?.buyingPower)}</strong></div>
     <label class="checkbox hotkeys"><input type="checkbox" checked={hotkeys} onChange={e=>setHotkeys(e.currentTarget.checked)}/>Hotkeys: Alt+L / S / X</label>
     {last&&<p class="trade-feedback" role="status">{last}</p>}

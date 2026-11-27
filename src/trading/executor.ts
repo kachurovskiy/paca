@@ -2,7 +2,8 @@ import type { AccountReads, BrokerMutations } from '../broker/capabilities';
 import { BrokerWriteError } from '../broker/capabilities';
 import { isWorkingOrder, stopLossDistanceError } from '../core/orders';
 import { tradingSession } from '../core/trading-session';
-import type { AccountObservation, Order, OrderRequest } from '../core/types';
+import type { AccountObservation, Order, OrderRequest, Position } from '../core/types';
+import { quantityUnits } from '../core/precision';
 import { observeOrder } from './facts';
 import { freshQuote, type ExecutionMarket } from './market';
 import { AccountOwnership } from './ownership';
@@ -10,6 +11,7 @@ import { accountKey } from '../core/account';
 import { EXECUTION_CONTRACT, recordKey, unresolved, type CommandAction, type CommandEvidence, type ExecutionStorage, type ManualCommand } from './records';
 import { capitalAvailable } from './capital';
 import { observeManualOrder, previewManual, type ManualOrder } from './manual-order';
+import { hasOrderConflict, stopsForFullClose } from './order-conflicts';
 export type { ManualOrder } from './manual-order';
 type Facts = AccountObservation;
 export interface TradingModel { manual: readonly ManualCommand[]; hold: string | null; liveArmed: boolean; observation: AccountObservation | null; reconciliationError: string | null }
@@ -119,27 +121,127 @@ export class Trading {
       // Recheck reviewed absences before allowing further risk; never resend them.
       if ([...this.manual.values()].some(command => command.status === 'reviewed_absent')) await this.reconcileAccount(true);
       requireFact(!this.ambiguous(captured), 'Reconcile uncertain commands before submitting another order. Review missing submissions in Orders.');
-      const facts = await this.facts(), quote = this.market.quote(captured.symbol);
-      const position = facts.positions.find(position => position.symbol === captured.symbol);
+      let facts = await this.facts();
+      let position = facts.positions.find(position => position.symbol === captured.symbol);
       const asset = await this.reads.getAsset(captured.symbol);
       requireFact(asset.tradable, 'This symbol is not tradable.');
       if (captured.intent === 'open_short') requireFact(facts.account.shortingEnabled === true && asset.shortable && asset.easyToBorrow, 'Short selling requires an enabled margin account and an easy-to-borrow symbol.');
       if (captured.extendedHours && tradingSession(facts.clock, this.now()) === 'overnight') requireFact(asset.overnightTradable, 'This symbol is not eligible for overnight trading.');
-      // An account list can lag an acknowledgement or exact-ID lookup. Retain
-      // the journal's working parent/stop until reconciliation proves completion.
-      const journalWorking = [...this.manual.values()].some(command => command.status === 'acknowledged'
-        && command.action.kind === 'submit' && command.action.request.symbol === captured.symbol);
-      requireFact(!journalWorking && !facts.orders.some(order => order.symbol === captured.symbol && isWorkingOrder(order.status)), 'Resolve this symbol’s existing order first.');
-      const capital = capitalAvailable(facts.account, [...this.manual.values()], captured.extendedHours);
-      const preview = previewManual(captured, facts.account, position, quote, capital.availableCents / 100, this.owner.scope.environment);
-      requireFact(!preview.error, preview.error ?? 'Invalid order.');
-      const request: OrderRequest = { ...preview.request, clientOrderId: `paca-${id}` };
-      this.sessionGate(facts, request);
-      const command: ManualCommand = { ...this.command(id, { kind: 'submit', request }), key: recordKey(this.scope, id),
-        scope: this.scope, contract: EXECUTION_CONTRACT, commitmentCents: captured.intent === 'close' ? 0 : Math.ceil(preview.estimatedValue * 100), order: null };
-      await this.saveManual(command);
-      return this.sendManual(command, () => this.sessionGate(facts, request));
+      let orders = await this.symbolOrders(facts, captured.symbol);
+      if (captured.intent === 'close' && captured.closeAll && position) {
+        requireFact(Number.isFinite(captured.quantity) && captured.quantity > 0, 'Enter a positive finite closing quantity.');
+        requireFact(captured.quantity >= Math.abs(position.qty), 'Position size increased. Refresh before closing.');
+        captured.quantity = Math.abs(position.qty);
+      }
+      let canceledProtection = false;
+      try {
+        if (captured.intent === 'close' && position && captured.quantity === Math.abs(position.qty) && ['market', 'limit'].includes(captured.type)) {
+          const stops = stopsForFullClose(captured.symbol, position, orders);
+          if (stops?.length) {
+            // Validate the complete close before removing any protection, including its command ID.
+            const preview = previewManual(captured, facts.account, position, this.market.quote(captured.symbol), 0, this.owner.scope.environment);
+            requireFact(!preview.error, preview.error ?? 'Invalid close.');
+            const request = { ...preview.request, clientOrderId: `paca-${id}` };
+            const prepared = this.command(id, { kind: 'submit', request });
+            this.sessionGate(facts, request);
+            const refreshed = await this.cancelStopsForClose(stops, position, facts, request);
+            canceledProtection = true; facts = refreshed; orders = await this.symbolOrders(facts, captured.symbol);
+            position = facts.positions.find(p => p.symbol === captured.symbol && Math.abs(p.qty) > 0);
+            if (!position) {
+              const complete: ManualCommand = { ...prepared, key: recordKey(this.scope, id), scope: this.scope, contract: EXECUTION_CONTRACT,
+                status: 'not_sent', commitmentCents: 0, order: null, error: 'Position already closed while canceling stops. No additional closing order was sent.' };
+              await this.saveManual(complete); return complete;
+            }
+            captured.quantity = Math.abs(position.qty);
+          }
+        }
+        const checkOrders = () => requireFact(!hasOrderConflict(captured, position, orders, this.market.quote(captured.symbol)?.price), 'Resolve this symbol’s existing order first.');
+        checkOrders();
+        const capital = capitalAvailable(facts.account, [...this.manual.values()], captured.extendedHours);
+        const preview = previewManual(captured, facts.account, position, this.market.quote(captured.symbol), capital.availableCents / 100, this.owner.scope.environment);
+        requireFact(!preview.error, preview.error ?? 'Invalid order.');
+        const request: OrderRequest = { ...preview.request, clientOrderId: `paca-${id}` };
+        this.sessionGate(facts, request);
+        const command: ManualCommand = { ...this.command(id, { kind: 'submit', request }), key: recordKey(this.scope, id),
+          scope: this.scope, contract: EXECUTION_CONTRACT, commitmentCents: captured.intent === 'close' ? 0 : Math.ceil(preview.estimatedValue * 100), order: null };
+        await this.saveManual(command);
+        const result = await this.sendManual(command, () => { this.sessionGate(facts, request); checkOrders(); });
+        if (canceledProtection && ['not_sent', 'rejected', 'uncertain'].includes(result.status)) {
+          const failed = { ...result, error: `Attached stops were canceled. ${result.error ?? 'Check the closing order and remaining position.'}` };
+          await this.saveManual(failed); return failed;
+        }
+        return result;
+      } catch (error) {
+        if (canceledProtection) throw new Error(`Closing interrupted after canceling attached stops. Check Orders and the remaining position. ${message(error)}`);
+        throw error;
+      }
     });
+  }
+  private async symbolOrders(facts: Facts, symbol: string): Promise<Order[]> {
+    // Refresh protected parents omitted from account lists before granting an exception.
+    const lookup = this.orderReads(async () => facts).lookup;
+    for (const command of this.manual.values()) if (command.status === 'acknowledged'
+      && command.action.kind === 'submit' && command.action.request.symbol === symbol
+      && command.action.request.stopLoss && command.order?.status === 'filled') await this.reconcileManual(command, lookup);
+    const journal = [...this.manual.values()].filter(command => command.status === 'acknowledged'
+      && command.action.kind === 'submit' && command.action.request.symbol === symbol);
+    requireFact(!journal.some(command => !command.order || command.error), 'Resolve this symbol’s existing order first.');
+    return [...facts.orders, ...journal.flatMap(command => command.order ? [command.order] : [])];
+  }
+  private async cancelStopsForClose(stops: Order[], position: Position, facts: Facts, request: OrderRequest): Promise<Facts> {
+    let remaining = quantityUnits(Math.abs(position.qty));
+    const confirmed = new Map<string, Order>();
+    try {
+      for (const stop of stops) {
+        this.sessionGate(facts, request);
+        const latest = await this.reads.getOrder(stop.id); this.ready();
+        requireFact(latest.id === stop.id, 'Attached stop identity changed. Reconcile before closing.');
+        let observed = observeOrder([stop], latest)[0];
+        requireFact(observed.id === stop.id && observed.type === stop.type && observed.stopPrice === stop.stopPrice, 'Attached stop changed. Reconcile before closing.');
+        let cancellation: ManualCommand | undefined;
+        if (isWorkingOrder(observed.status)) {
+          requireFact(['new', 'accepted', 'held', 'partially_filled'].includes(observed.status), 'Attached stop is not ready to cancel. Reconcile before closing.');
+          const cancelId = crypto.randomUUID();
+          cancellation = { ...this.command(cancelId, { kind: 'cancel', orderId: stop.id, symbol: stop.symbol }),
+            key: recordKey(this.scope, cancelId), scope: this.scope, contract: EXECUTION_CONTRACT, commitmentCents: 0, order: observed };
+          await this.saveManual(cancellation);
+          cancellation = await this.sendManual(cancellation, () => this.sessionGate(facts, request));
+          requireFact(cancellation.status !== 'not_sent', cancellation.error ?? 'Stop cancellation was not sent.');
+          // A successful DELETE only requests cancellation. Confirm the exact order before any close.
+          for (let attempt = 0; attempt < 10; attempt++) {
+            if (attempt) await new Promise(resolve => setTimeout(resolve, 250));
+            this.ready();
+            const next = await this.reads.getOrder(stop.id);
+            requireFact(cancellation.status !== 'rejected' || !isWorkingOrder(next.status), cancellation.error ?? 'Stop cancellation was rejected.');
+            cancellation = this.observeManual(cancellation, next);
+            await this.saveManual(cancellation); observed = cancellation.order!;
+            if (!isWorkingOrder(observed.status)) break;
+          }
+        }
+        requireFact(['canceled', 'filled', 'expired', 'rejected'].includes(observed.status), 'Stop cancellation is not confirmed. Reconcile before trying again.');
+        remaining -= quantityUnits(observed.filledQty!) - quantityUnits(stop.filledQty!);
+        requireFact(remaining >= 0n, 'Stop fills exceed the confirmed position. Reconcile before closing.');
+        confirmed.set(stop.id, observed);
+      }
+      // Carry terminal exact-ID evidence into parent journals, even if a list briefly lags.
+      for (const command of this.manual.values()) if (command.status === 'acknowledged' && command.action.kind === 'submit' && command.order?.legs?.some(leg => confirmed.has(leg.id))) {
+        const order = { ...command.order, legs: command.order.legs.map(leg => confirmed.has(leg.id) ? observeOrder([leg], confirmed.get(leg.id)!)[0] : leg) };
+        await this.saveManual(this.observeManual(command, order));
+      }
+      const refreshed = await this.facts();
+      const merge = (order: Order): Order => {
+        const proof = confirmed.get(order.id), current = proof ? observeOrder([proof], order)[0] : order;
+        return current.legs ? { ...current, legs: current.legs.map(merge) } : current;
+      };
+      refreshed.orders = refreshed.orders.map(merge);
+      const current = refreshed.positions.find(p => p.symbol === position.symbol && Math.abs(p.qty) > 0);
+      requireFact(!current || current.side === position.side && quantityUnits(Math.abs(current.qty)) <= remaining,
+        'Position size changed or stop fills have not reached holdings yet. Reconcile before closing.');
+      // Public snapshots are rebuilt by reconciliation, which also retains omitted journal orders.
+      return refreshed;
+    } catch (error) {
+      throw new Error(`Close interrupted during stop cancellation. No closing order was sent. Check Orders and the remaining position. ${message(error)}`);
+    }
   }
   cancelManual(id: string, orderId: string): Promise<ManualCommand> {
     return this.enqueue(async () => {

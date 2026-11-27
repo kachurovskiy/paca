@@ -21,6 +21,13 @@ export function validateQuantity(value: unknown, allowZero = false): asserts val
     && numerator * QUANTITY_SCALE / denominator <= BigInt(Number.MAX_SAFE_INTEGER), 'quantity', 'unsupported_quantity_precision');
 }
 
+/** Exact share units for reconciling fills without rounding up inventory. */
+export function quantityUnits(value: number): bigint {
+  validateQuantity(value, true);
+  const { numerator, denominator } = decimal(value);
+  return numerator * QUANTITY_SCALE / denominator;
+}
+
 /** Floor a new order to 1e-9 shares using exact decimal arithmetic, never above budget. */
 export function quantityWithinBudget(capitalCents: number, priceUsd: number): number {
   integer(capitalCents, 'capitalCents');

@@ -61,7 +61,7 @@ describe('manual execution authority',()=>{
     if(protectedOrder){h.orders[0]={...h.orders[0],status:'filled',filledQty:10};await h.trading.reconcile();}
     h.positions([{symbol:'SPY',side:'short',qty:-10,avgEntryPrice:100,currentPrice:100,marketValue:-1000,unrealizedPl:0,unrealizedPlpc:0}]);
     await expect(h.trading.submitManual('duplicate',h.draft)).rejects.toThrow('existing order');
-    await expect(h.trading.submitManual('close',{...h.draft,intent:'close',side:'buy'})).rejects.toThrow('existing order');
+    await expect(h.trading.submitManual('close',{...h.draft,intent:'close',side:'buy',quantity:protectedOrder?5:10})).rejects.toThrow('existing order');
     expect(h.writes.submitOrder).toHaveBeenCalledOnce();
     h.orders[0]={...h.orders[0],status:'canceled',legs:h.orders[0].legs?.map(child=>({...child,status:'canceled'}))};
     await h.trading.reconcile();
@@ -262,6 +262,190 @@ describe('uncertain submission recovery',()=>{
 });
 
 describe('broker-held OTO stops',()=>{
+  async function filledProtection(side:'buy'|'sell'='buy', environment:'paper'|'live'='paper', assertAccess:()=>void=()=>{}) {
+    const h=await setup(environment,assertAccess);
+    if(environment==='live')await h.trading.armLive(true);
+    const draft:ManualOrder={...h.draft,side,intent:side==='buy'?'open_long':'open_short',stopLossPrice:side==='buy'?98:102};
+    await h.trading.submitManual('protected',draft);
+    h.orders[0].status='filled';h.orders[0].filledQty=10;h.orders[0].legs![0].status='new';
+    const position:Position={symbol:'SPY',side:side==='buy'?'long':'short',qty:side==='buy'?10:-10,avgEntryPrice:100,currentPrice:100,marketValue:side==='buy'?1000:-1000,unrealizedPl:0,unrealizedPlpc:0};
+    h.positions([position]);await h.trading.reconcile();
+    h.reads.getOrder=async id=>structuredClone(h.orders.flatMap(order=>[order,...(order.legs??[])]).find(order=>order.id===id)!);
+    return {...h,draft,position};
+  }
+  async function closingProtection(side:'buy'|'sell'='buy', environment:'paper'|'live'='paper', assertAccess:()=>void=()=>{}) {
+    const h=await filledProtection(side,environment,assertAccess);
+    const stop=h.orders[0].legs![0];
+    h.writes.cancelOrder=vi.fn(async id=>{
+      expect([...h.saved.values()].some(c=>c.status==='pending'&&c.action.kind==='cancel'&&c.action.orderId===id)).toBe(true);
+      h.orders.flatMap(o=>o.legs??[]).find(o=>o.id===id)!.status='canceled';
+    });
+    const close:ManualOrder={...h.draft,intent:'close',closeAll:true,side:side==='buy'?'sell':'buy',stopLossPrice:undefined};
+    return {...h,stop,close};
+  }
+  it.each(['buy','sell'] as const)('cancels all attached stops before one full %s-position close and deduplicates clicks',async side=>{
+    const h=await closingProtection(side);
+    await h.trading.submitManual('add',{...h.draft,quantity:3});
+    h.orders[1].status='filled';h.orders[1].filledQty=3;h.orders[1].legs![0].status='new';
+    h.positions([{...h.position,qty:side==='buy'?13:-13}]);await h.trading.reconcile();
+    const write=h.writes.submitOrder;
+    h.writes.submitOrder=vi.fn(async request=>{
+      expect(h.orders.flatMap(o=>o.legs??[]).every(stop=>stop.status==='canceled')).toBe(true);
+      expect(h.trading.model.manual.filter(c=>c.action.kind==='cancel').every(c=>c.status==='resolved')).toBe(true);
+      return write(request);
+    });
+    const close={...h.close,quantity:13};
+    const results=await Promise.all([h.trading.submitManual('close',close),h.trading.submitManual('close',close)]);
+    expect(results[0].status).toBe('acknowledged');expect(results[1].brokerOrderId).toBe(results[0].brokerOrderId);
+    expect(h.writes.cancelOrder).toHaveBeenCalledTimes(2);expect(h.writes.submitOrder).toHaveBeenCalledOnce();
+    expect(h.writes.submitOrder).toHaveBeenCalledWith(expect.objectContaining({side:close.side,qty:13}));
+    await h.trading.initialize();await expect(h.trading.submitManual('duplicate',close)).rejects.toThrow('existing order');
+  });
+  it('waits for exact-order cancellation confirmation instead of trusting the DELETE response',async()=>{
+    const h=await closingProtection(),read=h.reads.getOrder;let polls=0;
+    h.writes.cancelOrder=vi.fn(async()=>{h.stop.status='pending_cancel';});
+    h.reads.getOrder=async id=>{
+      if(id===h.stop.id&&h.stop.status==='pending_cancel'){
+        expect(h.writes.submitOrder).toHaveBeenCalledOnce();if(++polls===3)h.stop.status='canceled';
+      }
+      return read(id);
+    };
+    expect((await h.trading.submitManual('close',h.close)).status).toBe('acknowledged');
+    expect(polls).toBe(3);expect(h.writes.cancelOrder).toHaveBeenCalledOnce();expect(h.writes.submitOrder).toHaveBeenCalledTimes(2);
+  });
+  it.each([3.5,10])('uses fresh remaining inventory when a stop fills %s shares during cancellation',async fills=>{
+    const h=await closingProtection();
+    h.writes.cancelOrder=vi.fn(async()=>{
+      h.stop.status=fills===10?'filled':'canceled';h.stop.filledQty=fills;
+      h.positions(fills===10?[]:[{...h.position,qty:10-fills}]);
+    });
+    const result=await h.trading.submitManual('close',h.close);
+    if(fills===10){expect(result.status).toBe('not_sent');expect(result.error).toContain('already closed');expect(h.writes.submitOrder).toHaveBeenCalledOnce();}
+    else{expect(result.order?.qty).toBe(6.5);expect(h.writes.submitOrder).toHaveBeenLastCalledWith(expect.objectContaining({qty:6.5,side:'sell'}));}
+  });
+  it('does not over-close when holdings lag a confirmed stop fill',async()=>{
+    const h=await closingProtection();
+    h.writes.cancelOrder=vi.fn(async()=>{h.stop.status='canceled';h.stop.filledQty=4;});
+    await expect(h.trading.submitManual('close',h.close)).rejects.toThrow('stop fills have not reached holdings');
+    expect(h.writes.submitOrder).toHaveBeenCalledOnce();
+  });
+  it('keeps pending cancellations durable across reload and never sends the close without confirmation',async()=>{
+    const h=await closingProtection();h.writes.cancelOrder=vi.fn(async()=>{h.stop.status='pending_cancel';});
+    await expect(h.trading.submitManual('close',h.close)).rejects.toThrow('cancellation is not confirmed');
+    expect(h.trading.model.manual.some(c=>c.action.kind==='cancel'&&c.status==='acknowledged')).toBe(true);
+    await h.trading.initialize();await expect(h.trading.submitManual('retry',h.close)).rejects.toThrow('Reconcile uncertain');
+    expect(h.writes.submitOrder).toHaveBeenCalledOnce();expect(h.writes.cancelOrder).toHaveBeenCalledOnce();
+  });
+  it('retains uncertainty if the cancellation response and subsequent lookup are both lost',async()=>{
+    const h=await closingProtection(),read=h.reads.getOrder;let sent=false;
+    h.writes.cancelOrder=vi.fn(async()=>{sent=true;throw new BrokerWriteError('cancel response lost',true);});
+    h.reads.getOrder=async id=>{if(sent)throw new Error('lookup unavailable');return read(id);};
+    await expect(h.trading.submitManual('close',h.close)).rejects.toThrow('lookup unavailable');
+    expect(h.trading.model.manual.some(c=>c.action.kind==='cancel'&&c.status==='uncertain')).toBe(true);
+    expect(h.writes.submitOrder).toHaveBeenCalledOnce();
+  });
+  it('can finish a close after a lost cancellation response when an exact lookup proves cancellation',async()=>{
+    const h=await closingProtection();
+    h.writes.cancelOrder=vi.fn(async()=>{h.stop.status='canceled';throw new BrokerWriteError('cancel response lost',true);});
+    expect((await h.trading.submitManual('close',h.close)).status).toBe('acknowledged');
+    expect(h.writes.cancelOrder).toHaveBeenCalledOnce();expect(h.writes.submitOrder).toHaveBeenCalledTimes(2);
+  });
+  it('keeps a rejected cancellation rejected so it can be retried after the broker issue is resolved',async()=>{
+    const h=await closingProtection(),cancel=h.writes.cancelOrder;
+    h.writes.cancelOrder=vi.fn(async()=>{throw new BrokerWriteError('cancellation rejected',false);});
+    await expect(h.trading.submitManual('close',h.close)).rejects.toThrow('cancellation rejected');
+    expect(h.trading.model.manual.find(c=>c.action.kind==='cancel')?.status).toBe('rejected');
+    expect(h.writes.submitOrder).toHaveBeenCalledOnce();
+    h.writes.cancelOrder=cancel;
+    expect((await h.trading.submitManual('retry',h.close)).status).toBe('acknowledged');
+  });
+  it('reports removed protection and retains uncertainty when the closing response is lost',async()=>{
+    const h=await closingProtection();vi.mocked(h.writes.submitOrder).mockRejectedValueOnce(new BrokerWriteError('close response lost',true));
+    const result=await h.trading.submitManual('close',h.close);
+    expect(result.status).toBe('uncertain');expect(result.error).toContain('Attached stops were canceled');
+    await expect(h.trading.submitManual('retry',h.close)).rejects.toThrow('Reconcile uncertain');
+    expect(h.writes.submitOrder).toHaveBeenCalledTimes(2);expect(h.writes.cancelOrder).toHaveBeenCalledOnce();
+  });
+  it('uses terminal cancellation evidence when account order lists briefly lag',async()=>{
+    const h=await closingProtection(),stale=structuredClone(h.orders);h.reads.getOrders=async()=>stale;
+    expect((await h.trading.submitManual('close',h.close)).status).toBe('acknowledged');
+    expect(h.writes.submitOrder).toHaveBeenCalledTimes(2);
+  });
+  it.each(['invalid limit','invalid id','invalid quantity','closed session','opposite side','pending entry','partial close'])('does not remove stops for a close with %s',async scenario=>{
+    const h=await closingProtection(),draft={...h.close};let id='close';
+    if(scenario==='invalid limit'){draft.type='limit';draft.limitPrice=NaN;}
+    if(scenario==='invalid id')id='invalid id';
+    if(scenario==='invalid quantity')draft.quantity=Infinity;
+    if(scenario==='closed session')h.time(Date.parse('2026-09-17T20:00:01Z'));
+    if(scenario==='opposite side')draft.side='buy';
+    if(scenario==='pending entry')await h.trading.submitManual('add',{...h.draft,quantity:1});
+    if(scenario==='partial close'){draft.quantity=5;draft.closeAll=false;}
+    const writes=vi.mocked(h.writes.submitOrder).mock.calls.length;
+    await expect(h.trading.submitManual(id,draft)).rejects.toThrow();
+    expect(h.writes.cancelOrder).not.toHaveBeenCalled();expect(h.writes.submitOrder).toHaveBeenCalledTimes(writes);
+  });
+  it('does not drop another symbol’s journal-backed order from the displayed account while closing',async()=>{
+    const h=await closingProtection();
+    await h.trading.submitManual('other',{...h.draft,symbol:'QQQ',stopLossPrice:undefined});await h.trading.reconcile();
+    h.reads.getOrders=async()=>structuredClone(h.orders.filter(order=>order.symbol==='SPY'));
+    await h.trading.submitManual('close',h.close);
+    expect(h.trading.model.observation?.orders.some(order=>order.symbol==='QQQ'&&order.status==='new')).toBe(true);
+  });
+  it('retains protection when cancellation cannot be journaled',async()=>{
+    const h=await closingProtection(),save=h.storage.saveManualIntent;
+    h.storage.saveManualIntent=async c=>{if(c.action.kind==='cancel')throw new Error('disk full');await save(c);};
+    await expect(h.trading.submitManual('close',h.close)).rejects.toThrow('disk full');
+    expect(h.writes.cancelOrder).not.toHaveBeenCalled();expect(h.stop.status).toBe('new');
+  });
+  it('disarming while the cancellation is being stored prevents the DELETE',async()=>{
+    const h=await closingProtection('buy','live'),save=h.storage.saveManualIntent;let disarm:Promise<void>|undefined;
+    h.storage.saveManualIntent=async c=>{await save(c);if(c.action.kind==='cancel'&&c.status==='pending')disarm=h.trading.armLive(false);};
+    await expect(h.trading.submitManual('close',h.close)).rejects.toThrow('Enable live');await disarm;
+    expect(h.writes.cancelOrder).not.toHaveBeenCalled();expect(h.writes.submitOrder).toHaveBeenCalledOnce();
+  });
+  it('locking after cancellation prevents a subsequent closing order',async()=>{
+    let locked=false;const h=await closingProtection('buy','paper',()=>{if(locked)throw new Error('Workspace locked');});
+    h.writes.cancelOrder=vi.fn(async()=>{h.stop.status='canceled';locked=true;});
+    await expect(h.trading.submitManual('close',h.close)).rejects.toThrow('Workspace locked');
+    expect(h.writes.submitOrder).toHaveBeenCalledOnce();
+  });
+  it.each(['buy','sell'] as const)('adds repeatedly to a filled %s while retaining every attached stop',async side=>{
+    const h=await filledProtection(side),stop=structuredClone(h.orders[0].legs![0]);
+    await h.trading.initialize();await h.trading.reconcile();
+    await expect(h.trading.submitManual('close',{...h.draft,side:side==='buy'?'sell':'buy',intent:'close',quantity:5,stopLossPrice:undefined})).rejects.toThrow('existing order');
+    await h.trading.submitManual('add',{...h.draft,quantity:3});
+    expect(h.writes.submitOrder).toHaveBeenCalledTimes(2);
+    expect(h.orders[0].legs![0]).toEqual(stop);
+    expect(h.orders[1].legs![0]).toMatchObject({qty:3,side:stop.side,stopPrice:stop.stopPrice});
+    await expect(h.trading.submitManual('duplicate',{...h.draft,quantity:3})).rejects.toThrow('existing order');
+    h.orders[1].status='filled';h.orders[1].filledQty=3;h.orders[1].legs![0].status='new';
+    h.positions([{...h.position,qty:side==='buy'?13:-13}]);await h.trading.reconcile();
+    await h.trading.submitManual('add-again',{...h.draft,quantity:2,stopLossPrice:undefined});
+    expect(h.writes.submitOrder).toHaveBeenCalledTimes(3);expect(h.writes.cancelOrder).not.toHaveBeenCalled();
+    expect(h.orders[0].legs![0]).toEqual(stop);
+    expect(h.orders[2].legs).toBeUndefined();
+  });
+  it('refreshes an omitted protected parent by exact ID before permitting an addition',async()=>{
+    const h=await filledProtection();h.reads.getOrders=async()=>[];
+    h.reads.getOrder=vi.fn(async()=>structuredClone(h.orders[0]));
+    await h.trading.submitManual('add',{...h.draft,quantity:1});
+    expect(h.reads.getOrder).toHaveBeenCalledWith('order-0');expect(h.writes.submitOrder).toHaveBeenCalledTimes(2);
+  });
+  it('blocks if an omitted stop cannot be refreshed or has begun filling',async()=>{
+    const h=await filledProtection();h.reads.getOrders=async()=>[];
+    h.reads.getOrder=async()=>{throw new Error('Stop lookup unavailable');};
+    await expect(h.trading.submitManual('failed',h.draft)).rejects.toThrow('lookup unavailable');
+    h.reads.getOrder=async()=>({...h.orders[0],legs:h.orders[0].legs!.map(stop=>({...stop,status:'partially_filled',filledQty:1}))});
+    await expect(h.trading.submitManual('triggered',h.draft)).rejects.toThrow('existing order');
+    expect(h.writes.submitOrder).toHaveBeenCalledOnce();
+  });
+  it('rechecks the existing stop trigger after durable storage, even when the added shares have no new stop',async()=>{
+    const h=await filledProtection(),save=h.storage.saveManualIntent;
+    h.storage.saveManualIntent=async command=>{await save(command);if(command.id==='add'&&command.status==='pending')h.price(97);};
+    const result=await h.trading.submitManual('add',{...h.draft,quantity:1,stopLossPrice:undefined});
+    expect(result.status).toBe('not_sent');expect(result.error).toContain('existing order');
+    expect(result.commitmentCents).toBe(0);expect(h.writes.submitOrder).toHaveBeenCalledOnce();
+  });
   for(const side of ['buy','sell'] as const)for(const type of ['market','limit'] as const)for(const timeInForce of ['day','gtc'] as const){
     it(`journals and submits one ${timeInForce} ${type} ${side} with its opposite-side stop`,async()=>{
       const h=await setup(),stop=side==='buy'?98:102;
