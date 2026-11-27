@@ -23,8 +23,8 @@ async function chartFixture(page: Parameters<BrokerFixture['install']>[0]) {
 
 const paint = (page: Parameters<BrokerFixture['install']>[0]) => page.evaluate(() => new Promise<void>(resolve => requestAnimationFrame(() => requestAnimationFrame(() => resolve()))));
 
-test('all 100 indicator definitions render without browser errors', async ({ page }) => {
-  test.setTimeout(120_000);
+test('all 100 indicator definitions render and accept live updates without browser errors', async ({ page }) => {
+  test.setTimeout(180_000);
   const broker = await chartFixture(page);
   await page.locator('.indicators-trigger').click();
   while (await page.locator('.active-studies [aria-label^="Remove"]').count()) await page.locator('.active-studies [aria-label^="Remove"]').first().click();
@@ -32,6 +32,10 @@ test('all 100 indicator definitions render without browser errors', async ({ pag
     await page.getByLabel('Search indicators').fill(def.name);
     await page.locator('.indicator-result strong').getByText(def.name, { exact: true }).click();
     await expect(page.locator('.indicator-legend')).toContainText(def.short);
+    await paint(page);
+    broker.tradePrice = Math.round((broker.tradePrice + .01) * 100) / 100;
+    await broker.advance(page, 1000);
+    await expect(page.locator('.chart-bottom')).toContainText(`$${broker.tradePrice.toFixed(2)}`);
     await paint(page);
     expect(broker.errors, def.name).toEqual([]);
     await page.locator('.active-studies [aria-label^="Remove"]').click();

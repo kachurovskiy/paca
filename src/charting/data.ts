@@ -5,6 +5,7 @@ import { INTERVALS } from './workspace';
 const ny = new Intl.DateTimeFormat('en-US', { timeZone: 'America/New_York', hour: '2-digit', minute: '2-digit', hourCycle: 'h23' });
 const exchangeDate = new Intl.DateTimeFormat('en-CA', { timeZone: 'America/New_York', year:'numeric', month:'2-digit', day:'2-digit' });
 const dayCache = new Map<number,number>();
+const regularCache = new Map<number,boolean>();
 /** Wickline's daily studies expect exchange-local calendar dates, while chart coordinates stay UTC. */
 export function exchangeCalendarBars(bars: Candle[]): Candle[] {
   return bars.map(bar=>{
@@ -17,8 +18,11 @@ export function exchangeCalendarBars(bars: Candle[]): Candle[] {
   });
 }
 export function regularBar(time: number): boolean {
+  const cached=regularCache.get(time);if(cached!==undefined)return cached;
   const parts=Object.fromEntries(ny.formatToParts(time*1000).map(p=>[p.type,p.value]));
-  const minute=Number(parts.hour)*60+Number(parts.minute); return minute>=570 && minute<960;
+  const minute=Number(parts.hour)*60+Number(parts.minute),regular=minute>=570 && minute<960;
+  regularCache.set(time,regular);if(regularCache.size>60000)regularCache.delete(regularCache.keys().next().value!);
+  return regular;
 }
 export function candles(bars: Bar[]): Candle[] {
   const unique=new Map<number,Candle>();
@@ -37,6 +41,6 @@ export function liveCandle(bars: Candle[], quote: Quote | undefined, timeframe: 
   // After a date boundary, wait for history to establish those bars' new origin/DST offset.
   if((seconds===2700||seconds>3600)&&exchangeDate.format(tradeTime*1000)!==exchangeDate.format(last.time*1000))return bars;
   const time=last.time+Math.floor((tradeTime-last.time)/seconds)*seconds;
-  if(time===last.time) return [...bars.slice(0,-1),{...last,close:quote.price,high:Math.max(last.high,quote.price),low:Math.min(last.low,quote.price)}];
+  if(time===last.time) return quote.price===last.close?bars:[...bars.slice(0,-1),{...last,close:quote.price,high:Math.max(last.high,quote.price),low:Math.min(last.low,quote.price)}];
   return [...bars,{time,open:quote.price,high:quote.price,low:quote.price,close:quote.price,volume:0}];
 }

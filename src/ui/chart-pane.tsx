@@ -2,12 +2,14 @@ import { useEffect, useLayoutEffect, useMemo, useRef, useState } from 'preact/ho
 import { createChart, CandlestickSeries, BarSeries, LineSeries, AreaSeries, BaselineSeries, HistogramSeries, ColorType, CrosshairMode, PriceScaleMode, LineStyle, LineType,
   type IChartApi, type ISeriesApi, type SeriesType, type UTCTimestamp, type Time, type IPriceLine } from 'lightweight-charts';
 import type { Session } from '../app/session';
+import { MAX_CHART_BARS } from '../core/bar-history';
 import { candles, liveCandle, regularBar, exchangeCalendarBars } from '../charting/data';
 import { INDICATORS, PALETTE, heikinAshi, indicatorLabel } from '../charting/indicators';
 import type { Candle, IndicatorInstance } from '../charting/types';
 import { BandFill, DrawingLayer } from '../charting/primitives';
 import { INTERVALS, type ChartConfig, type ChartPoint, type Drawing, type DrawingTool } from '../charting/workspace';
 import { ViewRangeLink, indexAtTime, timeAtIndex } from '../charting/view-range';
+import { SeriesData } from '../charting/series-data';
 import { money, useFeature } from './hooks';
 
 type CrosshairListener = (source: string, time: number | null) => void;
@@ -18,14 +20,19 @@ export class ChartLink {
   move(source: string, time: number | null) { if(this.publishing) return; this.publishing=true; try { this.listeners.forEach(l=>l(source,time)); } finally {this.publishing=false;} }
 }
 const up='#26b99a',down='#ed6478',blue='#73a5ff';
-type ChartRuntime = { chart: IChartApi; main: ISeriesApi<SeriesType>; indicators: ISeriesApi<SeriesType>[]; studyKey?: string; studies: Map<string,{series:ISeriesApi<SeriesType>[];fills:BandFill[]}>; lines: IPriceLine[]; layer: DrawingLayer; compare?: ISeriesApi<'Line'>; compareSymbol?: string };
+type ChartRuntime = { chart: IChartApi; main: ISeriesApi<SeriesType>; data: SeriesData; baseline?: number; indicators: ISeriesApi<SeriesType>[]; studyKey?: string; studies: Map<string,{series:ISeriesApi<SeriesType>[];fills:BandFill[]}>; lines: IPriceLine[]; layer: DrawingLayer; compare?: ISeriesApi<'Line'>; compareSymbol?: string };
 const timestamp=(time:number)=>time as UTCTimestamp;
+const bounded=(bars:Candle[])=>bars.length>MAX_CHART_BARS?bars.slice(-MAX_CHART_BARS):bars;
+const timeLabel=new Intl.DateTimeFormat('en-US',{timeZone:'America/New_York',hour:'2-digit',minute:'2-digit',hour12:false});
+const dateLabel=new Intl.DateTimeFormat('en-US',{timeZone:'America/New_York',month:'short',day:'numeric'});
+const crosshairLabel=new Intl.DateTimeFormat('en-US',{timeZone:'America/New_York',month:'short',day:'numeric',hour:'2-digit',minute:'2-digit'});
 
 export function ChartPane({ session, config, active, maximized, tool, magnet, link, syncCrosshair, change, activate, maximize, indicators, replayChanged }: {
   session: Session; config: ChartConfig; active: boolean; maximized: boolean; tool: DrawingTool; magnet: boolean; link: ChartLink; syncCrosshair: boolean;
   change: (patch: Partial<ChartConfig>) => void; activate: () => void; maximize: () => void; indicators: () => void; replayChanged: (replaying: boolean) => void;
 }) {
   const market=useFeature(session.market), portfolio=useFeature(session.portfolio);
+  const quote=market.quotes[config.symbol],comparisonQuote=market.quotes[config.compare];
   const host=useRef<HTMLDivElement>(null), runtime=useRef<ChartRuntime>(), current=useRef({config,tool,magnet,change,active,syncCrosshair,activate});
   current.current={config,tool,magnet,change,active,syncCrosshair,activate};
   const dataRef=useRef<Candle[]>([]), firstPoint=useRef<ChartPoint>(), drag=useRef<{drawing:Drawing;point:number}>();
@@ -40,7 +47,7 @@ export function ChartPane({ session, config, active, maximized, tool, magnet, li
     const controller=new AbortController(); let busy=false;
     setHistory([]);setComparison([]);setError('');setLoading(true);
     const load=async()=>{ if(busy)return;busy=true;
-      try {const bars=await session.market.bars(config.symbol,config.timeframe,controller.signal);if(!controller.signal.aborted){setHistory(candles(bars));setError('');}}
+      try {const bars=await session.market.bars(config.symbol,config.timeframe,controller.signal);if(!controller.signal.aborted){setHistory(bounded(liveCandle(candles(bars),session.market.model.quotes[config.symbol],config.timeframe)));setError('');}}
       catch(e){if(!controller.signal.aborted)setError(e instanceof Error?e.message:'Chart history unavailable.');}
       finally{if(!controller.signal.aborted)setLoading(false);busy=false;}
     };
@@ -54,15 +61,12 @@ export function ChartPane({ session, config, active, maximized, tool, magnet, li
     return()=>{controller.abort();clearInterval(timer);};
   },[session,config.compare,config.timeframe,market.feed]);
   useEffect(()=>{
-    const quote=market.quotes[config.symbol];if(!quote)return;
-    setHistory(previous=>liveCandle(previous,quote,config.timeframe).slice(-10000));
-  },[market.quotes[config.symbol],config.symbol,config.timeframe]);
-  const replayLength=config.extended||INTERVALS.find(t=>t.value===config.timeframe)!.seconds>=86400?history.length:history.filter(b=>regularBar(b.time)).length;
-  const bars=useMemo(()=>{
-    let values=liveCandle(history,market.quotes[config.symbol],config.timeframe);
-    if(!config.extended && INTERVALS.find(t=>t.value===config.timeframe)!.seconds<86400)values=values.filter(b=>regularBar(b.time));
-    return replay===null?values:values.slice(0,replay);
-  },[history,market.quotes[config.symbol],config.timeframe,config.extended,replay]);
+    if(!quote)return;
+    setHistory(previous=>bounded(liveCandle(previous,quote,config.timeframe)));
+  },[quote?.price,quote?.timestamp,config.symbol,config.timeframe]);
+  const visibleHistory=useMemo(()=>config.extended||INTERVALS.find(t=>t.value===config.timeframe)!.seconds>=86400?history:history.filter(b=>regularBar(b.time)),[history,config.timeframe,config.extended]);
+  const replayLength=visibleHistory.length;
+  const bars=useMemo(()=>replay===null?visibleHistory:visibleHistory.slice(0,replay),[visibleHistory,replay]);
   dataRef.current=bars;
   useEffect(()=>{
     if(!playing || replay===null)return;
@@ -75,8 +79,8 @@ export function ChartPane({ session, config, active, maximized, tool, magnet, li
       panes:{separatorColor:'#293344',separatorHoverColor:'#4a658c',enableResize:true}},
       grid:{vertLines:{color:'#1c2431'},horzLines:{color:'#1c2431'}},crosshair:{mode:CrosshairMode.Normal},
       rightPriceScale:{borderColor:'#293344',minimumWidth:62},timeScale:{borderColor:'#293344',timeVisible:true,secondsVisible:false,rightOffset:5,minBarSpacing:.01,lockVisibleTimeRangeOnResize:true,
-        tickMarkFormatter:(time:Time,type:number)=>new Date(Number(time)*1000).toLocaleString('en-US',{timeZone:'America/New_York',...(type>=3?{hour:'2-digit',minute:'2-digit',hour12:false}:{month:'short',day:'numeric'})})},
-      localization:{locale:'en-US',timeFormatter:(time:Time)=>new Date(Number(time)*1000).toLocaleString('en-US',{timeZone:'America/New_York',month:'short',day:'numeric',hour:'2-digit',minute:'2-digit'})}});
+        tickMarkFormatter:(time:Time,type:number)=>(type>=3?timeLabel:dateLabel).format(Number(time)*1000)},
+      localization:{locale:'en-US',timeFormatter:(time:Time)=>crosshairLabel.format(Number(time)*1000)}});
     let main: ISeriesApi<SeriesType>;
     const common={priceLineVisible:true,lastValueVisible:true};
     if(['Candles','Hollow candles','Heikin Ashi'].includes(config.type))main=chart.addSeries(CandlestickSeries,{...common,upColor:config.type==='Hollow candles'?'transparent':up,downColor:down,borderUpColor:up,borderDownColor:down,wickUpColor:up,wickDownColor:down});
@@ -86,7 +90,7 @@ export function ChartPane({ session, config, active, maximized, tool, magnet, li
     else if(config.type==='Columns')main=chart.addSeries(HistogramSeries,{...common,color:blue});
     else main=chart.addSeries(LineSeries,{...common,color:blue,lineWidth:2,lineType:config.type==='Step line'?LineType.WithSteps:LineType.Simple,pointMarkersVisible:config.type==='Line with markers'});
     const layer=new DrawingLayer([],[]);main.attachPrimitive(layer);
-    runtime.current={chart,main,layer,indicators:[],studies:new Map(),lines:[]};
+    runtime.current={chart,main,layer,data:new SeriesData(),indicators:[],studies:new Map(),lines:[]};
     identity.current='';
     times.current=[];
     const detachView=link.views.attach(config.id,{
@@ -147,6 +151,9 @@ export function ChartPane({ session, config, active, maximized, tool, magnet, li
     element.addEventListener('pointerdown',downEvent,true);element.addEventListener('pointermove',moveEvent,true);element.addEventListener('pointerup',upEvent,true);element.addEventListener('wheel',leadView,{capture:true,passive:true});
     return()=>{unwatch();detachView();chart.timeScale().unsubscribeVisibleLogicalRangeChange(rangeChanged);element.removeEventListener('pointerdown',downEvent,true);element.removeEventListener('pointermove',moveEvent,true);element.removeEventListener('pointerup',upEvent,true);element.removeEventListener('wheel',leadView,true);chart.remove();runtime.current=undefined;};
   },[session,config.id,config.type]);
+  useEffect(()=>{
+    runtime.current?.chart.priceScale('right').applyOptions({mode:config.scale==='log'?PriceScaleMode.Logarithmic:config.scale==='percent'?PriceScaleMode.Percentage:PriceScaleMode.Normal});
+  },[config.scale,config.type]);
   const identity=useRef('');
   useEffect(()=>{
     const r=runtime.current;if(!r)return;
@@ -155,9 +162,8 @@ export function ChartPane({ session, config, active, maximized, tool, magnet, li
     link.views.silence(config.id,()=>{
       const values=config.type==='Heikin Ashi'?heikinAshi(bars):bars;
       const ohlc=['Candles','Hollow candles','Heikin Ashi','Bars'].includes(config.type);
-      r.main.setData(values.map(b=>ohlc?{time:timestamp(b.time),open:b.open,high:b.high,low:b.low,close:b.close}:{time:timestamp(b.time),value:b.close,color:b.close>=b.open?up:down}));
-      if(config.type==='Baseline'&&values.length)r.main.applyOptions({baseValue:{type:'price',price:values[0].close}});
-      r.chart.priceScale('right').applyOptions({mode:config.scale==='log'?PriceScaleMode.Logarithmic:config.scale==='percent'?PriceScaleMode.Percentage:PriceScaleMode.Normal});
+      r.data.write(r.main,values.map(b=>ohlc?{time:timestamp(b.time),open:b.open,high:b.high,low:b.low,close:b.close}:{time:timestamp(b.time),value:b.close,color:b.close>=b.open?up:down}));
+      if(config.type==='Baseline'&&values.length&&r.baseline!==values[0].close){r.baseline=values[0].close;r.main.applyOptions({baseValue:{type:'price',price:r.baseline}});}
       const studyKey=JSON.stringify(config.indicators),rebuild=r.studyKey!==studyKey;
       if(rebuild){for(const s of r.indicators)r.chart.removeSeries(s);r.indicators=[];r.studies.clear();r.studyKey=studyKey;}
       // Keep series and pane sizes stable between quote updates.
@@ -174,7 +180,7 @@ export function ChartPane({ session, config, active, maximized, tool, magnet, li
             priceScaleId:def.scale==='volume'?`volume-${instance.id}`:'right',priceFormat:{type:def.format==='volume'?'volume' as const:'price' as const,precision:def.precision??2,minMove:10**-(def.precision??2)}};
           const s:ISeriesApi<SeriesType>=study.series[plotIndex]??(plot.type==='histogram'?r.chart.addSeries(HistogramSeries,opts,paneIndex):r.chart.addSeries(LineSeries,{...opts,
             lineWidth:(plot.width===1?1:2),lineType:plot.type==='step'?LineType.WithSteps:LineType.Simple,lineVisible:plot.type!=='dots',pointMarkersVisible:plot.type==='dots',pointMarkersRadius:2},paneIndex));
-          s.setData(bars.map((b,i)=>Number.isFinite(output[plot.key]?.[i])?{time:timestamp(b.time),value:output[plot.key][i],...(plot.colorFn?{color:instance.colors?.[plot.key]??plot.colorFn(i,output,bars)}:{})}:{time:timestamp(b.time)}));
+          r.data.write(s,bars.map((b,i)=>Number.isFinite(output[plot.key]?.[i])?{time:timestamp(b.time),value:output[plot.key][i],...(plot.colorFn?{color:instance.colors?.[plot.key]??plot.colorFn(i,output,bars)}:{})}:{time:timestamp(b.time)}));
           if(rebuild){if(def.scale==='volume')s.priceScale().applyOptions({scaleMargins:{top:.83,bottom:0}});r.indicators.push(s);study.series.push(s);}first??=s;
         }
         if(first){
@@ -187,20 +193,19 @@ export function ChartPane({ session, config, active, maximized, tool, magnet, li
       if(rebuild){for(let i=r.chart.panes().length-1;i>=pane;i--)if(r.chart.panes()[i].getSeries().length===0)r.chart.removePane(i);
         r.chart.panes().forEach((p,i)=>p.setStretchFactor(i===0?4:1));}
       r.layer.update(config.drawings.filter(d=>d.symbol===config.symbol),bars);
-      if(r.compare && config.compare!==r.compareSymbol){r.chart.removeSeries(r.compare);r.compare=undefined;}
+      if(r.compare && (!config.compare||config.compare!==r.compareSymbol)){r.chart.removeSeries(r.compare);r.compare=undefined;r.chart.applyOptions({leftPriceScale:{visible:false}});}
       let comparisonBars:Candle[]=[];
-      if(config.compare && comparison.length){r.compare??=r.chart.addSeries(LineSeries,{color:'#e7b763',lineWidth:2,title:config.compare,priceScaleId:'left',priceLineVisible:false});r.compareSymbol=config.compare;
-        comparisonBars=liveCandle(comparison,market.quotes[config.compare],config.timeframe).filter(b=>(config.extended||INTERVALS.find(t=>t.value===config.timeframe)!.seconds>=86400||regularBar(b.time))&&(!bars.length||b.time<=bars.at(-1)!.time));
-        r.compare.setData(comparisonBars.map(b=>({time:timestamp(b.time),value:b.close})));
-        r.chart.applyOptions({leftPriceScale:{mode:PriceScaleMode.Percentage,visible:true}});
-      }else r.chart.applyOptions({leftPriceScale:{visible:false}});
+      if(config.compare && comparison.length){if(!r.compare){r.compare=r.chart.addSeries(LineSeries,{color:'#e7b763',lineWidth:2,title:config.compare,priceScaleId:'left',priceLineVisible:false});r.chart.applyOptions({leftPriceScale:{mode:PriceScaleMode.Percentage,visible:true}});}r.compareSymbol=config.compare;
+        comparisonBars=liveCandle(comparison,comparisonQuote,config.timeframe).filter(b=>(config.extended||INTERVALS.find(t=>t.value===config.timeframe)!.seconds>=86400||regularBar(b.time))&&(!bars.length||b.time<=bars.at(-1)!.time));
+        r.data.write(r.compare,comparisonBars.map(b=>({time:timestamp(b.time),value:b.close})));
+      }else if(r.compare)r.data.write(r.compare,[]);
       times.current=comparisonBars.length?[...new Set([...bars,...comparisonBars].map(b=>b.time))].sort((a,b)=>a-b):bars.map(b=>b.time);
       const key=`${config.symbol}:${config.timeframe}:${config.type}`;
       if(bars.length&&identity.current!==key){if(!link.views.align(config.id))r.chart.timeScale().setVisibleLogicalRange({from:Math.max(0,times.current.length-100),to:times.current.length+4});identity.current=key;}
       else if(link.views.follows(config.id)&&link.views.align(config.id)){/* Keep the shared time window as this pane refreshes. */}
       else if(follow)r.chart.timeScale().scrollToRealTime();else if(prior)r.chart.timeScale().setVisibleLogicalRange(prior);
     });
-  },[bars,config.type,config.scale,config.indicators,config.drawings,comparison,config.compare,market.quotes[config.compare]]);
+  },[bars,config.type,config.indicators,config.drawings,comparison,config.compare,comparisonQuote?.price,comparisonQuote?.timestamp]);
   useEffect(()=>{
     const r=runtime.current;if(!r)return;for(const l of r.lines)r.main.removePriceLine(l);r.lines=[];
     if(replay!==null)return;

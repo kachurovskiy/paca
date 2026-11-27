@@ -1,6 +1,6 @@
 import { describe, expect, it } from 'vitest';
 import { crossed, initialWorkspace, readWorkspace } from './workspace';
-import { candles, liveCandle, exchangeCalendarBars } from './data';
+import { candles, liveCandle, exchangeCalendarBars, regularBar } from './data';
 import type { Quote } from '../core/types';
 
 describe('chart workspace',()=>{
@@ -30,6 +30,20 @@ describe('chart workspace',()=>{
     const dates=['2026-09-17T23:55:00Z','2026-09-18T00:05:00Z','2026-09-18T04:05:00Z','2026-12-18T04:05:00Z'];
     const bars=dates.map(t=>({time:Date.parse(t)/1000,open:1,high:1,low:1,close:1,volume:1}));const local=exchangeCalendarBars(bars);
     expect(local.map(b=>new Date(b.time*1000).toISOString().slice(0,10))).toEqual(['2026-09-17','2026-09-17','2026-09-18','2026-12-17']);
+  });
+  it('unchanged trades and bid/ask changes reuse candles but still open a new time bucket',()=>{
+    const bars=candles([{t:'2026-09-17T14:30:00Z',o:100,h:103,l:99,c:101,v:100}]);
+    const quote={price:101,timestamp:'2026-09-17T14:31:00Z',bid:100.99,ask:101.01} as Quote;
+    expect(liveCandle(bars,quote,'5Min')).toBe(bars);
+    expect(liveCandle(bars,{...quote,bid:100.98,ask:101.02,timestamp:'2026-09-17T14:34:00Z'},'5Min')).toBe(bars);
+    const next=liveCandle(bars,{...quote,timestamp:'2026-09-17T14:35:00Z'},'5Min');
+    expect(next).toHaveLength(2);expect(next[1]).toMatchObject({open:101,high:101,low:101,close:101,volume:0});
+  });
+  it('cached regular-session filtering respects open, close and daylight savings',()=>{
+    for(let repeat=0;repeat<2;repeat++)for(const [date,expected] of [
+      ['2026-09-17T13:29:00Z',false],['2026-09-17T13:30:00Z',true],['2026-09-17T19:59:00Z',true],['2026-09-17T20:00:00Z',false],
+      ['2026-12-17T14:29:00Z',false],['2026-12-17T14:30:00Z',true],['2026-12-17T20:59:00Z',true],['2026-12-17T21:00:00Z',false],
+    ] as const)expect(regularBar(Date.parse(date)/1000)).toBe(expected);
   });
   it('live multi-hour bars retain their broker aggregation origin',()=>{
     const time=Date.parse('2026-12-17T13:00:00Z')/1000;
