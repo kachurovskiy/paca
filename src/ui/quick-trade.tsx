@@ -14,6 +14,10 @@ export function QuickTrade({session,symbol,replaying,notice,onCloseReady}:{sessi
   const [stopEnabled,setStopEnabled]=useState(false),[stopPrice,setStopPrice]=useState(''),[now,setNow]=useState(Date.now());
   const [busy,setBusy]=useState(false),[hotkeys,setHotkeys]=useState(false),[last,setLast]=useState('');const sending=useRef(false);
   const quote=market.quotes[symbol],position=portfolio.positions.find(p=>p.symbol===symbol);
+  const orderTotal=(side:'buy'|'sell')=>{
+    const qty=Number(quantity),price=type==='limit'?(limit.trim()?Number(limit):suggestedManualLimit(side,quote)):side==='buy'?quote?.ask:quote?.bid;
+    return Number.isInteger(qty)&&qty>0&&qty<=100_000&&price!=null&&Number.isFinite(price)&&price>0?qty*price:null;
+  };
   const allowed=session.environment==='paper'||trading.liveArmed;
   const working=portfolio.orders.some(o=>o.symbol===symbol&&isWorkingOrder(o.status));
   const entryWorking=hasOrderConflict({symbol,type,intent:position?.side==='short'?'open_short':'open_long',side:position?.side==='short'?'sell':'buy'},position,portfolio.orders,quote?.price);
@@ -58,8 +62,7 @@ export function QuickTrade({session,symbol,replaying,notice,onCloseReady}:{sessi
       {(!regular||extended)&&<p class="trade-help">Attached stops are available during regular hours only.</p>}
     </div>
     <div class="trade-estimate"><span>Est. value</span><strong>{money(Number(quantity)*(type==='limit'&&limit?Number(limit):quote?.price??NaN))}</strong></div>
-    {session.environment==='live'&&<label class="live-enable"><input type="checkbox" checked={trading.liveArmed} onChange={e=>void session.trading.armLive(e.currentTarget.checked).catch(e=>notice(String(e)))}/>Enable live trading</label>}
-    <div class="quick-sides"><button class="buy-button" disabled={entryDisabled||position?.side==='short'} onClick={()=>void send('open_long')}>Buy / Long <small>{money(quote?.ask)}</small></button><button class="sell-button" disabled={entryDisabled||position?.side==='long'} onClick={()=>void send('open_short')}>Sell / Short <small>{money(quote?.bid)}</small></button></div>
+    <div class="quick-sides"><button class="buy-button" disabled={entryDisabled||position?.side==='short'} onClick={()=>void send('open_long')}>Buy / Long <small title={type==='market'?'Estimated order total':'Order total'}>{money(orderTotal('buy'))}</small></button><button class="sell-button" disabled={entryDisabled||position?.side==='long'} onClick={()=>void send('open_short')}>Sell / Short <small title={type==='market'?'Estimated order total':'Order total'}>{money(orderTotal('sell'))}</small></button></div>
     {replaying&&<p class="notice">Replay active · trading disabled</p>}
     {working&&(entryWorking&&!protectedClose?<p class="trade-help">Working entry or exit order for {symbol}. Wait for it to complete, or manage it in Orders.</p>
       :<p class="trade-help">{!entryWorking&&'Existing stops keep their current quantities. Attach a stop loss to protect added shares. '}Full close cancels attached stops first. Manage stops in Orders before a partial close.</p>)}

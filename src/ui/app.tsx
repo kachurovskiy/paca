@@ -32,6 +32,12 @@ function Connection({ vault, connecting, error, connect, cancel }: { vault: Vaul
         {saved && <button type="button" disabled={connecting || forgetting} onClick={() => void forget()}>Forget saved keys</button>}</div>
     </form></section></div>;
 }
+function LiveTradingToggle({ session }: { session: Session }) {
+  const trading = useFeature(session.trading), [error, setError] = useState('');
+  return <><label class="live-enable"><input type="checkbox" checked={trading.liveArmed} onChange={event => {
+    setError(''); void session.trading.armLive(event.currentTarget.checked).catch(error => setError(String(error)));
+  }} />Enable live trading</label>{error && <span role="alert">{error}</span>}</>;
+}
 function AccountSummary({ session }: { session: Session }) {
   const portfolio = useFeature(session.portfolio), market = useFeature(session.market);
   const clock = marketStatus(portfolio.clock, Date.now());
@@ -126,6 +132,7 @@ export function App({ vault }: { vault: Vault }) {
   if (locking) return <main class="unlock-page">{lockError ? <section><p role="alert">{lockError}</p><button onClick={() => void lock()}>Retry lock</button></section> : <p role="status">Locking workspace…</p>}</main>;
   return <div class="app"><header class="app-header"><a class="brand" href="#terminal">paca<span>DAY TRADING</span></a><nav aria-label="Main navigation">{pages.map(value => <a key={value} href={`#${value}`} aria-current={page === value ? 'page' : undefined}>{value}</a>)}</nav>
     <div class="header-actions"><span class={`mode-badge ${session?.environment ?? ''}`}>{session ? session.environment === 'paper' ? 'Paper' : 'Live' : connecting ? 'Connecting' : 'Disconnected'}</span>
+      {session?.environment === 'live' && <LiveTradingToggle session={session} />}
       {session ? <button onClick={() => void disconnect()}>Disconnect</button> : <button class="primary" disabled={connecting} onClick={() => { setDialog(true); setError(''); }}>{connecting ? 'Connecting…' : 'Connect Alpaca'}</button>}
       <button title="Disconnect and lock this workspace in all tabs" onClick={() => void lock()}>Lock app</button></div>
     {session && <AccountSummary session={session} />}</header>
