@@ -1,10 +1,10 @@
 import { expect, test, type Page } from '@playwright/test';
-import type { IChartApi } from 'lightweight-charts';
+import type { CandlestickData, IChartApi } from 'lightweight-charts';
 import { BrokerFixture, unlock } from './support/broker';
 
 type ChartWindow = Window & { __pacaChartTest: Record<string,IChartApi> };
 
-async function setup(page:Page){
+async function setup(page:Page,historyCount?:number){
   const broker=new BrokerFixture();await broker.install(page);
   // Observe actual library ranges without adding test hooks to the shipped application.
   // Interactions below still use real wheel/pointer events and the actual canvas renderer.
@@ -23,7 +23,7 @@ async function setup(page:Page){
   });
   await page.route('**/v2/stocks/*/bars?*',route=>{
     const url=new URL(route.request().url()),tf=url.searchParams.get('timeframe')!,step=parseInt(tf)*(tf.endsWith('Hour')?3600:60);
-    const count=url.pathname.includes('/QQQ/')?600:800,end=Math.floor(broker.now/1000/300)*300;
+    const count=historyCount??(url.pathname.includes('/QQQ/')?600:800),end=Math.floor(broker.now/1000/300)*300;
     return route.fulfill({json:{bars:Array.from({length:count},(_,i)=>{
       const t=end-(count-1-i)*step,o=100+Math.sin(t/1800)*2,c=o+Math.sin(t/300)*.5;
       return {t:new Date(t*1000).toISOString(),o,c,h:Math.max(o,c)+.25,l:Math.min(o,c)-.25,v:1000+i};
@@ -50,6 +50,48 @@ async function pan(page:Page,id:string){
   await page.mouse.move(box.x+box.width*.35,box.y+box.height*.4);await page.mouse.down();
   await page.mouse.move(box.x+box.width*.75,box.y+box.height*.4,{steps:8});await page.mouse.up();
 }
+
+for(const {sync,historyCount} of [{sync:true},{sync:true,historyCount:10_000},{sync:false,historyCount:10_000}])test(`dragged right margin survives live candles with ${sync?'linked charts':'sync off'}${historyCount?' at the history limit':''}`,async({page})=>{
+  const broker=await setup(page,historyCount);await aligned(page,.01);
+  if(!sync){
+    await page.locator('.sync-menu summary').click();await page.getByLabel('View range',{exact:true}).uncheck();await page.locator('.sync-menu summary').click();
+  }
+  const state=()=>page.evaluate(()=>{
+    const chart=(window as unknown as ChartWindow).__pacaChartTest['chart-2'],data=chart.panes()[0].getSeries()[0].data();
+    return {offset:chart.timeScale().scrollPosition(),count:data.length,last:data.at(-1) as CandlestickData};
+  });
+  const fixed=(await ranges(page))['chart-1'];
+  const box=(await page.locator('[data-chart-id="chart-2"] .chart-canvas').boundingBox())!;
+  await page.mouse.move(box.x+box.width*.65,box.y+box.height*.4);await page.mouse.down();
+  await page.mouse.move(box.x+box.width*.35,box.y+box.height*.4,{steps:8});await page.mouse.up();
+  await page.waitForTimeout(600);
+  const dragged=await state();expect(dragged.offset).toBeGreaterThan(10);
+  if(sync)await aligned(page,.01);else expect((await ranges(page))['chart-1']).toEqual(fixed);
+
+  broker.tradePrice=102;await broker.advance(page,1000);
+  await expect.poll(async()=>(await state()).last.close).toBe(102);
+  // Allow any unwanted scroll-to-real-time animation to finish before checking the margin.
+  await page.waitForTimeout(600);
+  expect((await state()).offset).toBeCloseTo(dragged.offset,2);
+  expect((await state()).last.time).toBe(dragged.last.time);
+  if(sync)await aligned(page,.01);
+
+  broker.tradePrice=103;await broker.advance(page,300_000);
+  await expect.poll(async()=>(await state()).last.close).toBe(103);
+  await page.waitForTimeout(600);
+  const appended=await state();
+  expect(appended.offset).toBeCloseTo(dragged.offset,2);
+  expect(appended.last.time).toBe(Number(dragged.last.time)+300);
+  expect(appended.count).toBe(Math.min(dragged.count+1,10_000));
+  if(sync)await aligned(page,.01);
+
+  await page.locator('[data-chart-id="chart-2"]').getByRole('button',{name:'Latest',exact:true}).click();
+  await page.waitForTimeout(100);broker.tradePrice=104;await broker.advance(page,1000);
+  await expect.poll(async()=>(await state()).last.close).toBe(104);
+  await expect.poll(async()=>(await state()).offset).toBeCloseTo(5,2);
+  if(sync)await aligned(page,.01);
+  expect(broker.errors).toEqual([]);
+});
 
 test('zoom, pan and Latest link all six timelines by default, including different history lengths',async({page},info)=>{
   const broker=await setup(page);await aligned(page,.01);

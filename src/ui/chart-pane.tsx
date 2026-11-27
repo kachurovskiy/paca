@@ -158,7 +158,7 @@ export function ChartPane({ session, config, active, maximized, tool, magnet, li
   useEffect(()=>{
     const r=runtime.current;if(!r)return;
     const prior=r.chart.timeScale().getVisibleLogicalRange();
-    const follow=r.chart.timeScale().scrollPosition()>=0;
+    const rightOffset=r.chart.timeScale().scrollPosition();
     link.views.silence(config.id,()=>{
       const values=config.type==='Heikin Ashi'?heikinAshi(bars):bars;
       const ohlc=['Candles','Hollow candles','Heikin Ashi','Bars'].includes(config.type);
@@ -203,8 +203,13 @@ export function ChartPane({ session, config, active, maximized, tool, magnet, li
       const key=`${config.symbol}:${config.timeframe}:${config.type}`;
       if(bars.length&&identity.current!==key){if(!link.views.align(config.id))r.chart.timeScale().setVisibleLogicalRange({from:Math.max(0,times.current.length-100),to:times.current.length+4});identity.current=key;}
       else if(link.views.follows(config.id)&&link.views.align(config.id)){/* Keep the shared time window as this pane refreshes. */}
-      else if(follow)r.chart.timeScale().scrollToRealTime();else if(prior)r.chart.timeScale().setVisibleLogicalRange(prior);
+      else if(rightOffset>=0){
+        // Preserve custom live-edge spacing. Avoid interrupting gestures or an explicit Latest animation when it is unchanged.
+        if(r.chart.timeScale().scrollPosition()!==rightOffset)r.chart.timeScale().scrollToPosition(rightOffset,false);
+      }else if(prior)r.chart.timeScale().setVisibleLogicalRange(prior);
     });
+    // Data can advance the time window while range notifications are muted (including rolling history).
+    link.views.changed(config.id);
   },[bars,config.type,config.indicators,config.drawings,comparison,config.compare,comparisonQuote?.price,comparisonQuote?.timestamp]);
   useEffect(()=>{
     const r=runtime.current;if(!r)return;for(const l of r.lines)r.main.removePriceLine(l);r.lines=[];
