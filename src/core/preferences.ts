@@ -21,7 +21,7 @@ export function forgetCredentials(vault: Vault): Promise<void> { return vault.se
 export function watchlist(vault: Vault): string[] {
   try {
     const value = vault.get('watchlist');
-    if (Array.isArray(value) && value.every(symbol => typeof symbol === 'string' && /^[A-Z][A-Z0-9.-]{0,14}$/.test(symbol))) return [...new Set(value)].slice(0, 100);
+    if (Array.isArray(value) && value.every(symbol => typeof symbol === 'string' && /^[A-Z][A-Z0-9.-]{0,14}$/.test(symbol))) return [...new Set(value)];
   } catch { /* Corrupt preferences reset; execution records never use this path. */ }
   return ['SPY', 'QQQ'];
 }

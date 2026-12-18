@@ -117,7 +117,7 @@ export function ChartPane({ session, config, active, maximized, tool, magnet, li
     });
     const finish=(points:ChartPoint[])=>{
       const c=current.current;
-      c.change({drawings:[...c.config.drawings,{id:crypto.randomUUID(),symbol:c.config.symbol,tool:c.tool,points,color:'#e7b763'}].slice(-100)});
+      c.change({drawings:[...c.config.drawings,{id:crypto.randomUUID(),symbol:c.config.symbol,tool:c.tool,points,color:'#e7b763'}]});
       firstPoint.current=undefined;
     };
     const element=host.current;

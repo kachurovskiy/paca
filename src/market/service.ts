@@ -74,7 +74,7 @@ export class Market {
   private publish(): void { if (!this.disposed) for (const listener of this.listeners) listener(); }
   watch(symbols: string[]): void {
     if (this.disposed) return;
-    const next = [...new Set(symbols)].slice(0, 300).sort();
+    const next = [...new Set(symbols)].sort();
     if (next.join(',') === this.symbols.join(',')) return;
     this.symbols = next;
     this.stream.setOwnerSubscriptions('market', { trades: this.symbols, quotes: this.symbols });
@@ -88,7 +88,13 @@ export class Market {
     this.polling = true;
     const generation = this.generation;
     try {
-      const values = await this.reads.getSnapshots(this.symbols);
+      const values: Record<string, Quote> = {};
+      // Batch URL sizes without discarding the tail of a large watchlist.
+      const symbols = [...this.symbols];
+      for (let i = 0; i < symbols.length; i += 100) {
+        Object.assign(values, await this.reads.getSnapshots(symbols.slice(i, i + 100)));
+        if (this.disposed || generation !== this.generation) return;
+      }
       if (this.disposed || generation !== this.generation) return;
       for (const [symbol, quote] of Object.entries(values)) {
         if (!this.symbols.includes(symbol)) continue;

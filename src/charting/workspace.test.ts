@@ -1,9 +1,19 @@
 import { describe, expect, it } from 'vitest';
-import { crossed, initialWorkspace, readWorkspace } from './workspace';
+import { crossed, initialWorkspace, readWorkspace, newIndicator } from './workspace';
 import { candles, liveCandle, exchangeCalendarBars, regularBar } from './data';
 import type { Quote } from '../core/types';
 
 describe('chart workspace',()=>{
+  it('restores studies, drawings and alerts beyond the former workspace caps',()=>{
+    const saved=initialWorkspace(['SPY']);
+    saved.charts[0].indicators=Array.from({length:20},()=>newIndicator('sma'));
+    saved.charts[0].drawings=Array.from({length:150},(_,i)=>({id:`line-${i}`,symbol:'SPY',tool:'Horizontal',points:[{time:1000,price:i+1}],color:'#2962ff'}));
+    saved.alerts=Array.from({length:150},(_,i)=>({id:`alert-${i}`,symbol:'SPY',price:i+1,direction:'crossing',createdAt:'2026-09-17T13:30:00Z'}));
+    const restored=readWorkspace({get:()=>saved},['SPY']);
+    expect(restored.charts[0].indicators).toEqual(saved.charts[0].indicators.map(i=>({...i,hidden:false,colors:{}})));
+    expect(restored.charts[0].drawings).toEqual(saved.charts[0].drawings);
+    expect(restored.alerts).toEqual(saved.alerts);
+  });
   it('enables view syncing for new and existing workspaces and remembers an explicit opt-out',()=>{
     const saved=initialWorkspace(['SPY']);expect(saved.syncViewRange).toBe(true);
     const {syncViewRange:_removed,...legacy}=saved;
