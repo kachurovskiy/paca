@@ -3,7 +3,7 @@ import type { Bar, Period, PortfolioHistory, Quote, Timeframe } from '../core/ty
 
 export interface MarketReads {
   getSnapshots(symbols: string[]): Promise<Record<string, Quote>>;
-  getBars(symbol: string, timeframe: Timeframe, options?: { extendedHistory?: boolean; includeOvernight?: boolean; signal?: AbortSignal; start?: string }): Promise<Bar[]>;
+  getBars(symbol: string, timeframe: Timeframe, options?: { extendedHistory?: boolean; includeOvernight?: boolean; signal?: AbortSignal; start?: string; end?: string; limit?: number }): Promise<Bar[]>;
   getPortfolioHistory(period: Period): Promise<PortfolioHistory>;
 }
 

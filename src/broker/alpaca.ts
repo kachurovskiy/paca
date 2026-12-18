@@ -1,4 +1,4 @@
-import { CHART_LOOKBACK, MAX_CHART_BARS } from '../core/bar-history';
+import { CHART_LOOKBACK, CHART_PAGE_BARS } from '../core/bar-history';
 import { isOvernightTime } from '../core/trading-session';
 import { executionRulesError } from '../core/orders';
 import type { Account, Bar, Credentials, MarketClock, Order, OrderRequest, Period, PortfolioHistory, Position, Quote, Timeframe, TradeActivitiesPage, TradeActivity } from '../core/types';
@@ -239,16 +239,20 @@ export class AlpacaApi {
     return result;
   }
 
-  async getBars(ticker: string, timeframe: Timeframe, options: { extendedHistory?: boolean; includeOvernight?: boolean; signal?: AbortSignal; start?: string } = {}): Promise<Bar[]> {
+  async getBars(ticker: string, timeframe: Timeframe, options: { extendedHistory?: boolean; includeOvernight?: boolean; signal?: AbortSignal; start?: string; end?: string; limit?: number } = {}): Promise<Bar[]> {
     const lookback = options.extendedHistory ? CHART_LOOKBACK : BAR_LOOKBACK;
     if (!(timeframe in lookback)) throw new Error('Choose a supported chart interval.');
     const normalized = symbol(ticker), now = Date.now();
-    const start = new Date(Math.max(now - lookback[timeframe] * 86_400_000, options.start ? Date.parse(options.start) : 0)).toISOString();
-    const maxBars = options.extendedHistory ? MAX_CHART_BARS : MAX_BARS;
-    const history = (feed: 'sip' | 'boats', end?: string) => this.getBarsForFeed(normalized, timeframe, start, feed, maxBars, end, options.signal);
+    if (options.start !== undefined && !Number.isFinite(Date.parse(options.start))) throw new Error('Choose a valid chart history start.');
+    if (options.end !== undefined && !Number.isFinite(Date.parse(options.end))) throw new Error('Choose a valid chart history end.');
+    if (options.limit !== undefined && (!Number.isSafeInteger(options.limit) || options.limit < 1)) throw new Error('Choose a valid chart history limit.');
+    const floor = now - lookback[timeframe] * 86_400_000;
+    const start = new Date(options.extendedHistory && options.start ? Date.parse(options.start) : Math.max(floor, options.start ? Date.parse(options.start) : 0)).toISOString();
+    const maxBars = options.limit ?? (options.extendedHistory ? CHART_PAGE_BARS : MAX_BARS);
+    const history = (feed: 'sip' | 'boats', end = options.end) => this.getBarsForFeed(normalized, timeframe, start, feed, maxBars, end, options.signal);
     const histories = [history('sip')];
     if ((isOvernightTime(now) || options.includeOvernight) && (timeframe.endsWith('Min') || timeframe.endsWith('Hour'))) {
-      histories.push(history('boats', new Date(now).toISOString()));
+      histories.push(history('boats', new Date(Math.min(now, options.end ? Date.parse(options.end) : now)).toISOString()));
     }
     const bars = new Map<string, Bar>();
     for (const history of await Promise.all(histories)) for (const bar of history) bars.set(bar.t, bar);
@@ -257,12 +261,14 @@ export class AlpacaApi {
 
   private async getBarsForFeed(ticker: string, timeframe: Timeframe, start: string, feed: 'sip' | 'boats', maxBars: number, end?: string, signal?: AbortSignal): Promise<Bar[]> {
     const query = new URLSearchParams({
-      timeframe, start, limit: String(maxBars), adjustment: 'split', feed, sort: 'desc',
+      timeframe, start, limit: String(Math.min(CHART_PAGE_BARS, maxBars)), adjustment: 'split', feed, sort: 'desc',
     });
     if (end) query.set('end', end);
     const bars = new Map<string, Bar>();
     const seenTokens = new Set<string>();
-    for (let page = 0; page < 100 && bars.size < maxBars; page++) {
+    let emptyPages = 0;
+    while (bars.size < maxBars) {
+      const before = bars.size;
       const data = object(await this.request(`/v2/stocks/${encodeURIComponent(ticker)}/bars?${query}`, { data: true, signal }));
       for (const value of Array.isArray(data.bars) ? data.bars : []) {
         const bar = mapBar(value);
@@ -271,9 +277,11 @@ export class AlpacaApi {
       const token = string(data.next_page_token);
       if (!token || bars.size >= maxBars) break;
       if (seenTokens.has(token)) throw new Error('Alpaca returned a repeated chart history cursor. Try refreshing.');
-      if (page === 99) throw new Error('Chart history exceeded the paging limit. Try refreshing.');
+      emptyPages = bars.size === before ? emptyPages + 1 : 0;
+      if (emptyPages >= 100) throw new Error('Chart history exceeded the paging limit without new bars. Try refreshing.');
       seenTokens.add(token);
       query.set('page_token', token);
+      query.set('limit', String(Math.min(CHART_PAGE_BARS, maxBars - bars.size)));
     }
     return [...bars.values()].sort((a, b) => Date.parse(a.t) - Date.parse(b.t)).slice(-maxBars);
   }

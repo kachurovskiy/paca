@@ -609,7 +609,7 @@ describe('AlpacaApi', () => {
     vi.setSystemTime(initial + 15 * 60_000);
     expect((await api.getBars('SPY', '15Min', { extendedHistory: true })).map(item => item.c)).toEqual([250, 300]);
     const url = new URL(String(fetchMock.mock.calls[2][0]));
-    expect(Date.now() - Date.parse(url.searchParams.get('start')!)).toBe(365 * 86_400_000);
+    expect(Date.parse(url.searchParams.get('start')!)).toBe(Date.parse(oldest.t));
   });
 
   it('shares in-flight chart loads and retries failed refreshes without losing cached history', async () => {
@@ -633,14 +633,14 @@ describe('AlpacaApi', () => {
     expect(fetchMock).toHaveBeenCalledTimes(3);
   });
 
-  it('expires chart candles outside the rolling lookback and bounds the history cache', async () => {
+  it('retains the loaded window as it ages and bounds the number of cached histories', async () => {
     const initial = Date.now();
     const makeBars = () => [initial - 60_000, initial - 120_000, initial - 60 * 86_400_000 + 1000].map(time => ({ t: new Date(time).toISOString(), o: 500, h: 501, l: 499, c: 500, v: 100 }));
     fetchMock.mockImplementation(async input => response({ bars: new URL(String(input)).searchParams.get('start') === new Date(initial - 120_000).toISOString() ? [] : makeBars(), next_page_token: null }));
     const broker = new AlpacaApi(credentials), api = new ChartHistory(broker.getBars.bind(broker));
     await api.getBars('SPY', '1Min', { extendedHistory: true });
     vi.setSystemTime(initial + 2000);
-    expect(await api.getBars('SPY', '1Min', { extendedHistory: true })).toHaveLength(2);
+    expect(await api.getBars('SPY', '1Min', { extendedHistory: true })).toHaveLength(3);
     for (const ticker of ['AAA', 'AAB', 'AAC', 'AAD', 'AAE', 'AAF', 'AAG', 'AAH', 'AAI', 'AAJ', 'AAK', 'AAL']) {
       await api.getBars(ticker, '1Min', { extendedHistory: true });
     }
@@ -653,6 +653,33 @@ describe('AlpacaApi', () => {
     fetchMock.mockImplementation(async () => response({ bars: [], next_page_token: kind === 'repeated' ? 'again' : String(fetchMock.mock.calls.length) }));
     await expect(new AlpacaApi(credentials).getBars('SPY', '15Min', { extendedHistory: true })).rejects.toThrow(kind === 'repeated' ? 'repeated' : 'paging limit');
     expect(fetchMock).toHaveBeenCalledTimes(kind === 'repeated' ? 2 : 100);
+  });
+
+  it('allows more than 100 useful pages while keeping each request within the API page size', async () => {
+    fetchMock.mockImplementation(async input => {
+      const url = new URL(String(input)), page = Number(url.searchParams.get('page_token') ?? 0);
+      expect(Number(url.searchParams.get('limit'))).toBeLessThanOrEqual(10_000);
+      return response({ bars: [{ t: new Date(Date.now() - page * 60_000).toISOString(), o: 100, h: 101, l: 99, c: 100, v: 10 }], next_page_token: page < 109 ? String(page + 1) : null });
+    });
+    expect(await new AlpacaApi(credentials).getBars('SPY', '1Min', { extendedHistory: true, limit: 20_000 })).toHaveLength(110);
+    expect(fetchMock).toHaveBeenCalledTimes(110);
+  });
+
+  it('honors deep history boundaries for both daytime and overnight bars and rejects invalid options', async () => {
+    vi.setSystemTime(new Date('2026-09-21T02:00:00Z'));
+    fetchMock.mockImplementation(async () => response({ bars: [], next_page_token: null }));
+    const api = new AlpacaApi(credentials), start = '1970-01-01T00:00:00.000Z', end = '2020-01-02T13:59:59.999Z';
+    await api.getBars('SPY', '1Hour', { extendedHistory: true, start, end, limit: 20_000 });
+    expect(fetchMock).toHaveBeenCalledTimes(2);
+    for (const [input] of fetchMock.mock.calls) {
+      const query = new URL(String(input)).searchParams;
+      expect(query.get('start')).toBe(start);expect(query.get('end')).toBe(end);expect(query.get('limit')).toBe('10000');
+    }
+    await expect(api.getBars('SPY', '1Hour', { limit: 0 })).rejects.toThrow('limit');
+    await expect(api.getBars('SPY', '1Hour', { limit: Infinity })).rejects.toThrow('limit');
+    await expect(api.getBars('SPY', '1Hour', { end: 'invalid' })).rejects.toThrow('end');
+    await expect(api.getBars('SPY', '1Hour', { start: 'invalid' })).rejects.toThrow('start');
+    expect(fetchMock).toHaveBeenCalledTimes(2);
   });
 
   it('keeps the newest 10,000 chart candles after merging separate daytime and overnight histories', async () => {

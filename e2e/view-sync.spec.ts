@@ -82,7 +82,7 @@ for(const {sync,historyCount} of [{sync:true},{sync:true,historyCount:10_000},{s
   const appended=await state();
   expect(appended.offset).toBeCloseTo(dragged.offset,2);
   expect(appended.last.time).toBe(Number(dragged.last.time)+300);
-  expect(appended.count).toBe(Math.min(dragged.count+1,10_000));
+  expect(appended.count).toBe(dragged.count+1);
   if(sync)await aligned(page,.01);
 
   await page.locator('[data-chart-id="chart-2"]').getByRole('button',{name:'Latest',exact:true}).click();

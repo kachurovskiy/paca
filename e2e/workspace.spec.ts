@@ -18,6 +18,8 @@ test('drawing rail, object tree, focus mode and responsive workspace remain usab
   await page.screenshot({path:info.outputPath('workspace-desktop.png'),fullPage:true});
   expect(await page.evaluate(()=>document.documentElement.scrollWidth)).toBe(1440);
   expect(await page.evaluate(()=>document.documentElement.scrollHeight)).toBe(900);
+  await page.getByRole('button',{name:'6 charts',exact:true}).click();
+  await expect(page.locator('[data-chart-id="chart-1"]').getByRole('button',{name:'Load older history for SPY',exact:true})).toBeInViewport();
   await page.getByRole('button',{name:'1 chart',exact:true}).click();
   await page.getByRole('button',{name:'Horizontal tool',exact:true}).click();
   const box=(await page.locator('.chart-canvas').boundingBox())!;

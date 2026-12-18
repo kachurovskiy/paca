@@ -107,9 +107,9 @@ export class Market {
     } catch (error) { if (!this.disposed) { this.model = { ...this.model, error: error instanceof Error ? error.message : 'Quotes unavailable.' }; this.publish(); } }
     finally { this.polling = false; }
   }
-  async bars(symbol: string, timeframe: Timeframe, signal: AbortSignal): Promise<Bar[]> {
+  async bars(symbol: string, timeframe: Timeframe, signal: AbortSignal, older = false): Promise<Bar[]> {
     const feed = this.feed;
-    const bars = await this.charts.getBars(symbol, timeframe, { signal });
+    const bars = await this.charts.getBars(symbol, timeframe, { signal, older });
     if (this.disposed || signal.aborted || feed !== this.feed) throw new DOMException('Chart request cancelled.', 'AbortError');
     return bars;
   }

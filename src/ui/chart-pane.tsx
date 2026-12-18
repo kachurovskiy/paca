@@ -2,7 +2,6 @@ import { useEffect, useLayoutEffect, useMemo, useRef, useState } from 'preact/ho
 import { createChart, CandlestickSeries, BarSeries, LineSeries, AreaSeries, BaselineSeries, HistogramSeries, ColorType, CrosshairMode, PriceScaleMode, LineStyle, LineType,
   type IChartApi, type ISeriesApi, type SeriesType, type UTCTimestamp, type Time, type IPriceLine } from 'lightweight-charts';
 import type { Session } from '../app/session';
-import { MAX_CHART_BARS } from '../core/bar-history';
 import { candles, liveCandle, regularBar, exchangeCalendarBars } from '../charting/data';
 import { INDICATORS, PALETTE, heikinAshi, indicatorLabel } from '../charting/indicators';
 import type { Candle, IndicatorInstance } from '../charting/types';
@@ -23,7 +22,6 @@ export class ChartLink {
 const up='#089981',down='#f23645',blue='#2962ff';
 type ChartRuntime = { chart: IChartApi; main: ISeriesApi<SeriesType>; data: SeriesData; baseline?: number; indicators: ISeriesApi<SeriesType>[]; studyKey?: string; studies: Map<string,{series:ISeriesApi<SeriesType>[];fills:BandFill[]}>; lines: IPriceLine[]; layer: DrawingLayer; compare?: ISeriesApi<'Line'>; compareSymbol?: string };
 const timestamp=(time:number)=>time as UTCTimestamp;
-const bounded=(bars:Candle[])=>bars.length>MAX_CHART_BARS?bars.slice(-MAX_CHART_BARS):bars;
 const timeLabel=new Intl.DateTimeFormat('en-US',{timeZone:'America/New_York',hour:'2-digit',minute:'2-digit',hour12:false});
 const dateLabel=new Intl.DateTimeFormat('en-US',{timeZone:'America/New_York',month:'short',day:'numeric'});
 const crosshairLabel=new Intl.DateTimeFormat('en-US',{timeZone:'America/New_York',month:'short',day:'numeric',hour:'2-digit',minute:'2-digit'});
@@ -38,6 +36,8 @@ export function ChartPane({ session, config, active, maximized, tool, magnet, li
   current.current={config,tool,magnet,change,active,syncCrosshair,activate};
   const dataRef=useRef<Candle[]>([]), firstPoint=useRef<ChartPoint>(), drag=useRef<{drawing:Drawing;point:number}>();
   const times=useRef<number[]>([]);
+  const loadOlder=useRef<()=>Promise<void>>(),loadOlderComparison=useRef<()=>Promise<void>>();
+  const [loadingOlder,setLoadingOlder]=useState(false),[moreHistory,setMoreHistory]=useState(true);
   const [history,setHistory]=useState<Candle[]>([]), [comparison,setComparison]=useState<Candle[]>([]), [error,setError]=useState(''), [loading,setLoading]=useState(true);
   const [hover,setHover]=useState<Candle>(), [replay,setReplay]=useState<number | null>(null), [playing,setPlaying]=useState(false), [speed,setSpeed]=useState(2), [now,setNow]=useState(Date.now());
   const [selected,setSelected]=useState<string>(), [note,setNote]=useState(''), [anchor,setAnchor]=useState<ChartPoint>();
@@ -45,25 +45,30 @@ export function ChartPane({ session, config, active, maximized, tool, magnet, li
   useLayoutEffect(()=>{ setReplay(null); setPlaying(false); replayChanged(false); firstPoint.current=undefined; setSelected(undefined); setHover(undefined); },[config.symbol,config.timeframe]);
   useLayoutEffect(()=>{firstPoint.current=undefined;},[tool]);
   useEffect(()=>{
-    const controller=new AbortController(); let busy=false;
-    setHistory([]);setComparison([]);setError('');setLoading(true);
-    const load=async()=>{ if(busy)return;busy=true;
-      try {const bars=await session.market.bars(config.symbol,config.timeframe,controller.signal);if(!controller.signal.aborted){setHistory(bounded(liveCandle(candles(bars),session.market.model.quotes[config.symbol],config.timeframe)));setError('');}}
+    const controller=new AbortController(); let busy=false,first=Infinity;
+    setHistory([]);setComparison([]);setError('');setLoading(true);setLoadingOlder(false);setMoreHistory(true);
+    const load=async(older=false)=>{ if(busy)return;busy=true;if(older)setLoadingOlder(true);
+      try {const bars=await session.market.bars(config.symbol,config.timeframe,controller.signal,older);if(!controller.signal.aborted){
+        const next=bars.length?Date.parse(bars[0].t):Infinity;if(older)setMoreHistory(next<first);first=next;
+        setHistory(liveCandle(candles(bars),session.market.model.quotes[config.symbol],config.timeframe));setError('');
+        if(older)await loadOlderComparison.current?.();}}
       catch(e){if(!controller.signal.aborted)setError(e instanceof Error?e.message:'Chart history unavailable.');}
-      finally{if(!controller.signal.aborted)setLoading(false);busy=false;}
+      finally{if(!controller.signal.aborted){setLoading(false);setLoadingOlder(false);}busy=false;}
     };
+    const older=()=>load(true);loadOlder.current=older;
     void load();const timer=setInterval(()=>void load(),30_000);
-    return()=>{controller.abort();clearInterval(timer);};
+    return()=>{controller.abort();clearInterval(timer);if(loadOlder.current===older)loadOlder.current=undefined;};
   },[session,config.symbol,config.timeframe,market.feed]);
   useEffect(()=>{
     setComparison([]);if(!config.compare)return;const controller=new AbortController();
-    const load=()=>session.market.bars(config.compare,config.timeframe,controller.signal).then(b=>{if(!controller.signal.aborted)setComparison(candles(b));}).catch(e=>{if(!controller.signal.aborted)setError(`Compare: ${e instanceof Error?e.message:'data unavailable'}`);});
+    const load=(older=false)=>session.market.bars(config.compare,config.timeframe,controller.signal,older).then(b=>{if(!controller.signal.aborted)setComparison(candles(b));}).catch(e=>{if(!controller.signal.aborted)setError(`Compare: ${e instanceof Error?e.message:'data unavailable'}`);});
+    const older=()=>load(true);loadOlderComparison.current=older;
     void load();const timer=setInterval(()=>void load(),30_000);
-    return()=>{controller.abort();clearInterval(timer);};
+    return()=>{controller.abort();clearInterval(timer);if(loadOlderComparison.current===older)loadOlderComparison.current=undefined;};
   },[session,config.compare,config.timeframe,market.feed]);
   useEffect(()=>{
     if(!quote)return;
-    setHistory(previous=>bounded(liveCandle(previous,quote,config.timeframe)));
+    setHistory(previous=>liveCandle(previous,quote,config.timeframe));
   },[quote?.price,quote?.timestamp,config.symbol,config.timeframe]);
   const visibleHistory=useMemo(()=>config.extended||INTERVALS.find(t=>t.value===config.timeframe)!.seconds>=86400?history:history.filter(b=>regularBar(b.time)),[history,config.timeframe,config.extended]);
   const replayLength=visibleHistory.length;
@@ -159,6 +164,8 @@ export function ChartPane({ session, config, active, maximized, tool, magnet, li
   useEffect(()=>{
     const r=runtime.current;if(!r)return;
     const prior=r.chart.timeScale().getVisibleLogicalRange();
+    const interval=INTERVALS.find(t=>t.value===config.timeframe)!.seconds;
+    const priorTime=prior&&times.current.length?{from:timeAtIndex(prior.from,times.current,interval),to:timeAtIndex(prior.to,times.current,interval)}:null;
     const rightOffset=r.chart.timeScale().scrollPosition();
     link.views.silence(config.id,()=>{
       const values=config.type==='Heikin Ashi'?heikinAshi(bars):bars;
@@ -207,7 +214,7 @@ export function ChartPane({ session, config, active, maximized, tool, magnet, li
       else if(rightOffset>=0){
         // Preserve custom live-edge spacing. Avoid interrupting gestures or an explicit Latest animation when it is unchanged.
         if(r.chart.timeScale().scrollPosition()!==rightOffset)r.chart.timeScale().scrollToPosition(rightOffset,false);
-      }else if(prior)r.chart.timeScale().setVisibleLogicalRange(prior);
+      }else if(priorTime&&times.current.length)r.chart.timeScale().setVisibleLogicalRange({from:indexAtTime(priorTime.from,times.current,interval),to:indexAtTime(priorTime.to,times.current,interval)});
     });
     // Data can advance the time window while range notifications are muted (including rolling history).
     link.views.changed(config.id);
@@ -233,9 +240,10 @@ export function ChartPane({ session, config, active, maximized, tool, magnet, li
     {error&&<div class="chart-error" role="alert">{error}</div>}
     {anchor&&<form class="chart-note" onSubmit={e=>{e.preventDefault();change({drawings:[...config.drawings,{id:crypto.randomUUID(),symbol:config.symbol,tool:'Text',points:[anchor],color:'#e7b763',text:note.slice(0,200)}]});setAnchor(undefined);}}><input autoFocus aria-label="Chart note" value={note} maxLength={200} onInput={e=>setNote(e.currentTarget.value)}/><button>Add note</button><button type="button" onClick={()=>setAnchor(undefined)}>Cancel</button></form>}
     {selected&&<div class="drawing-edit"><span>Drawing selected</span><input type="color" aria-label="Drawing color" value={config.drawings.find(d=>d.id===selected)?.color} onInput={e=>change({drawings:config.drawings.map(d=>d.id===selected?{...d,color:e.currentTarget.value}:d)})}/><button onClick={()=>{change({drawings:config.drawings.filter(d=>d.id!==selected)});setSelected(undefined);}}>Delete</button></div>}
-    <div class="chart-bottom"><button aria-pressed={replay!==null} onClick={()=>{const next=replay===null?Math.max(1,Math.floor(replayLength*.7)):null;setReplay(next);setPlaying(false);replayChanged(next!==null);}} disabled={!replayLength}>{replay===null?'Replay':'Exit replay'}</button>
+    <div class="chart-bottom"><button aria-pressed={replay!==null} onClick={()=>{const next=replay===null?Math.max(1,Math.floor(replayLength*.7)):null;setReplay(next);setPlaying(false);replayChanged(next!==null);}} disabled={!replayLength||loadingOlder}>{replay===null?'Replay':'Exit replay'}</button>
       {replay!==null?<><button onClick={()=>setPlaying(!playing)}>{playing?'Pause':'Play'}</button><button aria-label="Next candle" onClick={()=>setReplay(Math.min(replayLength,replay+1))}>Step</button><input aria-label="Replay position" type="range" min="1" max={replayLength} value={replay} onInput={e=>setReplay(Number(e.currentTarget.value))}/><select aria-label="Replay speed" value={speed} onChange={e=>setSpeed(Number(e.currentTarget.value))}>{[.5,1,2,5,10].map(s=><option value={s}>{s}×</option>)}</select><span>{replay}/{replayLength}</span></>
-        :<><span>{config.type==='Heikin Ashi'?'Synthetic OHLC · ':''}{money(market.quotes[config.symbol]?.price)}{remaining>0&&remaining<=seconds&&seconds<86400?` · ${Math.floor(remaining/60)}:${String(remaining%60).padStart(2,'0')}`:''}</span><button onClick={()=>{link.views.lead(config.id);runtime.current?.chart.timeScale().scrollToRealTime();}}>Latest</button></>}
+        :<><span class="chart-live-price">{config.type==='Heikin Ashi'?'Synthetic OHLC · ':''}{money(market.quotes[config.symbol]?.price)}{remaining>0&&remaining<=seconds&&seconds<86400?` · ${Math.floor(remaining/60)}:${String(remaining%60).padStart(2,'0')}`:''}</span><button onClick={()=>{link.views.lead(config.id);runtime.current?.chart.timeScale().scrollToRealTime();}}>Latest</button></>}
+      {replay===null&&<><span class="bar-count" title="Loaded candles">{history.length.toLocaleString()} bars</span><button aria-label={`Load older history for ${config.symbol}`} title="Load an earlier batch of candles" disabled={loading||loadingOlder||!moreHistory||!history.length} onClick={()=>void loadOlder.current?.()}>{loadingOlder?'Loading…':moreHistory?'Earlier':'All available'}</button><button aria-label={`Fit loaded history for ${config.symbol}`} title="Fit all loaded candles" disabled={!bars.length} onClick={()=>{link.views.lead(config.id);runtime.current?.chart.timeScale().fitContent();}}>All</button></>}
       <span class="chart-timezone">New York</span></div>
   </section>;
 }

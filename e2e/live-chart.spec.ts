@@ -69,15 +69,15 @@ test('six charts stream long histories without replacing every series', async ({
   expect(await page.evaluate(() => (window as unknown as ObservedWindow).chartWrites)).toEqual(writes);
   const live = await page.evaluate(() => (window as unknown as ObservedWindow).liveCharts.map(chart => chart.panes()[0].getSeries()[0].data().at(-1)));
   for (const candle of live) expect(candle).toMatchObject({ close: broker.tradePrice, high: 102 + Math.sin(14) * 2 });
-  // A new candle at the history limit must discard the oldest bar, without stale points.
+  // Live candles extend the history without discarding the oldest loaded bar.
   broker.tradePrice = 105; await broker.advance(page, 300_000);
-  await expect.poll(closes).toEqual(Array(6).fill(105));
+  await expect.poll(()=>page.evaluate(()=>(window as unknown as ObservedWindow).liveCharts.map(chart=>(chart.panes()[0].getSeries()[0].data().at(-1) as CandlestickData)?.close))).toEqual(Array(6).fill(105));
   const rolled = await page.evaluate(() => (window as unknown as ObservedWindow).liveCharts.map(chart => {
     const data = chart.panes()[0].getSeries()[0].data(); return { length: data.length, first: data[0].time, last: data.at(-1) };
   }));
   for (const chart of rolled) {
-    expect(chart.length).toBe(10_000);
-    expect(chart.first).toBe(Number(live[0]!.time) - 9_998 * 300);
+    expect(chart.length).toBe(10_001);
+    expect(chart.first).toBe(Number(live[0]!.time) - 9_999 * 300);
     expect(chart.last).toMatchObject({ time: Number(live[0]!.time) + 300, open: 105, high: 105, low: 105, close: 105 });
   }
   expect(broker.errors).toEqual([]);
