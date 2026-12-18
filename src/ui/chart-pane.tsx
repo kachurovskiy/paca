@@ -11,6 +11,7 @@ import { INTERVALS, type ChartConfig, type ChartPoint, type Drawing, type Drawin
 import { ViewRangeLink, indexAtTime, timeAtIndex } from '../charting/view-range';
 import { SeriesData } from '../charting/series-data';
 import { money, useFeature } from './hooks';
+import { Icon } from './icons';
 
 type CrosshairListener = (source: string, time: number | null) => void;
 export class ChartLink {
@@ -19,7 +20,7 @@ export class ChartLink {
   subscribe(listener: CrosshairListener) { this.listeners.add(listener); return () => this.listeners.delete(listener); }
   move(source: string, time: number | null) { if(this.publishing) return; this.publishing=true; try { this.listeners.forEach(l=>l(source,time)); } finally {this.publishing=false;} }
 }
-const up='#26b99a',down='#ed6478',blue='#73a5ff';
+const up='#089981',down='#f23645',blue='#2962ff';
 type ChartRuntime = { chart: IChartApi; main: ISeriesApi<SeriesType>; data: SeriesData; baseline?: number; indicators: ISeriesApi<SeriesType>[]; studyKey?: string; studies: Map<string,{series:ISeriesApi<SeriesType>[];fills:BandFill[]}>; lines: IPriceLine[]; layer: DrawingLayer; compare?: ISeriesApi<'Line'>; compareSymbol?: string };
 const timestamp=(time:number)=>time as UTCTimestamp;
 const bounded=(bars:Candle[])=>bars.length>MAX_CHART_BARS?bars.slice(-MAX_CHART_BARS):bars;
@@ -75,10 +76,10 @@ export function ChartPane({ session, config, active, maximized, tool, magnet, li
   },[playing,replay===null,speed,replayLength]);
   useEffect(()=>{
     if(!host.current)return;
-    const chart=createChart(host.current,{autoSize:true,layout:{background:{type:ColorType.Solid,color:'#10151e'},textColor:'#8492a8',fontFamily:'DM Sans Variable, system-ui',fontSize:12,
-      panes:{separatorColor:'#293344',separatorHoverColor:'#4a658c',enableResize:true}},
-      grid:{vertLines:{color:'#1c2431'},horzLines:{color:'#1c2431'}},crosshair:{mode:CrosshairMode.Normal},
-      rightPriceScale:{borderColor:'#293344',minimumWidth:62},timeScale:{borderColor:'#293344',timeVisible:true,secondsVisible:false,rightOffset:5,minBarSpacing:.01,lockVisibleTimeRangeOnResize:true,
+    const chart=createChart(host.current,{autoSize:true,layout:{background:{type:ColorType.Solid,color:'#131722'},textColor:'#9598a1',fontFamily:'DM Sans Variable, system-ui',fontSize:12,
+      panes:{separatorColor:'#2a2e39',separatorHoverColor:'#434651',enableResize:true}},
+      grid:{vertLines:{color:'#1e222d'},horzLines:{color:'#1e222d'}},crosshair:{mode:CrosshairMode.Normal},
+      rightPriceScale:{borderColor:'#2a2e39',minimumWidth:62},timeScale:{borderColor:'#2a2e39',timeVisible:true,secondsVisible:false,rightOffset:5,minBarSpacing:.01,lockVisibleTimeRangeOnResize:true,
         tickMarkFormatter:(time:Time,type:number)=>(type>=3?timeLabel:dateLabel).format(Number(time)*1000)},
       localization:{locale:'en-US',timeFormatter:(time:Time)=>crosshairLabel.format(Number(time)*1000)}});
     let main: ISeriesApi<SeriesType>;
@@ -224,7 +225,7 @@ export function ChartPane({ session, config, active, maximized, tool, magnet, li
   const toggle=(instance:IndicatorInstance)=>change({indicators:config.indicators.map(i=>i.id===instance.id?{...i,hidden:!i.hidden}:i)});
   return <section class={`chart-pane ${active?'active':''}`} aria-label={`${config.symbol} chart`} data-chart-id={config.id} onPointerDown={activate}>
     <div class="chart-heading"><button class="chart-symbol" onClick={activate}>{config.symbol}</button><span>{INTERVALS.find(t=>t.value===config.timeframe)?.label}</span><span class="chart-source">{market.feed.toUpperCase()}</span>
-      <div class="chart-actions"><button title="Indicators" aria-label={`Indicators for ${config.symbol}`} onClick={indicators}>ƒx</button><button title="Save chart as PNG" aria-label={`Save ${config.symbol} chart`} onClick={saveImage}>PNG</button><button title="Maximize chart" aria-label={maximized?'Restore charts':`Maximize ${config.symbol}`} onClick={maximize}>{maximized?'⊡':'⛶'}</button></div></div>
+      <div class="chart-actions"><button class="icon-button" title="Indicators" aria-label={`Indicators for ${config.symbol}`} onClick={indicators}><Icon name="indicators" size={16}/></button><button class="icon-button" title="Save chart as PNG" aria-label={`Save ${config.symbol} chart`} onClick={saveImage}><Icon name="camera" size={16}/></button><button class="icon-button" title="Maximize chart" aria-label={maximized?'Restore charts':`Maximize ${config.symbol}`} onClick={maximize}><Icon name={maximized?'collapse':'expand'} size={16}/></button></div></div>
     <div class="chart-ohlc">{last?<><span>O <b>{last.open.toFixed(2)}</b></span><span>H <b>{last.high.toFixed(2)}</b></span><span>L <b>{last.low.toFixed(2)}</b></span><span>C <b class={last.close>=last.open?'positive':'negative'}>{last.close.toFixed(2)}</b></span></>:<span>{loading?'Loading candles…':'No candles'}</span>}</div>
     <div class="indicator-legend">{config.indicators.map(i=><span key={i.id} class={i.hidden?'hidden-indicator':''}><button onClick={()=>toggle(i)} title={i.hidden?'Show indicator':'Hide indicator'}>{indicatorLabel(INDICATORS[i.type],i)}</button><button aria-label={`Remove ${INDICATORS[i.type].short}`} onClick={()=>change({indicators:config.indicators.filter(v=>v.id!==i.id)})}>×</button></span>)}</div>
     <div class="chart-canvas" ref={host} aria-label={`${config.symbol} interactive price chart`} />

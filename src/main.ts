@@ -1,6 +1,7 @@
 import { h, render } from 'preact';
 import { PasswordGate } from './ui/unlock';
 import './terminal.css';
+import './workspace.css';
 
 const root = document.getElementById('root');
 if (!root) throw new Error('Terminal root is missing.');

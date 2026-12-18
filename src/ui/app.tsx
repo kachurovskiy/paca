@@ -130,7 +130,7 @@ export function App({ vault }: { vault: Vault }) {
   };
   const changeWatchlist = (values: string[]) => { setSymbols(values); void saveWatchlist(vault, values).catch(() => setStorageNotice('Watchlist preferences could not be saved.')); };
   if (locking) return <main class="unlock-page">{lockError ? <section><p role="alert">{lockError}</p><button onClick={() => void lock()}>Retry lock</button></section> : <p role="status">Locking workspace…</p>}</main>;
-  return <div class="app"><header class="app-header"><a class="brand" href="#terminal">paca<span>DAY TRADING</span></a><nav aria-label="Main navigation">{pages.map(value => <a key={value} href={`#${value}`} aria-current={page === value ? 'page' : undefined}>{value}</a>)}</nav>
+  return <div class={`app ${session&&page==='terminal'?'terminal-app':''}`}><header class="app-header"><a class="brand" href="#terminal">paca<span>WORKSPACE</span></a><nav aria-label="Main navigation">{pages.map(value => <a key={value} href={`#${value}`} aria-current={page === value ? 'page' : undefined}>{value}</a>)}</nav>
     <div class="header-actions"><span class={`mode-badge ${session?.environment ?? ''}`}>{session ? session.environment === 'paper' ? 'Paper' : 'Live' : connecting ? 'Connecting' : 'Disconnected'}</span>
       {session?.environment === 'live' && <LiveTradingToggle session={session} />}
       {session ? <button onClick={() => void disconnect()}>Disconnect</button> : <button class="primary" disabled={connecting} onClick={() => { setDialog(true); setError(''); }}>{connecting ? 'Connecting…' : 'Connect Alpaca'}</button>}

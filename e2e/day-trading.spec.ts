@@ -29,7 +29,7 @@ test('six independent charts, indicators, replay, alerts and encrypted layout pe
   await page.getByLabel('Next candle').click();await page.getByRole('button',{name:'Exit replay',exact:true}).click();
   await expect(page.locator('.buy-button')).toBeEnabled();
   await page.getByRole('button',{name:'Restore charts',exact:true}).click();
-  await page.getByRole('button',{name:'＋ Alert',exact:true}).click();await page.getByLabel('Alert price').fill('102');await page.getByRole('button',{name:'Create alert',exact:true}).click();
+  await page.getByRole('button',{name:'Alert',exact:true}).click();await page.getByLabel('Alert price').fill('102');await page.getByRole('button',{name:'Create alert',exact:true}).click();
   broker.tradePrice=102.5;await broker.advance(page,1000);await expect(page.locator('.workspace-notice')).toContainText('Price alert: AMD');
   await page.waitForTimeout(400);await page.reload();await unlock(page);await broker.ready(page);
   await expect(page.locator('.chart-pane')).toHaveCount(6);await expect(page.locator('[data-chart-id="chart-2"] .indicator-legend')).toContainText('RSI');
