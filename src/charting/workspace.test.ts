@@ -4,6 +4,12 @@ import { candles, liveCandle, exchangeCalendarBars, regularBar } from './data';
 import type { Quote } from '../core/types';
 
 describe('chart workspace',()=>{
+  it('stores the risk target and defaults old or invalid workspaces to one percent', () => {
+    const saved = initialWorkspace(['SPY']);
+    const restore = (riskPercent: unknown) => readWorkspace({ get: () => ({ ...saved, riskPercent }) }, []).riskPercent;
+    expect(restore(0.75)).toBe(0.75);
+    for (const value of [undefined, '5', 0, -1, 0.001, 101, Infinity, NaN]) expect(restore(value)).toBe(1);
+  });
   it('restores studies, drawings and alerts beyond the former workspace caps',()=>{
     const saved=initialWorkspace(['SPY']);
     saved.charts[0].indicators=Array.from({length:20},()=>newIndicator('sma'));
