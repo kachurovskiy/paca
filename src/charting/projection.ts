@@ -147,3 +147,66 @@ export function projectPrices(bars: readonly Candle[], times: readonly number[])
   }
   return { points, anchor: last.time, samples: ends.map(end => bars[end].time) };
 }
+
+export const maxTrials = 100;
+export const minTrials = 5;
+
+interface ProjectionTrial {
+  start: number;
+  end: number;
+  predicted: number;
+  realized: number;
+  inside: boolean;
+}
+
+/**
+ * Work backwards over disjoint return periods. The final candle is the current
+ * projection anchor and may be unfinished. Even the latest test ends before it.
+ * Yield after each attempt so the UI can give control back to the chart.
+ */
+export function* projectionTrials(history: readonly Candle[], steps: number): Generator<ProjectionTrial | null> {
+  if (!Number.isInteger(steps) || steps < 1) return;
+  const last = history.length - 2;
+  for (let n = 0; n < maxTrials; n++) {
+    const end = last - n * steps, start = end - steps;
+    if (start + 1 < requiredBars(steps)) break;
+    const training = history.slice(0, start + 1);
+    const times = history.slice(start + 1, end + 1).map(bar => bar.time);
+    const point = projectPrices(training, times)?.points[steps];
+    const base = history[start].close, close = history[end].close;
+    if (!point || !Number.isFinite(close) || close <= 0) {
+      yield null;
+      continue;
+    }
+    yield {
+      start: history[start].time, end: point.time,
+      predicted: 100 * (point.median - base) / base,
+      realized: 100 * (close - base) / base,
+      inside: close >= point.low && close <= point.high,
+    };
+  }
+}
+
+/** Endpoint return errors in percentage points, paired with a zero-return forecast. */
+export function projectionSkill(trials: readonly (ProjectionTrial | null)[]) {
+  const valid = trials.filter(t => t !== null);
+  const count = valid.length;
+  let error = 0, baseline = 0, correct = 0, directional = 0, inside = 0;
+  for (const trial of valid) {
+    error += Math.abs(trial.predicted - trial.realized);
+    baseline += Math.abs(trial.realized);
+    if (trial.predicted !== 0 && trial.realized !== 0) {
+      directional++;
+      if (Math.sign(trial.predicted) === Math.sign(trial.realized)) correct++;
+    }
+    if (trial.inside) inside++;
+  }
+  return {
+    count, skipped: trials.length - count, start: valid.at(-1)?.start, end: valid[0]?.end,
+    modelError: count ? error / count : null, flatError: count ? baseline / count : null,
+    skill: count >= minTrials && baseline > 0 ? 100 * (1 - error / baseline) : null,
+    correct, directional, inside,
+  };
+}
+
+export type ProjectionSkill = ReturnType<typeof projectionSkill>;
