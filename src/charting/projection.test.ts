@@ -1,5 +1,5 @@
 import { expect, it } from 'vitest';
-import { compareProjection, historyThroughCandle, projectionWindow, patternEnds, projectionDates, projectionSpec, projectPrices, requiredBars } from './projection';
+import { estimatedDate, compareProjection, historyThroughCandle, projectionWindow, patternEnds, projectionDates, projectionSpec, projectPrices, requiredBars } from './projection';
 
 function repeats(multipliers: number[], steps = 2) {
   const closes: number[] = [];
@@ -94,6 +94,11 @@ it('uses exchange sessions, falls back to estimated weekdays and handles dayligh
   const approx = projectionDates('2026-10-30', 'daily', 1, []);
   expect(approx.estimated).toBe(true);
   expect(approx.times[0]).toBe(Date.parse('2026-11-02T05:00Z') / 1000);
+  expect(estimatedDate('2026-10-30', 'daily', 6)).toBe('2026-11-09');
+  expect(estimatedDate('2026-10-31', 'daily', 1)).toBe('2026-11-02');
+  expect(estimatedDate('2026-11-01', 'daily', 5)).toBe('2026-11-06');
+  expect(estimatedDate('2026-11-02', 'daily', 260)).toBe('2027-11-01');
+  expect(estimatedDate('2026-11-02', 'weekly', 52)).toBe('2027-11-01');
   const monthly = projectionDates('2026-12-01', 'monthly', 3, []);
   expect(monthly.times[1]).toBe(Date.parse('2027-02-01T05:00Z') / 1000);
 });

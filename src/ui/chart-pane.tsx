@@ -21,6 +21,7 @@ import { positionLevels } from '../charting/position-drawing';
 import { positionTool } from '../charting/tools';
 import { PositionEditor } from './position-editor';
 import { attachDrawingInput } from './drawing-input';
+import { attachFutureDate, crosshairDate, crosshairTime } from './future-date';
 import { chartMenu, priceModes } from './chart-menu';
 import { PopupMenu, type MenuSpec } from './popup-menu';
 import { Icon } from './icons';
@@ -43,8 +44,6 @@ function editorAbove(drawing: Drawing, runtime?: ChartRuntime) {
 const timestamp=(time:number)=>time as UTCTimestamp;
 const timeLabel=new Intl.DateTimeFormat('en-US',{timeZone:'America/New_York',hour:'2-digit',minute:'2-digit',hour12:false});
 const dateLabel=new Intl.DateTimeFormat('en-US',{timeZone:'America/New_York',month:'short',day:'numeric'});
-const crosshairDate=new Intl.DateTimeFormat('en-US',{timeZone:'America/New_York',month:'short',day:'numeric',year:'numeric'});
-const crosshairTime=new Intl.DateTimeFormat('en-US',{timeZone:'America/New_York',month:'short',day:'numeric',year:'numeric',hour:'2-digit',minute:'2-digit'});
 
 export function ChartPane({ session, config, active, maximized, tool, magnet, link, syncCrosshair, publishBars, setup, change, activate, maximize, indicators, replayChanged, alert, notice, done, hidden=false, locked=false, hideStudies=false, hideOrders=false }: {
   publishBars: (bars: readonly Candle[] | null) => void;
@@ -180,7 +179,9 @@ export function ChartPane({ session, config, active, maximized, tool, magnet, li
     });
     const rangeChanged=()=>link.views.changed(config.id);
     chart.timeScale().subscribeVisibleLogicalRangeChange(rangeChanged);
+    const futureDate=attachFutureDate(host.current,chart,()=>times.current,()=>dataRef.current.at(-1)?.time,currentInterval);
     chart.subscribeCrosshairMove(param=>{
+      futureDate.update(param.logical);
       setHoverTime(projectionLayer.value && typeof param.time==='number' ? param.time : undefined);
       const b=typeof param.time==='number'?candleAt(dataRef.current,param.time):undefined;setHover(b);
       if(current.current.syncCrosshair && param.sourceEvent)link.move(config.id,typeof param.time==='number'?param.time:null);
@@ -195,7 +196,7 @@ export function ChartPane({ session, config, active, maximized, tool, magnet, li
     });
     input.current=handle;
     return()=>{
-      handle.detach();input.current=undefined;unwatch();detachView();
+      handle.detach();futureDate.detach();input.current=undefined;unwatch();detachView();
       chart.timeScale().unsubscribeVisibleLogicalRangeChange(rangeChanged);
       chart.remove();runtime.current=undefined;
     };
@@ -367,7 +368,7 @@ export function ChartPane({ session, config, active, maximized, tool, magnet, li
     }}>
     <div class="chart-heading"><button class="chart-symbol" onClick={activate}>{config.symbol}</button><span>{INTERVALS.find(t=>t.value===config.timeframe)?.label}</span><span class="chart-source">{market.feed.toUpperCase()}</span>
       <div class="chart-actions"><button class="icon-button" title="Indicators" aria-label={`Indicators for ${config.symbol}`} onClick={indicators}><Icon name="indicators" size={16}/></button><button class="icon-button" title="Save chart as PNG" aria-label={`Save ${config.symbol} chart`} onClick={saveImage}><Icon name="camera" size={16}/></button><button class="icon-button" title="Maximize chart" aria-label={maximized?'Restore charts':`Maximize ${config.symbol}`} onClick={maximize}><Icon name={maximized?'collapse':'expand'} size={16}/></button></div></div>
-    {forecast && hoveredPath ? <div class="chart-ohlc projected"><strong>Projection {projectedPrice(hoveredPath, forecast.median)}</strong> {hover?.time === forecast.time ? <>· Actual {projectedPrice(hoveredPath, hover.close)}</> : <>· Middle 50% {money(forecast.low)} – {money(forecast.high)}</>}</div> :
+    {forecast && hoveredPath ? <div class="chart-ohlc projected"><strong>Projection · {crosshairDate.format(forecast.time*1000)} · {projectedPrice(hoveredPath, forecast.median)}</strong> {hover?.time === forecast.time ? <>· Actual {projectedPrice(hoveredPath, hover.close)}</> : <>· Middle 50% {money(forecast.low)} – {money(forecast.high)}</>}</div> :
     <div class="chart-ohlc">{last?<><span>O <b>{last.open.toFixed(2)}</b></span><span>H <b>{last.high.toFixed(2)}</b></span><span>L <b>{last.low.toFixed(2)}</b></span><span>C <b class={last.close>=last.open?'positive':'negative'}>{last.close.toFixed(2)}</b></span></>:<span>{loading?'Loading candles…':'No candles'}</span>}</div>}
     <ProjectionLegend state={projected} remove={()=>change({projection:undefined})} anchor={projectionStart}
       intraday={seconds < 86400} picking={picking} inspect={projectFrom}

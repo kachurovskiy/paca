@@ -5,6 +5,8 @@ import { VaultCipher } from '../src/core/vault';
 import type { Workspace } from '../src/charting/workspace';
 
 const day = 86_400_000;
+const sessionLabel = (date: string) => new Date(date+'T12:00Z').toLocaleDateString('en-US',
+  {month:'short', day:'numeric', year:'numeric', timeZone:'America/New_York'});
 async function chartWithHistory(page: Page, standalone = false, intradayCount = 160, dailyCount = 2200) {
   const broker = new BrokerFixture();
   const dates: string[] = [];
@@ -180,7 +182,7 @@ test('monthly past projections distinguish partial outcomes and use the longest 
 });
 
 test('projection extends only the chosen chart and is independent of candles, orders and replay', async ({page},info) => {
-  const {broker, chart, toggle, horizon, legend, ink, requests} = await chartWithHistory(page, true);
+  const {broker, chart, toggle, horizon, legend, ink, requests, dates} = await chartWithHistory(page, true);
   await expect(toggle).toHaveAttribute('aria-pressed','false');
   expect(requests()).toEqual({daily:0,calendars:0});
   await toggle.click();
@@ -199,8 +201,25 @@ test('projection extends only the chosen chart and is independent of candles, or
   await page.screenshot({path:info.outputPath('projection-wide.png')});
   await chart.getByRole('button',{name:'Close projection details'}).click();
   const rect = (await chart.locator('.chart-canvas').boundingBox())!;
+  const labels = await chartLabels(page);
+  const sessions = dates.slice(0,63).map(sessionLabel);
+  const readDates = () => labels.evaluate(set => [...set].filter(text => /, 20\d\d$/.test(text)));
   await page.mouse.move(rect.x+(rect.width-70)*.85, rect.y+rect.height*.5);
   await expect(chart.locator('.chart-ohlc')).toContainText('Projection');
+  await chart.screenshot({path:info.outputPath('projection-date.png')});
+  await expect.poll(readDates).toContainEqual(expect.stringMatching(/, 20\d\d$/));
+  const date = (await readDates()).at(-1)!;
+  expect(sessions).toContain(date);
+  await expect(chart.locator('.chart-ohlc')).toContainText(date);
+  const tool = page.getByLabel('Drawing tool',{exact:true});
+  const axisDate = chart.locator('.chart-future-date');
+  await tool.selectOption('Dot');
+  await page.mouse.move(rect.x+(rect.width-70)*.85, rect.y+rect.height*.5);
+  await expect(axisDate).toBeVisible();
+  await expect(axisDate).toHaveText(date);
+  await page.mouse.move(rect.x+rect.width*.31, rect.y+rect.height*.5);
+  await expect(axisDate).toBeHidden();
+  await tool.selectOption('Cursor');
   const download=page.waitForEvent('download');
   await chart.getByRole('button',{name:'Save SPY chart'}).click();
   await (await download).saveAs(info.outputPath('projection-export.png'));
@@ -219,6 +238,41 @@ test('projection extends only the chosen chart and is independent of candles, or
   await expect.poll(ink).toBe(false);
   expect(broker.errors).toEqual([]);
   expect(broker.writes).toEqual([]);
+});
+
+test('a log chart shows scheduled future dates while placing and dragging a bars pattern with magnet on', async ({page},info) => {
+  const {broker,chart,toggle,dates} = await chartWithHistory(page);
+  await page.getByRole('button',{name:'1 chart',exact:true}).click();
+  await page.getByRole('button',{name:'1D',exact:true}).click();
+  await expect(chart.locator('.bar-count')).toHaveText('2,200 bars');
+  await page.getByLabel('Price scale',{exact:true}).selectOption('log');
+  await toggle.click();
+  await expect(chart.getByTitle('Past projections',{exact:true})).toBeVisible();
+  await chart.getByRole('button',{name:'Latest',exact:true}).click();
+  await page.getByRole('button',{name:'Magnet',exact:true}).click();
+  const tool=page.getByLabel('Drawing tool',{exact:true});
+  await tool.selectOption('Bars pattern');
+  const box=(await chart.locator('.chart-canvas').boundingBox())!;
+  const x=(t:number)=>box.x+box.width*t, y=box.y+box.height*.52;
+  await page.mouse.click(x(.1),y);
+  await page.mouse.click(x(.24),y);
+  await page.mouse.move(x(.61),y);
+  await expect(chart.locator('.chart-ohlc')).toContainText('Projection');
+  const first=(await chart.locator('.chart-ohlc').innerText()).split(' · ')[1];
+  await page.mouse.click(x(.61),y);
+  await expect(tool).toHaveValue('Cursor');
+  await chart.screenshot({path:info.outputPath('log-projection-copy.png')});
+  await page.mouse.move(x(.61),y);await page.mouse.down();
+  await page.mouse.move(x(.73),y-38,{steps:10});
+  const axisDate=chart.locator('.chart-future-date');
+  await expect(axisDate).toBeVisible();
+  const second=await axisDate.innerText();
+  expect(second).not.toBe(first);
+  expect(dates.map(sessionLabel)).toEqual(expect.arrayContaining([first,second]));
+  await page.mouse.up();
+  await page.mouse.move(x(.73),y);
+  await expect(chart.locator('.chart-ohlc')).toContainText(second);
+  expect(broker.errors).toEqual([]);
 });
 
 test('daily projection uses the chart history, remembers the horizon and handles short histories',async({page},info)=>{

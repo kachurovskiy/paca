@@ -23,19 +23,24 @@ export function projectionOptions(timeframe: Timeframe, setting: HorizonSetting,
     .map(horizon => ({horizon, adjustVolatility, ...projectionSpec(timeframe, horizon)}));
 }
 
+/** Compute a single future slot without walking every date out to a distant cursor. */
+export function estimatedDate(date: string, cadence: Cadence, steps: number) {
+  if (cadence === 'monthly') {
+    const month = new Date(date.slice(0, 7) + '-01T12:00:00Z');
+    month.setUTCMonth(month.getUTCMonth() + steps);
+    return month.toISOString().slice(0, 10);
+  }
+  if (cadence === 'weekly') return nextDate(date, 7 * steps);
+  // Monday = 0. Treat a weekend start like Friday, so the first step is Monday.
+  const day = (new Date(date).getUTCDay() + 6) % 7;
+  const offset = Math.min(day, 4) + steps;
+  return nextDate(date, offset + 2 * Math.floor(offset / 5) - day);
+}
+
 export function projectionDates(date: string, cadence: Cadence, steps: number, sessions: readonly string[]) {
   const estimated = cadence === 'daily' && sessions.length < steps;
-  let day = date;
   const times = Array.from({length: steps}, (_, i) => {
-    if (cadence === 'monthly') {
-      const month = new Date(date.slice(0, 7) + '-01T12:00:00Z');
-      month.setUTCMonth(month.getUTCMonth() + i + 1);
-      day = month.toISOString().slice(0, 10);
-    } else if (cadence === 'weekly') day = nextDate(day, 7);
-    else if (!estimated) day = sessions[i];
-    else {
-      do { day = nextDate(day, 1); } while ([0, 6].includes(new Date(day).getUTCDay()));
-    }
+    const day = cadence === 'daily' && !estimated ? sessions[i] : estimatedDate(date, cadence, i+1);
     return calendarTimeToUtc(day, '00:00') / 1000;
   });
   return { times, estimated };

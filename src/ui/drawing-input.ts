@@ -158,7 +158,10 @@ export function attachDrawingInput({element, chart, main, layer, state, bars, ti
       return;
     }
     const point=pointAt(x,y);if(!point){if(ruler)cancel();return;}
-    if(hit){drag={...hit,origin:point};capture(event);return;}
+    if(hit){
+      if(hit.drawing.tool==='Bars pattern')chart.clearCrosshairPosition();
+      drag={...hit,origin:point};capture(event);return;
+    }
     if(freehand(tool)){points=[point];capture(event);return;}
     const last=points.at(-1);
     if(pathTool(tool)&&last&&last.time===point.time&&Math.abs(last.price-point.price)<1e-8){

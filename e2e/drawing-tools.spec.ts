@@ -56,6 +56,31 @@ test('a raised log bars pattern keeps its wick height and moving a wick leaves t
   expect(broker.errors).toEqual([]);
 });
 
+test('future whitespace shows a time-axis estimate when placing and moving a bars pattern',async({page},info)=>{
+  const {broker,x,y,tool}=await setup(page);
+  const canvas=page.locator('.chart-canvas'),date=canvas.locator('.chart-future-date');
+  await page.mouse.move(x(.68),y(.5));await page.mouse.down();
+  await page.mouse.move(x(.3),y(.5),{steps:18});await page.mouse.up();
+  await tool.selectOption('Bars pattern');
+  await page.mouse.click(x(.2),y(.4));await page.mouse.click(x(.32),y(.4));
+  await page.mouse.move(x(.75),y(.42));
+  await expect(date).toBeVisible();
+  await expect(date).toHaveText(/^Est\. Sep 17, 2026, \d+:\d+ [AP]M$/);
+  const first=await date.innerText();
+  await canvas.screenshot({path:info.outputPath('bars-future-date.png')});
+  await page.mouse.click(x(.75),y(.42));
+  await expect(tool).toHaveValue('Cursor');
+  await page.mouse.move(x(.75),y(.42));await page.mouse.down();
+  await page.mouse.move(x(.85),y(.4),{steps:10});
+  await expect(date).toBeVisible();
+  await expect(date).not.toHaveText(first);
+  await page.mouse.up();
+  await page.mouse.move(x(.22),y(.5));
+  await expect(date).toBeHidden();
+  await expect(page.locator('.object-list small')).toHaveCount(1);
+  expect(broker.errors).toEqual([]);
+});
+
 test('drawing gestures create selectable, undoable objects and the eraser uses the painted line',async({page})=>{
   const {broker,x,y,tool}=await setup(page);
   const list=page.locator('.object-list'),price=list.locator('small');
