@@ -1,4 +1,10 @@
 const paths = {
+  check: 'm4 12 5 5L20 6',
+  copy: 'M8 8h13v13H8zM15 5V3H3v12h2',
+  reset: 'M3 5v6h6M3 11a9 9 0 1 1 2 7',
+  invert: 'm5 7 4-4 4 4M9 3v15m2-1 4 4 4-4M15 21V6',
+  zoomIn: 'M21 21l-5-5M18 10a8 8 0 1 1-16 0 8 8 0 0 1 16 0M6 10h8m-4-4v8',
+  zoomOut: 'M21 21l-5-5M18 10a8 8 0 1 1-16 0 8 8 0 0 1 16 0M6 10h8',
   search: 'm21 21-5-5M18 10a8 8 0 1 1-16 0 8 8 0 0 1 16 0',
   cursor: 'm5 3 14 9-7 1-3 7-4-17',
   horizontal: 'M3 12h18M5 10v4m14-4v4',

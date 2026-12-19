@@ -95,10 +95,11 @@ export function TerminalView({session,vault,symbols,changeWatchlist}:{session:Se
       <div class="toolbar-spacer"/>
       <form class="compare-form" onSubmit={e=>{e.preventDefault();const value=compare.trim().toUpperCase();if(!value||validSymbol(value))update(active.id,{compare:value});else setNotice('Enter a valid comparison symbol.');}}><input aria-label="Compare symbol" placeholder="Compare symbol" value={compare} onInput={e=>setCompare(e.currentTarget.value)}/><button>Compare</button>{active.compare&&<button type="button" aria-label="Remove comparison" onClick={()=>update(active.id,{compare:''})}><Icon name="close" size={14}/></button>}</form>
       <label class="checkbox"><input type="checkbox" checked={active.extended} onChange={e=>update(active.id,{extended:e.currentTarget.checked})}/>Ext</label>
-      <select aria-label="Price scale" value={active.scale} onChange={e=>update(active.id,{scale:e.currentTarget.value as ChartConfig['scale']})}><option value="normal">Linear</option><option value="log">Log</option><option value="percent">Percent</option></select>
+      <select aria-label="Price scale" value={active.scale} onChange={e=>update(active.id,{scale:e.currentTarget.value as ChartConfig['scale']})}><option value="normal">Linear</option><option value="log">Log</option><option value="percent">Percent</option><option value="indexed">Indexed to 100</option></select>
     </div>
     <ChartGrid count={maximized?1:workspace.count} split={maximized?undefined:workspace.splits[String(workspace.count)]} change={split=>setWorkspace(w=>({...w,splits:{...w.splits,[w.count]:split}}))}>
       {visible.filter(c=>!maximized||c.id===maximized).map(c=><ChartPane key={c.id} session={session} config={c} active={active.id===c.id} maximized={maximized===c.id} tool={tool} magnet={magnet} link={link.current} syncCrosshair={workspace.syncCrosshair}
+        notice={setNotice} alert={price=>{setAlertPrice(String(price));setAlertDialog(true);}}
         activate={()=>setWorkspace(w=>w.active===c.id?w:{...w,active:c.id})} maximize={()=>{setWorkspace(w=>({...w,active:c.id}));setMaximized(maximized?undefined:c.id);}}
         change={patch=>update(c.id,patch)} indicators={()=>{setDialog(c.id);setWorkspace(w=>({...w,active:c.id}));}} replayChanged={replaying=>setReplays(r=>({...r,[c.id]:replaying}))}/>) }
     </ChartGrid>

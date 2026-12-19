@@ -46,7 +46,7 @@ export function QuickTrade({session,symbol,replaying,notice,onCloseReady}:{sessi
   const sendRef=useRef(send);sendRef.current=send;
   useEffect(()=>{onCloseReady?.(p=>sendRef.current('close',p));},[onCloseReady]);
   useEffect(()=>{if(!hotkeys)return;const key=(event:KeyboardEvent)=>{
-    if(!event.altKey||event.repeat||event.defaultPrevented||disabled||document.querySelector('dialog[open],[role="dialog"],[role="alertdialog"]')
+    if(!event.altKey||event.repeat||event.defaultPrevented||disabled||document.querySelector('dialog[open],[role="dialog"],[role="alertdialog"],[role="menu"]')
       ||event.target instanceof HTMLElement&&event.target.closest('input,textarea,select,[contenteditable],dialog,[role=dialog]'))return;
     if(['l','s','x'].includes(event.key.toLowerCase())){event.preventDefault();const k=event.key.toLowerCase();if(k==='x'&&position)void send('close',position);else if(k==='l')void send('open_long');else if(k==='s')void send('open_short');}
   };addEventListener('keydown',key);return()=>removeEventListener('keydown',key);},[hotkeys,disabled,position,symbol,quantity,type,limit,duration,extended,stopEnabled,stopPrice]);

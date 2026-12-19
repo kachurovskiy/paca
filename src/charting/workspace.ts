@@ -87,7 +87,7 @@ export type DrawingTool = typeof DRAWING_TOOLS[number];
 export interface ChartPoint { time: number; price: number }
 export interface Drawing { id: string; symbol: string; tool: DrawingTool; points: ChartPoint[]; color: string; text?: string }
 export interface PriceAlert { id: string; symbol: string; price: number; direction: 'crossing' | 'up' | 'down'; triggeredAt?: string; createdAt: string }
-export interface ChartConfig { id: string; symbol: string; timeframe: Timeframe; type: ChartType; scale: 'normal' | 'log' | 'percent'; extended: boolean; indicators: IndicatorInstance[]; drawings: Drawing[]; compare: string }
+export interface ChartConfig { id: string; symbol: string; timeframe: Timeframe; type: ChartType; scale: 'normal' | 'log' | 'percent' | 'indexed'; inverted?: boolean; extended: boolean; indicators: IndicatorInstance[]; drawings: Drawing[]; compare: string }
 export interface Workspace { version: 1; count: number; active: string; syncSymbol: boolean; syncTimeframe: boolean; syncCrosshair: boolean; syncViewRange: boolean; charts: ChartConfig[]; alerts: PriceAlert[]; splits: Record<string,{columns:number[];rows:number[]}> }
 export const validSymbol = (symbol: string) => /^[A-Z][A-Z0-9.-]{0,14}$/.test(symbol);
 export const newIndicator = (type: string): IndicatorInstance => ({ id: crypto.randomUUID(), type, params: defaultParams(type) });
@@ -120,7 +120,7 @@ export function readWorkspace(vault: Pick<Vault, 'get'>, symbols: string[]): Wor
     return { ...chart, symbol: typeof s.symbol === 'string' && validSymbol(s.symbol) ? s.symbol : chart.symbol,
       timeframe: INTERVALS.some(t => t.value === s.timeframe) ? s.timeframe as Timeframe : chart.timeframe,
       type: CHART_TYPES.includes(s.type as ChartType) ? s.type as ChartType : chart.type,
-      scale: ['normal','log','percent'].includes(String(s.scale)) ? s.scale as ChartConfig['scale'] : 'normal' as const,
+      inverted: s.inverted === true, scale: ['normal','log','percent','indexed'].includes(String(s.scale)) ? s.scale as ChartConfig['scale'] : 'normal' as const,
       extended: s.extended !== false, compare: typeof s.compare === 'string' && validSymbol(s.compare) ? s.compare : '', indicators, drawings };
   });
   const alerts: PriceAlert[] = Array.isArray(saved.alerts) ? saved.alerts.filter((a): a is PriceAlert => record(a) && typeof a.id === 'string' && typeof a.symbol === 'string' && validSymbol(a.symbol)

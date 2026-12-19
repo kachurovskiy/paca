@@ -1,0 +1,57 @@
+import { test, expect } from '@playwright/test';
+import { BrokerFixture } from './support/broker';
+
+for (const standalone of [false,true]) test((standalone?'standalone':'development')+' chart and both axes have distinct menus on the clicked chart', async ({page},info) => {
+  const broker = new BrokerFixture();
+  await broker.install(page, standalone);
+  await broker.connected(page);
+  await page.getByRole('button',{name:'2 charts',exact:true}).click();
+  await expect(page.locator('.chart-overlay')).toHaveCount(0);
+  const target = page.locator('[data-chart-id="chart-2"] .chart-canvas');
+  const box = (await target.boundingBox())!;
+  const click = (x:number,y:number) => target.click({button:'right',position:{x,y}});
+  const menu = page.getByRole('menu');
+  const item = (name:string) => menu.getByText(name,{exact:true});
+  await click(box.width*.4,box.height*.4);
+  await expect(menu).toHaveAccessibleName('QQQ chart');
+  await expect(page.getByLabel('Chart ticker',{exact:true})).toHaveValue('QQQ');
+  await page.screenshot({path:info.outputPath('chart-menu.png')});
+  await item('Add horizontal line').click();
+  await expect(menu).toHaveCount(0);
+  await page.getByRole('button',{name:'Object tree',exact:true}).click();
+  await expect(page.locator('.object-list')).toContainText('Horizontal');
+  await click(box.width*.4,box.height*.4);
+  await item('Remove drawings').click();
+  await expect(page.locator('.object-list')).not.toContainText('Horizontal');
+  await page.keyboard.press('Control+z');
+  await expect(page.locator('.object-list')).toContainText('Horizontal');
+
+  await click(box.width-15,box.height*.35);
+  await expect(menu).toHaveAccessibleName('Price scale');
+  await item('Logarithmic').click();
+  await expect(page.getByLabel('Price scale',{exact:true})).toHaveValue('log');
+  await click(box.width-15,box.height*.35);
+  await item('Invert scale').click();
+  await click(box.width-15,box.height*.35);
+  await expect(item('Invert scale')).toHaveAttribute('aria-checked','true');
+  const alert = menu.getByText(/^Add alert at/);
+  const value = (await alert.innerText()).split(' ').at(-1)!;
+  await alert.click();
+  await expect(page.getByRole('dialog')).toContainText('QQQ');
+  await expect(page.getByLabel('Alert price')).toHaveValue(String(Number(value)));
+  await page.getByRole('button',{name:'Cancel',exact:true}).click();
+
+  await click(box.width*.5,box.height-9);
+  await expect(menu).toHaveAccessibleName('Time scale');
+  await expect(menu).toBeInViewport({ratio:1});
+  await item('Zoom in').click();
+  await click(box.width*.5,box.height-9);
+  await page.keyboard.press('Escape');
+  await expect(menu).toHaveCount(0);
+  await click(box.width*.5,box.height-9);
+  await page.locator('[data-chart-id="chart-1"] .chart-symbol').click();
+  await expect(menu).toHaveCount(0);
+  await expect(page.getByLabel('Price scale',{exact:true})).toHaveValue('normal');
+  expect(broker.errors).toEqual([]);
+  expect(broker.writes).toEqual([]);
+});

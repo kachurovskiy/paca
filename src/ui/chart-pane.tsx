@@ -10,6 +10,8 @@ import { INTERVALS, type ChartConfig, type ChartPoint, type Drawing, type Drawin
 import { ViewRangeLink, indexAtTime, timeAtIndex } from '../charting/view-range';
 import { SeriesData } from '../charting/series-data';
 import { money, useFeature } from './hooks';
+import { chartMenu, priceModes } from './chart-menu';
+import { PopupMenu, type MenuSpec } from './popup-menu';
 import { Icon } from './icons';
 
 type CrosshairListener = (source: string, time: number | null) => void;
@@ -26,7 +28,8 @@ const timeLabel=new Intl.DateTimeFormat('en-US',{timeZone:'America/New_York',hou
 const dateLabel=new Intl.DateTimeFormat('en-US',{timeZone:'America/New_York',month:'short',day:'numeric'});
 const crosshairLabel=new Intl.DateTimeFormat('en-US',{timeZone:'America/New_York',month:'short',day:'numeric',hour:'2-digit',minute:'2-digit'});
 
-export function ChartPane({ session, config, active, maximized, tool, magnet, link, syncCrosshair, change, activate, maximize, indicators, replayChanged }: {
+export function ChartPane({ session, config, active, maximized, tool, magnet, link, syncCrosshair, change, activate, maximize, indicators, replayChanged, alert, notice }: {
+  alert: (price:number) => void; notice: (message:string) => void;
   session: Session; config: ChartConfig; active: boolean; maximized: boolean; tool: DrawingTool; magnet: boolean; link: ChartLink; syncCrosshair: boolean;
   change: (patch: Partial<ChartConfig>) => void; activate: () => void; maximize: () => void; indicators: () => void; replayChanged: (replaying: boolean) => void;
 }) {
@@ -40,6 +43,8 @@ export function ChartPane({ session, config, active, maximized, tool, magnet, li
   const [loadingOlder,setLoadingOlder]=useState(false),[moreHistory,setMoreHistory]=useState(true);
   const [history,setHistory]=useState<Candle[]>([]), [comparison,setComparison]=useState<Candle[]>([]), [error,setError]=useState(''), [loading,setLoading]=useState(true);
   const [hover,setHover]=useState<Candle>(), [replay,setReplay]=useState<number | null>(null), [playing,setPlaying]=useState(false), [speed,setSpeed]=useState(2), [now,setNow]=useState(Date.now());
+  const [menu,setMenu]=useState<MenuSpec>();
+  useLayoutEffect(()=>setMenu(undefined),[config.symbol,config.type,config.timeframe]);
   const [selected,setSelected]=useState<string>(), [note,setNote]=useState(''), [anchor,setAnchor]=useState<ChartPoint>();
   useEffect(()=>{ const timer=setInterval(()=>setNow(Date.now()),1000); return()=>clearInterval(timer); },[]);
   useLayoutEffect(()=>{ setReplay(null); setPlaying(false); replayChanged(false); firstPoint.current=undefined; setSelected(undefined); setHover(undefined); },[config.symbol,config.timeframe]);
@@ -165,8 +170,8 @@ export function ChartPane({ session, config, active, maximized, tool, magnet, li
     return()=>{unwatch();detachView();chart.timeScale().unsubscribeVisibleLogicalRangeChange(rangeChanged);element.removeEventListener('pointerdown',downEvent,true);element.removeEventListener('pointermove',moveEvent,true);element.removeEventListener('pointerup',upEvent,true);element.removeEventListener('wheel',leadView,true);chart.remove();runtime.current=undefined;};
   },[session,config.id,config.type]);
   useEffect(()=>{
-    runtime.current?.chart.priceScale('right').applyOptions({mode:config.scale==='log'?PriceScaleMode.Logarithmic:config.scale==='percent'?PriceScaleMode.Percentage:PriceScaleMode.Normal});
-  },[config.scale,config.type]);
+    runtime.current?.chart.priceScale('right').applyOptions({mode:priceModes[config.scale],invertScale:!!config.inverted});
+  },[config.scale,config.inverted,config.type]);
   const identity=useRef('');
   useEffect(()=>{
     const r=runtime.current;if(!r)return;
@@ -242,7 +247,17 @@ export function ChartPane({ session, config, active, maximized, tool, magnet, li
       <div class="chart-actions"><button class="icon-button" title="Indicators" aria-label={`Indicators for ${config.symbol}`} onClick={indicators}><Icon name="indicators" size={16}/></button><button class="icon-button" title="Save chart as PNG" aria-label={`Save ${config.symbol} chart`} onClick={saveImage}><Icon name="camera" size={16}/></button><button class="icon-button" title="Maximize chart" aria-label={maximized?'Restore charts':`Maximize ${config.symbol}`} onClick={maximize}><Icon name={maximized?'collapse':'expand'} size={16}/></button></div></div>
     <div class="chart-ohlc">{last?<><span>O <b>{last.open.toFixed(2)}</b></span><span>H <b>{last.high.toFixed(2)}</b></span><span>L <b>{last.low.toFixed(2)}</b></span><span>C <b class={last.close>=last.open?'positive':'negative'}>{last.close.toFixed(2)}</b></span></>:<span>{loading?'Loading candles…':'No candles'}</span>}</div>
     <div class="indicator-legend">{config.indicators.map(i=><span key={i.id} class={i.hidden?'hidden-indicator':''}><button onClick={()=>toggle(i)} title={i.hidden?'Show indicator':'Hide indicator'}>{indicatorLabel(INDICATORS[i.type],i)}</button><button aria-label={`Remove ${INDICATORS[i.type].short}`} onClick={()=>change({indicators:config.indicators.filter(v=>v.id!==i.id)})}>×</button></span>)}</div>
-    <div class="chart-canvas" tabIndex={-1} ref={host} aria-label={`${config.symbol} interactive price chart`} />
+    <div class="chart-canvas" tabIndex={-1} ref={host} aria-label={`${config.symbol} interactive price chart`}
+      onContextMenu={event=>{
+        event.preventDefault();
+        const r=runtime.current;if(!r)return;
+        activate();
+        setMenu(chartMenu(event.currentTarget,event.clientX,event.clientY,{
+          chart:r.chart,main:r.main,config,change,lead:()=>link.views.lead(config.id),
+          alert,notice,indicators,exportImage:saveImage,lastTime:bars.at(-1)?.time,length:times.current.length
+        }));
+      }}/>
+    {menu&&<PopupMenu menu={menu} close={()=>setMenu(undefined)}/>}
     {loading&&<div class="chart-overlay" role="status">Loading {config.symbol}…</div>}
     {error&&<div class="chart-error" role="alert">{error}</div>}
     {anchor&&<form class="chart-note" onSubmit={e=>{e.preventDefault();change({drawings:[...config.drawings,{id:crypto.randomUUID(),symbol:config.symbol,tool:'Text',points:[anchor],color:'#e7b763',text:note.slice(0,200)}]});setAnchor(undefined);}}><input autoFocus aria-label="Chart note" value={note} maxLength={200} onInput={e=>setNote(e.currentTarget.value)}/><button>Add note</button><button type="button" onClick={()=>setAnchor(undefined)}>Cancel</button></form>}
