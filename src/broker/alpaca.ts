@@ -3,6 +3,7 @@ import { isOvernightTime } from '../core/trading-session';
 import { executionRulesError } from '../core/orders';
 import type { Account, Bar, Credentials, MarketClock, Order, OrderRequest, Period, PortfolioHistory, Position, Quote, Timeframe, TradeActivitiesPage, TradeActivity } from '../core/types';
 import { AlpacaRequestError, BrokerTransport } from './http';
+import type { TradeActivityQuery } from './capabilities';
 import type { ApiActivity } from '../core/api-activity';
 export { AlpacaRequestError } from './http';
 
@@ -177,8 +178,8 @@ export class AlpacaApi {
   }
 
   /** One broker page of executions, including separate partial fills per order. */
-  async getTradeActivities(options: { after?: string; pageToken?: string } = {}): Promise<TradeActivitiesPage> {
-    const query = new URLSearchParams({ page_size: String(ACTIVITY_PAGE_SIZE), direction: 'desc' });
+  async getTradeActivities(options: TradeActivityQuery = {}): Promise<TradeActivitiesPage> {
+    const query = new URLSearchParams({ page_size: String(ACTIVITY_PAGE_SIZE), direction: options.direction ?? 'desc' });
     if (options.after !== undefined) {
       if (!timestamp(options.after) && !(/^\d{4}-\d{2}-\d{2}$/.test(options.after) && Number.isFinite(Date.parse(options.after)))) {
         throw new Error('Choose a valid trade history start date.');
@@ -189,7 +190,7 @@ export class AlpacaApi {
       if (!identifier(options.pageToken)) throw new Error('The trade history page token is invalid.');
       query.set('page_token', options.pageToken);
     }
-    const data = await this.request(`/v2/account/activities/FILL?${query}`);
+    const data = await this.request(`/v2/account/activities/FILL?${query}`, { signal: options.signal });
     if (!Array.isArray(data) || data.length > ACTIVITY_PAGE_SIZE) throw new Error('Alpaca returned an invalid trade history page. Import is incomplete.');
     const activities = data.map(mapTradeActivity);
     const ids = new Set(activities.map(activity => activity.id));

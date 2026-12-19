@@ -1,5 +1,12 @@
 import type { Account, Asset, MarketClock, Order, OrderRequest, Position, TradeActivitiesPage } from '../core/types';
 
+export interface TradeActivityQuery {
+  after?: string;
+  pageToken?: string;
+  direction?: 'asc' | 'desc';
+  signal?: AbortSignal;
+}
+
 export interface AccountReads {
   getAccount(): Promise<Account>;
   getAsset(symbol: string): Promise<Asset>;
@@ -7,7 +14,7 @@ export interface AccountReads {
   getOrders(): Promise<Order[]>;
   getOrder(id: string): Promise<Order>;
   getOrderByClientOrderId(id: string): Promise<Order | null>;
-  getTradeActivities(options?: { after?: string; pageToken?: string }): Promise<TradeActivitiesPage>;
+  getTradeActivities(options?: TradeActivityQuery): Promise<TradeActivitiesPage>;
   getClock(): Promise<MarketClock>;
 }
 

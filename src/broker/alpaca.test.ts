@@ -428,6 +428,17 @@ describe('AlpacaApi', () => {
     expect(await api.getTradeActivities()).toEqual({ activities: [], nextPageToken: null });
   });
 
+  it('continues forward from a fill ID without rounding the timestamp boundary', async () => {
+    fetchMock.mockResolvedValueOnce(response([{ ...fill, id: 'later' }]));
+    const api = new AlpacaApi(credentials);
+    const page = await api.getTradeActivities({ direction: 'asc', pageToken: fill.id });
+    expect(page.activities.map(item => item.id)).toEqual(['later']);
+    const query = new URL(String(fetchMock.mock.calls[0][0])).searchParams;
+    expect(Object.fromEntries(query)).toEqual({ direction: 'asc', page_size: '100', page_token: fill.id });
+    await expect(api.getTradeActivities({ signal: AbortSignal.abort() })).rejects.toMatchObject({ name: 'AbortError' });
+    expect(fetchMock).toHaveBeenCalledTimes(1);
+  });
+
   it('rejects malformed fill data rather than substituting quantities, prices, times, or sides', async () => {
     const api = new AlpacaApi(credentials);
     for (const change of [{ price: null }, { qty: 0 }, { price: -1 }, { transaction_time: 'not-a-time' }, { order_id: null }, { symbol: '' }, { side: 'short' }, { activity_type: 'DIV' }, { type: undefined }]) {
