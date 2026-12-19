@@ -62,7 +62,7 @@ test('automatic projection plots six-month starts, compares outcomes and opens t
   await toggle.click();
   await expect(horizon).toHaveValue('auto');
   await expect(legend).toContainText('daily · 6M');
-  const past = chart.getByTitle('Past projections');
+  const past = chart.getByTitle('Past projections', {exact:true});
   await expect(past).toBeVisible();
   await expect.poll(() => labels.evaluate(set => [...set])).toEqual(expect.arrayContaining(['−12M','−6M','Projection · 6M']));
   await chart.screenshot({path: info.outputPath('projection-overview.png')});
@@ -93,11 +93,53 @@ test('automatic projection plots six-month starts, compares outcomes and opens t
   expect(broker.errors).toEqual([]); expect(broker.writes).toEqual([]);
 });
 
+test('hiding past paths keeps the live projection, comparisons and skill and follows the ticker on reload', async ({page}) => {
+  const {broker, chart, toggle, legend, requests} = await chartWithHistory(page);
+  await page.getByRole('button',{name:'1 chart',exact:true}).click();
+  await page.getByRole('button',{name:'1D',exact:true}).click();
+  await expect(chart.locator('.bar-count')).toHaveText('2,200 bars');
+  const labels = await chartLabels(page);
+  const painted = () => labels.evaluate(set => [...set]);
+  await toggle.click();
+  const hide = chart.getByRole('button',{name:'Hide past projections'});
+  const show = chart.getByRole('button',{name:'Show past projections'});
+  await expect.poll(painted).toContain('−6M');
+  const original = await legend.innerText();
+  await hide.click();
+  await expect(show).toBeVisible();
+  await labels.evaluate(set => set.clear());
+  await page.getByLabel('Price scale',{exact:true}).selectOption('log');
+  await expect.poll(painted).toContain('Projection · 6M');
+  expect(await painted()).not.toContain('−6M');
+  await expect(legend).toHaveText(original);
+  await expect(chart.getByTitle('Historical skill versus no price change')).toBeVisible();
+  await chart.getByTitle('Past projections', {exact:true}).click();
+  await expect(chart.getByRole('region',{name:'Past projections'})).toContainText('Mar 17, 2026');
+  await chart.getByRole('button',{name:'Close projection details'}).click();
+  expect(requests()).toEqual({daily:1,calendars:1});
+  const ticker = page.getByLabel('Chart ticker',{exact:true});
+  await ticker.fill('MSTR'); await ticker.press('Enter');
+  await expect(hide).toBeVisible();
+  await ticker.fill('SPY'); await ticker.press('Enter');
+  await expect(show).toBeVisible();
+  const salt = await page.evaluate(() => JSON.parse(localStorage.getItem('paca.vault.1')!).salt);
+  const cipher = await VaultCipher.derive(PASSWORD, Uint8Array.from(Buffer.from(salt, 'base64')));
+  await expect.poll(async () => {
+    const saved = await page.evaluate(() => localStorage.getItem('paca.vault.1.workspace'));
+    return saved && (await cipher.open(JSON.parse(saved),'paca.vault.1.workspace') as Workspace).charts[0];
+  }).toMatchObject({symbol:'SPY', projectionPreferences:{SPY:{showPast:false}}});
+  await page.reload(); await unlock(page); await broker.ready(page);
+  await expect(show).toBeVisible();
+  await show.click();
+  await expect(hide).toBeVisible();
+  expect(broker.errors).toEqual([]); expect(broker.writes).toEqual([]);
+});
+
 test('past projections outside an intraday chart use daily closes without extending real history', async ({page},info) => {
   const {broker, chart, toggle, requests} = await chartWithHistory(page,true);
   await page.getByRole('button',{name:'1 chart',exact:true}).click();
   await toggle.click();
-  await chart.getByTitle('Past projections').click();
+  await chart.getByTitle('Past projections', {exact:true}).click();
   const panel = chart.getByRole('region',{name:'Past projections'});
   await expect(panel).toContainText('outside the loaded intraday candles');
   await expect(panel.getByRole('button',{name:'Show on chart'})).toHaveCount(0);
@@ -124,7 +166,7 @@ test('monthly past projections distinguish partial outcomes and use the longest 
   await toggle.click();
   await expect(horizon).toHaveValue('auto');
   await expect(legend).toContainText('monthly · 6M');
-  await chart.getByTitle('Past projections').click();
+  await chart.getByTitle('Past projections', {exact:true}).click();
   const panel = chart.getByRole('region',{name:'Past projections'});
   await expect(panel).toContainText('5/6 monthly steps · Partial');
   await panel.getByRole('button',{name:/12 mo ago/}).click();

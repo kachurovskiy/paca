@@ -12,6 +12,14 @@ describe('chart workspace',()=>{
     expect(restore('3M').map(c => c.projection)).toEqual(['3M', undefined, undefined, undefined, undefined, undefined]);
     for (const value of [undefined, 21, '1Y', 'constructor']) expect(restore(value)[0].projection).toBeUndefined();
   });
+  it('restores projection preferences only for their own ticker and chart', () => {
+    const saved = initialWorkspace(['SPY']);
+    const projectionPreferences = {MSTR:{showPast:false}, IREN:{showPast:'false'}, '*':{showPast:false}, SPY:null};
+    const charts = readWorkspace({get: () => ({...saved, charts:[{...saved.charts[0], projectionPreferences}, saved.charts[1]]})}, []).charts;
+    expect(charts[0].projectionPreferences).toEqual({MSTR:{showPast:false}});
+    expect(charts[1].projectionPreferences).toBeUndefined();
+  });
+
   it('stores the risk target and defaults old or invalid workspaces to one percent', () => {
     const saved = initialWorkspace(['SPY']);
     const restore = (riskPercent: unknown) => readWorkspace({ get: () => ({ ...saved, riskPercent }) }, []).riskPercent;

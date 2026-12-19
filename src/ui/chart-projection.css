@@ -5,6 +5,7 @@
 .projection-legend>button {font-size:.75rem;min-height:21px;padding:1px 5px;color:#6033b5;border:0;background:#f4f0ff;white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
 .projection-legend>button:not(.projection-summary) {flex-shrink:0}
 .projection-legend>.projection-summary {min-width:0}
+.projection-legend>.past-visibility {display:grid;place-items:center;min-width:22px;padding:1px 3px}
 .projection-legend>.projection-pick {border:1px solid #dcd0fa;background:var(--surface)}
 .projection-legend>.projection-pick[aria-pressed=true] {background:#7043ca;color:white}
 .projection-legend>span {font-size:.75rem;color:#6033b5;padding:0 6px}

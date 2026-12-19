@@ -2,7 +2,7 @@ import { useEffect, useMemo, useState } from 'preact/hooks';
 import type { Session } from '../app/session';
 import { tradingDate } from '../core/exchange-session';
 import { candles } from '../charting/data';
-import type { ChartConfig } from '../charting/workspace';
+import type { ChartConfig, ProjectionPreferences } from '../charting/workspace';
 import type { Candle } from '../charting/types';
 import { forecast, historyThroughCandle, projectionWindow, horizons, projectionOptions, projectionDates, requiredBars, type HorizonSetting, type Projection } from '../charting/projection';
 import { pastProjections, type PastProjection } from '../charting/past-projections';
@@ -98,7 +98,8 @@ export function projectedPrice(projection: Projection, value: number) {
 const intradayLabel = new Intl.DateTimeFormat('en-US', {timeZone:'America/New_York', month:'short', day:'numeric',
   year:'numeric', hour:'numeric', minute:'2-digit', timeZoneName:'short'});
 
-export function ProjectionLegend({state, remove, anchor, intraday, picking, pick, reset, previous, next, inspect}: {
+export function ProjectionLegend({state, remove, anchor, intraday, picking, pick, reset, previous, next, inspect, preferences, updatePreferences}: {
+  preferences: ProjectionPreferences; updatePreferences: (patch: ProjectionPreferences) => void;
   state: State; remove: () => void; anchor?: number; intraday: boolean;
   previous?: () => void; next?: () => void; inspect: (time:number) => void;
   picking: boolean; pick?: () => void; reset: () => void;
@@ -107,6 +108,8 @@ export function ProjectionLegend({state, remove, anchor, intraday, picking, pick
   const [panel, setPanel] = useState<'summary' | 'skill' | 'past'>();
   const steps = p ? p.points.length - 1 : 0;
   const score = useProjectionSkill(state.history, steps);
+  const showingPast = preferences.showPast !== false;
+  const visibilityLabel = showingPast ? 'Hide past projections' : 'Show past projections';
   const expanded = panel === 'summary' || (panel === 'skill' && !!p) || (panel === 'past' && !!past?.length);
   if (!p && !message) return null;
   const end = p?.points.at(-1), comparison = p?.comparison;
@@ -126,6 +129,10 @@ export function ProjectionLegend({state, remove, anchor, intraday, picking, pick
       onClick={() => setPanel(panel === 'skill' ? undefined : 'skill')}>Skill {skillLabel(score)}</button>}
     {!!past?.length && !picking && <button title="Past projections" aria-expanded={panel === 'past'}
       onClick={() => setPanel(panel === 'past' ? undefined : 'past')}>Past {past.length}</button>}
+    {!picking && past?.some(path => path.onChart) && <button class="past-visibility" title={visibilityLabel}
+      aria-label={visibilityLabel} onClick={() => updatePreferences({showPast:!showingPast})}>
+      <Icon name={showingPast ? 'eye' : 'eyeOff'} size={15}/>
+    </button>}
     {pick && <button class="projection-pick" aria-pressed={picking} title="Start a projection at a past candle" onClick={() => {
       setPanel(undefined); pick();
     }}>{picking ? 'Cancel' : 'Pick candle'}</button>}

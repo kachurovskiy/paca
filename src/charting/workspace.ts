@@ -91,7 +91,8 @@ export type ChartType = typeof CHART_TYPES[number];
 export type { ChartPoint } from './types';
 export interface Drawing { id: string; symbol: string; tool: DrawingTool; points: ChartPoint[]; color: string; text?: string }
 export interface PriceAlert { id: string; symbol: string; price: number; direction: 'crossing' | 'up' | 'down'; triggeredAt?: string; createdAt: string }
-export interface ChartConfig { id: string; projection?: HorizonSetting; symbol: string; timeframe: Timeframe; type: ChartType; scale: 'normal' | 'log' | 'percent' | 'indexed'; inverted?: boolean; extended: boolean; indicators: IndicatorInstance[]; drawings: Drawing[]; compare: string }
+export interface ProjectionPreferences { showPast?: boolean }
+export interface ChartConfig { id: string; projection?: HorizonSetting; projectionPreferences?: Record<string, ProjectionPreferences>; symbol: string; timeframe: Timeframe; type: ChartType; scale: 'normal' | 'log' | 'percent' | 'indexed'; inverted?: boolean; extended: boolean; indicators: IndicatorInstance[]; drawings: Drawing[]; compare: string }
 export interface Workspace { version: 1; riskPercent: number; count: number; active: string; syncDrawings: boolean; syncSymbol: boolean; syncTimeframe: boolean; syncCrosshair: boolean; syncViewRange: boolean; charts: ChartConfig[]; alerts: PriceAlert[]; splits: Record<string,{columns:number[];rows:number[]}> }
 export { validSymbol } from '../core/stock';
 export const newIndicator = (type: string): IndicatorInstance => ({ id: crypto.randomUUID(), type, params: defaultParams(type) });
@@ -104,6 +105,16 @@ export function initialWorkspace(symbols: string[]): Workspace {
 const record = (v: unknown): v is Record<string, unknown> => !!v && typeof v === 'object' && !Array.isArray(v);
 const point = (v: unknown): v is ChartPoint => record(v) && typeof v.time === 'number' && Number.isFinite(v.time) && typeof v.price === 'number' && Number.isFinite(v.price) && v.price > 0;
 const drawingTool = (value: unknown): value is DrawingTool => DRAWING_TOOLS.includes(value as DrawingTool);
+function projectionPreferences(source: unknown): Record<string, ProjectionPreferences> | undefined {
+  if (!record(source)) return;
+  const settings: Record<string, ProjectionPreferences> = {};
+  for (const [symbol, entry] of Object.entries(source)) {
+    if (!validSymbol(symbol) || !record(entry)) continue;
+    if (entry.showPast === false) settings[symbol] = {showPast:false};
+  }
+  return settings;
+}
+
 export function readWorkspace(vault: Pick<Vault, 'get'>, symbols: string[]): Workspace {
   const base = initialWorkspace(symbols), saved = vault.get('workspace');
   if (!record(saved) || saved.version !== 1 || !Array.isArray(saved.charts)) return base;
@@ -125,6 +136,7 @@ export function readWorkspace(vault: Pick<Vault, 'get'>, symbols: string[]): Wor
       && (d.text === undefined || typeof d.text === 'string' && d.text.length <= 200)) : [];
     return { ...chart, symbol: validSymbol(s.symbol) ? s.symbol : chart.symbol,
       timeframe: INTERVALS.some(t => t.value === s.timeframe) ? s.timeframe as Timeframe : chart.timeframe,
+      projectionPreferences: projectionPreferences(s.projectionPreferences),
       projection: typeof s.projection === 'string' && Object.hasOwn(horizons, s.projection) ? s.projection as HorizonSetting : undefined,
       type: CHART_TYPES.includes(s.type as ChartType) ? s.type as ChartType : chart.type,
       inverted: s.inverted === true, scale: ['normal','log','percent','indexed'].includes(String(s.scale)) ? s.scale as ChartConfig['scale'] : 'normal' as const,

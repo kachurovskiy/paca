@@ -116,7 +116,9 @@ export function ChartPane({ session, config, active, maximized, tool, magnet, li
   };
   const projected = useProjection(session, config, bars, ready, replay !== null, projectionStart);
   const {projection} = projected;
-  const past = useMemo(() => projected.past?.filter(path => path.onChart), [projected.past]);
+  const preferences = config.projectionPreferences?.[config.symbol] ?? {};
+  const past = useMemo(() => preferences.showPast === false ? undefined : projected.past?.filter(path => path.onChart),
+    [preferences.showPast, projected.past]);
   dataRef.current=bars;
   // Only the active pane supplies analysis. Never label the previous load's
   // candles with a new symbol, timeframe or feed while its request is pending.
@@ -365,6 +367,10 @@ export function ChartPane({ session, config, active, maximized, tool, magnet, li
     <div class="chart-ohlc">{last?<><span>O <b>{last.open.toFixed(2)}</b></span><span>H <b>{last.high.toFixed(2)}</b></span><span>L <b>{last.low.toFixed(2)}</b></span><span>C <b class={last.close>=last.open?'positive':'negative'}>{last.close.toFixed(2)}</b></span></>:<span>{loading?'Loading candles…':'No candles'}</span>}</div>}
     <ProjectionLegend state={projected} remove={()=>change({projection:undefined})} anchor={projectionStart}
       intraday={seconds < 86400} picking={picking} inspect={projectFrom}
+      preferences={preferences} updatePreferences={patch=>{
+        if (patch.showPast) { link.views.lead(config.id); focusedProjection.current = ''; }
+        change({projectionPreferences:{...config.projectionPreferences,[config.symbol]:{...preferences,...patch}}});
+      }}
       previous={startIndex > 0 ? () => projectFrom(bars[startIndex-1].time) : undefined}
       next={startIndex >= 0 && startIndex < bars.length-2 ? () => projectFrom(bars[startIndex+1].time) : undefined}
       pick={canProject ? () => { input.current?.cancel(); setPicking(!picking); } : undefined}
