@@ -175,7 +175,7 @@ export function attachDrawingInput({element, chart, main, layer, state, bars, ti
       let handle: PositionHandle | undefined;
       if(layer.hasPositions&&!event.buttons&&!event.shiftKey&&!state().locked&&!state().hidden&&cursorTool(activeTool())){
         const {x,y}=coordinates(event);
-        handle=layer.hit(x,y)?.handle;
+        handle=layer.positionHandle(x,y);
       }
       if(handle){
         const grip=handle==='move'?'move':handle==='start'||handle==='end'?'time':'price';

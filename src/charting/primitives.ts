@@ -1,6 +1,7 @@
 import type { ISeriesPrimitive, SeriesAttachedParameter, IPrimitivePaneView, Logical, UTCTimestamp } from 'lightweight-charts';
 import type { CanvasRenderingTarget2D } from 'fancy-canvas';
 import type { Candle, IndicatorFill } from './types';
+import type { PositionHandle } from './position-drawing';
 import { drawObject, type DrawingHit } from './draw-object';
 import { indexAtTime } from './view-range';
 import { freehand } from './tools';
@@ -48,7 +49,12 @@ export class DrawingLayer implements ISeriesPrimitive {
   private interval = 60;
   preview(value?: Drawing) { this.draft=value; this.api?.requestUpdate(); }
   private hits: DrawingHit[] = [];
-  hasPositions = false;
+  private positionHits: Array<(x: number, y: number) => PositionHandle | undefined> = [];
+  get hasPositions() { return this.positionHits.length > 0; }
+  positionHandle(x: number, y: number) {
+    // Avoid testing every line and brush stroke on hover outside position drawings.
+    if(this.positionHits.some(test=>test(x,y)))return this.hit(x,y)?.handle;
+  }
   private tester?: CanvasRenderingContext2D;
   hit(x:number,y:number) {
     const ctx=this.tester??=document.createElement('canvas').getContext('2d')!;
@@ -74,7 +80,7 @@ export class DrawingLayer implements ISeriesPrimitive {
     this.api?.requestUpdate();
   }
   private draw(target: CanvasRenderingTarget2D) {
-    this.hits=[];this.hasPositions=false;
+    this.hits=[];this.positionHits=[];
     const api=this.api; if (!api || !this.bars.length) return;
     const ts=api.chart.timeScale();
     const index=(time: number) => { let lo=0,hi=this.bars.length-1; while(lo<hi) { const mid=(lo+hi)>>1; if (this.bars[mid].time<time) lo=mid+1; else hi=mid; } return lo; };
@@ -92,7 +98,7 @@ export class DrawingLayer implements ISeriesPrimitive {
         const hit=drawObject(ctx,d,points,space);
         if(d!==this.draft){
           this.hits.push(hit);
-          if('positionHit' in hit)this.hasPositions=true;
+          if('positionHit' in hit)this.positionHits.push(hit.positionHit);
         }
       }
     });

@@ -1,5 +1,7 @@
 import { test, expect, type Page } from '@playwright/test';
-import { BrokerFixture } from './support/broker';
+import { BrokerFixture, PASSWORD, unlock } from './support/broker';
+import { VaultCipher } from '../src/core/vault';
+import type { Workspace } from '../src/charting/workspace';
 import { DRAWING_TOOLS, freehand, pointsNeeded, pathTool, textTool } from '../src/charting/tools';
 
 async function setup(page:Page){
@@ -149,13 +151,17 @@ test('position grips edit individual prices, resize time and move both zones wit
   await tool.selectOption('Long position');
   await drag(.25,.49,.64,.32);
   await expect(page.locator('.drawing-edit')).toBeVisible();
+  const ratio=page.getByLabel('Reward per unit of risk');
+  await expect(ratio).toHaveValue('1');
   const price=page.locator('.object-list small'),initial=await price.innerText();
   await grip(.35,.66,'price');
   await drag(.35,.66,.42,.59);
   await grip(.35,.59,'price');
   await grip(.35,.32,'price');
+  await expect(ratio).not.toHaveValue('1');
   await page.screenshot({path:info.outputPath('position-edit.png')});
   await page.keyboard.press('Control+z');
+  await expect(ratio).toHaveValue('1');
   await grip(.35,.66,'price');
   await drag(.35,.32,.37,.24);
   await grip(.35,.24,'price');
@@ -172,5 +178,64 @@ test('position grips edit individual prices, resize time and move both zones wit
   await grip(.7,.5,'price');
   await grip(.7,.71,'price');
   await grip(.7,.29,'price');
+  expect(broker.errors).toEqual([]);expect(broker.writes).toEqual([]);
+});
+
+test('position editor sets a short target by ratio and saves one undoable edit',async({page},info)=>{
+  const {broker,x,y,tool}=await setup(page);
+  await tool.selectOption('Short position');
+  await page.mouse.click(x(.25),y(.5));
+  await page.mouse.click(x(.65),y(.35));
+  const editor=page.getByRole('form',{name:'Edit Short position'});
+  const entry=editor.getByLabel('Entry price'),target=editor.getByLabel('Target price'),stop=editor.getByLabel('Stop price');
+  const ratio=editor.getByLabel('Reward per unit of risk'),apply=editor.getByRole('button',{name:'Apply'});
+  await expect(editor).toBeVisible();
+  const original=await entry.inputValue();
+  await entry.fill('100');
+  await stop.fill('99');
+  await expect(editor.getByRole('alert')).toContainText('stop above entry');
+  await expect(apply).toBeDisabled();
+  await stop.fill('100.5');
+  await target.fill('99');
+  await expect(ratio).toHaveValue('2');
+  await ratio.fill('0');
+  await expect(apply).toBeDisabled();
+  await expect(editor.getByRole('alert')).toContainText('greater than zero');
+  await ratio.fill('2.5');
+  await expect(target).toHaveValue('98.75');
+  await ratio.press('Enter');
+  await expect(apply).toBeDisabled();
+  await page.keyboard.press('Control+z');
+  await expect(entry).toHaveValue(original);
+  await expect(ratio).toHaveValue('1');
+  await page.keyboard.press('Control+Shift+z');
+  await expect(ratio).toHaveValue('2.5');
+  await stop.fill('101');
+  await expect(ratio).toHaveValue('1.25');
+  await stop.press('Escape');
+  await expect(editor).toHaveCount(0);
+  await page.mouse.click(x(.35),y(.6),{button:'right'});
+  await page.getByRole('menuitem',{name:'Edit Short position'}).click();
+  await expect(ratio).toHaveValue('2.5');
+  const salt=await page.evaluate(()=>JSON.parse(localStorage.getItem('paca.vault.1')!).salt);
+  const cipher=await VaultCipher.derive(PASSWORD,Uint8Array.from(Buffer.from(salt,'base64')));
+  await expect.poll(async()=>{
+    const saved=await page.evaluate(()=>localStorage.getItem('paca.vault.1.workspace'));
+    return saved&&(await cipher.open(JSON.parse(saved),'paca.vault.1.workspace') as Workspace).charts[0].drawings[0]?.points.map(p=>p.price);
+  }).toEqual([100,98.75,100.5]);
+  await page.reload();await unlock(page);await broker.ready(page);
+  await expect(page.locator('.chart-overlay')).toHaveCount(0);
+  await expect(async()=>{
+    await page.mouse.click(x(.35),y(.6));
+    await expect(ratio).toHaveValue('2.5',{timeout:250});
+  }).toPass({timeout:4000});
+  await page.setViewportSize({width:390,height:844});
+  await expect(editor).toBeInViewport();
+  await page.locator('.chart-pane').screenshot({path:info.outputPath('position-mobile.png')});
+  await target.fill('99.25');
+  await apply.click();
+  await expect(ratio).toHaveValue('1.5');
+  await editor.getByRole('button',{name:'Delete'}).click();
+  await expect(editor).toHaveCount(0);
   expect(broker.errors).toEqual([]);expect(broker.writes).toEqual([]);
 });

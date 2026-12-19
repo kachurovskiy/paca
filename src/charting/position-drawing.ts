@@ -22,6 +22,12 @@ export function positionPoints(start: number, end: number, {entry, target, stop}
   return [{time: start, price: entry}, {time: end, price: target}, {time: end, price: stop}];
 }
 
+export function positionPrice(price: number) {
+  // Keep exact decimal inputs visible without showing full pointer-coordinate precision.
+  const decimals = Number(price.toFixed(8)) === price ? 8 : price < 1 ? 6 : 4;
+  return price.toFixed(decimals).replace(/(\.\d\d\d*?)0+$/, '$1');
+}
+
 export const rewardMultiple = ({entry, target, stop}: PositionLevels) => Math.abs((target - entry) / (entry - stop));
 export const ratioLabel = (levels: PositionLevels) => {
   const ratio = rewardMultiple(levels);

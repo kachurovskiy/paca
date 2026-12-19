@@ -15,6 +15,9 @@ import { INTERVALS, type ChartConfig, type Drawing, type DrawingTool } from '../
 import { ViewRangeLink, indexAtTime, timeAtIndex } from '../charting/view-range';
 import { SeriesData } from '../charting/series-data';
 import { money, useFeature } from './hooks';
+import { positionLevels } from '../charting/position-drawing';
+import { positionTool } from '../charting/tools';
+import { PositionEditor } from './position-editor';
 import { attachDrawingInput } from './drawing-input';
 import { chartMenu, priceModes } from './chart-menu';
 import { PopupMenu, type MenuSpec } from './popup-menu';
@@ -28,6 +31,13 @@ export class ChartLink {
   move(source: string, time: number | null) { if(this.publishing) return; this.publishing=true; try { this.listeners.forEach(l=>l(source,time)); } finally {this.publishing=false;} }
 }
 type ChartRuntime = { chart: IChartApi; main: ISeriesApi<SeriesType>; data: SeriesData; baseline?: number; indicators: ISeriesApi<SeriesType>[]; studyKey?: string; studies: Map<string,{series:ISeriesApi<SeriesType>[];fills:BandFill[]}>; lines: IPriceLine[]; layer: DrawingLayer; setupLayer: SetupLayer; projectionLayer: ProjectionLayer; calendar?: ISeriesApi<'Line'>; compare?: ISeriesApi<'Line'>; compareSymbol?: string };
+function editorAbove(drawing: Drawing, runtime?: ChartRuntime) {
+  if (!runtime) return false;
+  const {target, stop} = positionLevels(drawing.tool, drawing.points);
+  const {height} = runtime.chart.paneSize(0);
+  const a = runtime.main.priceToCoordinate(target), b = runtime.main.priceToCoordinate(stop);
+  return a !== null && b !== null && Math.max(a, b) > height - 145 && a + b > height;
+}
 const timestamp=(time:number)=>time as UTCTimestamp;
 const timeLabel=new Intl.DateTimeFormat('en-US',{timeZone:'America/New_York',hour:'2-digit',minute:'2-digit',hour12:false});
 const dateLabel=new Intl.DateTimeFormat('en-US',{timeZone:'America/New_York',month:'short',day:'numeric'});
@@ -296,6 +306,8 @@ export function ChartPane({ session, config, active, maximized, tool, magnet, li
     return () => { if (navigation.current === visit) navigation.current = undefined; };
   }, [navigation, config.id, link]);
   const selectedDrawing=selected&&config.drawings.find(d=>d.id===selected&&d.symbol===config.symbol);
+  const editDrawing=(next:Drawing)=>change({drawings:config.drawings.map(d=>d.id===next.id?next:d)});
+  const removeDrawing=()=>{change({drawings:config.drawings.filter(d=>d.id!==selected)});setSelected(undefined);};
   const forecast = projection && hoverTime && hoverTime>projection.anchor ? projection.points.find(p=>p.time===hoverTime) : undefined;
   const last=hover??bars.at(-1), seconds=INTERVALS.find(t=>t.value===config.timeframe)!.seconds;
   const remaining=last?Math.ceil(last.time+seconds-now/1000):0;
@@ -326,7 +338,9 @@ export function ChartPane({ session, config, active, maximized, tool, magnet, li
     {loading&&<div class="chart-overlay" role="status">Loading {config.symbol}…</div>}
     {error&&<div class="chart-error" role="alert">{error}</div>}
     {anchor&&<form class="chart-note" onSubmit={e=>{e.preventDefault();change({drawings:[...config.drawings,{...anchor,text:note.slice(0,200)}]});setAnchor(undefined);done();}}><input autoFocus aria-label="Chart note" placeholder={anchor.tool==='Table'?'A,B | C,D':'Add text'} value={note} maxLength={200} onInput={e=>setNote(e.currentTarget.value)}/><button>Add note</button><button type="button" onClick={()=>setAnchor(undefined)}>Cancel</button></form>}
-    {selectedDrawing&&<div class="drawing-edit"><span>Drawing selected</span><input type="color" aria-label="Drawing color" value={drawingColor(selectedDrawing)} onChange={e=>change({drawings:config.drawings.map(d=>d.id===selected?{...d,color:e.currentTarget.value}:d)})}/><button onClick={()=>{change({drawings:config.drawings.filter(d=>d.id!==selected)});setSelected(undefined);}}>Delete</button></div>}
+    {selectedDrawing&&(positionTool(selectedDrawing.tool)
+      ? <PositionEditor drawing={selectedDrawing} above={editorAbove(selectedDrawing,runtime.current)} save={editDrawing} remove={removeDrawing} close={()=>setSelected(undefined)}/>
+      : <div class="drawing-edit"><span>Drawing selected</span><input type="color" aria-label="Drawing color" value={drawingColor(selectedDrawing)} onChange={e=>editDrawing({...selectedDrawing,color:e.currentTarget.value})}/><button onClick={removeDrawing}>Delete</button></div>)}
     <div class="chart-bottom"><button aria-pressed={replay!==null} onClick={()=>{const next=replay===null?Math.max(1,Math.floor(replayLength*.7)):null;setReplay(next);setPlaying(false);replayChanged(next!==null);}} disabled={!replayLength||loadingOlder}>{replay===null?'Replay':'Exit replay'}</button>
       {replay!==null?<><button onClick={()=>setPlaying(!playing)}>{playing?'Pause':'Play'}</button><button aria-label="Next candle" onClick={()=>setReplay(Math.min(replayLength,replay+1))}>Step</button><input aria-label="Replay position" type="range" min="1" max={replayLength} value={replay} onInput={e=>setReplay(Number(e.currentTarget.value))}/><select aria-label="Replay speed" value={speed} onChange={e=>setSpeed(Number(e.currentTarget.value))}>{[.5,1,2,5,10].map(s=><option value={s}>{s}×</option>)}</select><span>{replay}/{replayLength}</span></>
         :<><span class="chart-live-price">{config.type==='Heikin Ashi'?'Synthetic OHLC · ':''}{money(market.quotes[config.symbol]?.price)}{remaining>0&&remaining<=seconds&&seconds<86400?` · ${Math.floor(remaining/60)}:${String(remaining%60).padStart(2,'0')}`:''}</span><button onClick={()=>{link.views.lead(config.id);latest();}}>Latest</button></>}

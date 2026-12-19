@@ -1,5 +1,5 @@
 import { expect, test } from 'vitest';
-import { dragPosition, positionLevels, positionPoints, ratioLabel, validPosition } from './position-drawing';
+import { dragPosition, positionLevels, positionPoints, positionPrice, ratioLabel, validPosition } from './position-drawing';
 import { initialWorkspace, readWorkspace, type Drawing, workspaceForStorage } from './workspace';
 
 const legacy = [{time: 10, price: 100}, {time: 20, price: 95}];
@@ -14,6 +14,13 @@ test('two-point positions work in either drag direction and horizontal placement
   }
   expect(positionLevels(long, [legacy[0], legacy[0]])).toEqual({entry: 100, target: 101, stop: 99});
   expect(validPosition(short, positionLevels(short, [{time: 10, price: 1}, legacy[1]]))).toBe(true);
+});
+
+test('price tags retain typed precision and shorten raw chart coordinates', () => {
+  expect(positionPrice(100)).toBe('100.00');
+  expect(positionPrice(1.02501)).toBe('1.02501');
+  expect(positionPrice(.00000235)).toBe('0.00000235');
+  expect(positionPrice(101.123456789012)).toBe('101.1235');
 });
 
 test('each price moves independently and invalid drags cannot cross the entry', () => {

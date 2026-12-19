@@ -1,5 +1,5 @@
 import type { Drawing } from './workspace';
-import { positionLevels, ratioLabel, type PositionHandle, type PositionLevels } from './position-drawing';
+import { positionLevels, positionPrice, ratioLabel, type PositionHandle, type PositionLevels } from './position-drawing';
 
 /** Price tags are vertical grips. Only the two square handles resize time. */
 export function drawPosition(ctx: CanvasRenderingContext2D, drawing: Drawing, start: number, end: number,
@@ -22,17 +22,20 @@ export function drawPosition(ctx: CanvasRenderingContext2D, drawing: Drawing, st
     {key: 'stop', y: stop, color: '#c6374a', title: 'Stop'},
     {key: 'entry', y: entry, color: drawing.color, title: 'Entry'}
   ] as const;
-  const tags = lines.map(({key, y, color, title}) => {
+  for (const {color, y} of lines) {
     ctx.fillStyle = color;
     ctx.fillRect(left, y - .75, right - left, 1.5);
-    const price = levels[key];
-    const label = title + ' ' + price.toFixed(price < 1 ? 6 : 4).replace(/(\.\d\d)0+$/, '$1') +
-      (key === 'entry' ? '  ·  R/R 1:' + ratioLabel(levels) : '');
+  }
+  // On narrow drawings lift the entry tag clear of the two square time grips.
+  const entryText = 'Entry ' + positionPrice(levels.entry) + '  ·  R/R 1:' + ratioLabel(levels);
+  const narrow = Math.min(width, right) - Math.max(0, left) < ctx.measureText(entryText).width + 46;
+  const entryTag = narrow ? entry + (entry > 32 ? -19 : 19) : entry;
+  const tags = lines.map(({key, y, color, title}) => {
+    const label = key === 'entry' ? entryText : title + ' ' + positionPrice(levels[key]);
     const w = Math.ceil(ctx.measureText(label).width) + 26;
-    // Leave both time grips accessible on narrow drawings, and spread out nearby prices.
-    const beside = right - left < w + 20 && key === 'entry';
-    const x = beside ? (right + w + 10 <= width ? right + 10 : left - w - 10) : mid - w / 2;
-    const top = y + Math.sign(y - entry) * Math.max(0, 24 - Math.abs(y - entry)) - 10;
+    const x = Math.max(1, Math.min(width - w - 1, mid - w / 2));
+    const top = (key === 'entry' ? entryTag : y < entry ? Math.min(y, entryTag - 24, entry - 19)
+      : Math.max(y, entryTag + 24, entry + 19)) - 10;
     ctx.beginPath();
     ctx.roundRect(x, top, w, 20, 4);
     ctx.fillStyle = '#fff';
