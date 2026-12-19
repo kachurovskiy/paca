@@ -1,0 +1,46 @@
+import type { DrawingTool } from './tools';
+import type { ChartPoint } from './types';
+
+export interface PositionLevels { entry: number; target: number; stop: number }
+export type PositionHandle = keyof PositionLevels | 'start' | 'end' | 'move';
+
+export function validPosition(tool: DrawingTool, {entry, target, stop}: PositionLevels) {
+  return [entry, target, stop].every(p => Number.isFinite(p) && p > 0) &&
+    (tool === 'Long position' ? stop < entry && entry < target : target < entry && entry < stop);
+}
+
+/** Two clicks and legacy drawings specify equal distances, regardless of drag direction. */
+export function positionLevels(tool: DrawingTool, points: readonly ChartPoint[]): PositionLevels {
+  const [{price: entry}, end, stop] = points;
+  if (stop) return {entry, target: end.price, stop: stop.price};
+  const distance = Math.abs(end.price - entry) || entry * .01;
+  const offset = (tool === 'Long position' ? 1 : -1) * Math.min(distance, entry * .9999);
+  return {entry, target: entry + offset, stop: entry - offset};
+}
+
+export function positionPoints(start: number, end: number, {entry, target, stop}: PositionLevels): ChartPoint[] {
+  return [{time: start, price: entry}, {time: end, price: target}, {time: end, price: stop}];
+}
+
+export const rewardMultiple = ({entry, target, stop}: PositionLevels) => Math.abs((target - entry) / (entry - stop));
+export const ratioLabel = (levels: PositionLevels) => {
+  const ratio = rewardMultiple(levels);
+  return String(Number(ratio < .01 ? ratio.toPrecision(2) : ratio.toFixed(2)));
+};
+
+export function dragPosition(tool: DrawingTool, points: readonly ChartPoint[], handle: PositionHandle,
+  delta: number, shiftTime: (time: number) => number) {
+  const levels = positionLevels(tool, points);
+  let [start, end] = points.map(p => p.time);
+  if (handle === 'start' || handle === 'move') start = shiftTime(start);
+  if (handle === 'end' || handle === 'move') end = shiftTime(end);
+  if (start === end && (handle === 'start' || handle === 'end')) return;
+  if (handle === 'move') {
+    levels.entry += delta;
+    levels.target += delta;
+    levels.stop += delta;
+  } else if (handle !== 'start' && handle !== 'end') {
+    levels[handle] += delta;
+  }
+  if (validPosition(tool, levels)) return positionPoints(start, end, levels);
+}

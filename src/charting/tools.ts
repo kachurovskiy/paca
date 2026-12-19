@@ -26,6 +26,7 @@ export const patterns: Partial<Record<DrawingTool,string[]>> = {
   'Elliott impulse wave':['0','1','2','3','4','5'], 'Elliott correction wave':['0','A','B','C']
 };
 export const cursorTool = (tool:DrawingTool) => tool==='Cursor'||tool==='Dot'||tool==='Arrow cursor';
+export const positionTool = (tool:DrawingTool) => tool==='Long position'||tool==='Short position';
 export const freehand = (tool:DrawingTool) => tool==='Brush'||tool==='Highlighter';
 export const pathTool = (tool:DrawingTool) => tool==='Path'||tool==='Polyline'||tool==='Ghost feed';
 export const textTool = (tool:DrawingTool) => ['Text','Callout','Comment','Table','Note','Signpost'].includes(tool);
@@ -42,6 +43,7 @@ export function pointsNeeded(tool: DrawingTool): number {
 }
 
 export function validPointCount(tool:DrawingTool, length:number) {
+  if (positionTool(tool)) return length===2||length===3;
   return freehand(tool)||pathTool(tool) ? length>=2 : length>0 && length===pointsNeeded(tool);
 }
 export function toolHint(tool: DrawingTool) {
@@ -50,6 +52,7 @@ export function toolHint(tool: DrawingTool) {
   if (tool==='Zoom in') return 'Drag an area to zoom in';
   if (tool==='Zoom out') return 'Click to zoom out';
   if (freehand(tool)) return 'Drag to draw';
+  if (positionTool(tool)) return 'Drag from entry to size · adjust stop and target separately';
   if (tool==='Bars pattern') return 'Select start and end bars, then place the copy';
   if (tool==='Table') return 'Click to place · commas separate columns and | separates rows';
   if (pathTool(tool)) return 'Click points · double-click to finish';

@@ -1,11 +1,12 @@
 import { horizons, type Horizon } from './projection';
-import { DRAWING_TOOLS, validPointCount, type DrawingTool } from './tools';
+import { positionLevels, validPosition } from './position-drawing';
+import { DRAWING_TOOLS, positionTool, validPointCount, type DrawingTool } from './tools';
 export { DRAWING_TOOLS, type DrawingTool } from './tools';
 import type { Vault } from '../core/vault';
 import type { Timeframe } from '../core/types';
 import { validRiskPercent } from './trade-plan';
 import { defaultParams, INDICATORS } from './indicators';
-import type { IndicatorInstance, ParameterValues } from './types';
+import type { ChartPoint, IndicatorInstance, ParameterValues } from './types';
 
 export const INTERVALS: { value: Timeframe; label: string; seconds: number }[] = [
   {
@@ -86,7 +87,7 @@ export const INTERVALS: { value: Timeframe; label: string; seconds: number }[] =
 ];
 export const CHART_TYPES = ['Candles', 'Hollow candles', 'Heikin Ashi', 'Bars', 'Line', 'Line with markers', 'Step line', 'Area', 'Baseline', 'Columns'] as const;
 export type ChartType = typeof CHART_TYPES[number];
-export interface ChartPoint { time: number; price: number }
+export type { ChartPoint } from './types';
 export interface Drawing { id: string; symbol: string; tool: DrawingTool; points: ChartPoint[]; color: string; text?: string }
 export interface PriceAlert { id: string; symbol: string; price: number; direction: 'crossing' | 'up' | 'down'; triggeredAt?: string; createdAt: string }
 export interface ChartConfig { id: string; projection?: Horizon; symbol: string; timeframe: Timeframe; type: ChartType; scale: 'normal' | 'log' | 'percent' | 'indexed'; inverted?: boolean; extended: boolean; indicators: IndicatorInstance[]; drawings: Drawing[]; compare: string }
@@ -101,6 +102,7 @@ export function initialWorkspace(symbols: string[]): Workspace {
 }
 const record = (v: unknown): v is Record<string, unknown> => !!v && typeof v === 'object' && !Array.isArray(v);
 const point = (v: unknown): v is ChartPoint => record(v) && typeof v.time === 'number' && Number.isFinite(v.time) && typeof v.price === 'number' && Number.isFinite(v.price) && v.price > 0;
+const drawingTool = (value: unknown): value is DrawingTool => DRAWING_TOOLS.includes(value as DrawingTool);
 export function readWorkspace(vault: Pick<Vault, 'get'>, symbols: string[]): Workspace {
   const base = initialWorkspace(symbols), saved = vault.get('workspace');
   if (!record(saved) || saved.version !== 1 || !Array.isArray(saved.charts)) return base;
@@ -117,7 +119,8 @@ export function readWorkspace(vault: Pick<Vault, 'get'>, symbols: string[]): Wor
       indicators.push({ id: typeof item.id === 'string' ? item.id : crypto.randomUUID(), type: item.type, params: params as ParameterValues, hidden: item.hidden === true, colors });
     }
     const drawings: Drawing[] = Array.isArray(s.drawings) ? s.drawings.filter((d): d is Drawing => record(d) && typeof d.id === 'string' && typeof d.symbol === 'string' && validSymbol(d.symbol)
-      && DRAWING_TOOLS.includes(d.tool as DrawingTool) && Array.isArray(d.points) && validPointCount(d.tool as DrawingTool,d.points.length) && d.points.every(point) && typeof d.color === 'string' && /^#[0-9a-f]{6}$/i.test(d.color)
+      && drawingTool(d.tool) && Array.isArray(d.points) && validPointCount(d.tool,d.points.length) && d.points.every(point) && typeof d.color === 'string' && /^#[0-9a-f]{6}$/i.test(d.color)
+      && (!positionTool(d.tool) || d.points.length===2 || (d.points[1].time===d.points[2].time && validPosition(d.tool,positionLevels(d.tool,d.points))))
       && (d.text === undefined || typeof d.text === 'string' && d.text.length <= 200)) : [];
     return { ...chart, symbol: typeof s.symbol === 'string' && validSymbol(s.symbol) ? s.symbol : chart.symbol,
       timeframe: INTERVALS.some(t => t.value === s.timeframe) ? s.timeframe as Timeframe : chart.timeframe,
