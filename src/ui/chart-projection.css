@@ -1,0 +1,19 @@
+.projection-control,.projection-control button {display:flex;align-items:center;gap:6px;flex-shrink:0}
+.workspace-toolbar .projection-control button[aria-pressed=true] {background:#f1edfc;color:#6033b5}
+.workspace-toolbar .projection-control select {width:102px;font-size:.8125rem;padding-left:4px}
+.projection-legend {display:flex;align-items:center;gap:2px;height:25px;padding:0 8px 3px;flex-shrink:0}
+.projection-legend>button {font-size:.75rem;min-height:21px;padding:1px 5px;color:#6033b5;border:0;background:#f4f0ff;white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
+.projection-legend>button:last-of-type {flex-shrink:0}
+.chart-pane:has(.projection-legend) .indicator-legend {top:84px}
+.chart-ohlc.projected {color:#6033b5;gap:5px}
+.projection-details {
+  position:absolute;z-index:6;left:8px;top:82px;max-height:calc(100% - 92px);overflow:auto;
+  width:min(340px,calc(100% - 16px));padding:12px;background:var(--surface);
+  color:var(--secondary);border:1px solid var(--line);border-radius:6px;font-size:.8125rem;line-height:1.45;
+  box-shadow:0 6px 20px #11192d18
+}
+.projection-details .icon-button {position:absolute;top:4px;right:4px}
+.projection-details p {margin:8px 0}
+.projection-details summary {cursor:pointer;color:var(--accent-text)}
+@media(max-width:1400px){.projection-control button span{display:none}}
+@media(max-width:1260px){.workspace-toolbar:has(.projection-control select){overflow-x:auto;scrollbar-width:none}.workspace-toolbar:has(.projection-control select)>*{flex-shrink:0}}

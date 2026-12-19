@@ -8,6 +8,7 @@ import { CHART_TYPES, DRAWING_TOOLS, INTERVALS, crossed, readWorkspace, shareDra
 import { toolHint } from '../charting/tools';
 import { DrawingHistory } from '../charting/drawing-history';
 import { ChartLink, ChartPane } from './chart-pane';
+import { ProjectionControl } from './chart-projection';
 import { ChartGrid } from './chart-grid';
 import { IndicatorDialog } from './indicator-dialog';
 import { useTradeSetup } from './trade-setup';
@@ -87,6 +88,7 @@ export function TerminalView({session,vault,symbols,changeWatchlist}:{session:Se
       <div class="timeframe-buttons">{INTERVALS.filter(t=>['1Min','5Min','15Min','1Hour','1Day','1Week'].includes(t.value)).map(t=><button aria-pressed={active.timeframe===t.value} onClick={()=>update(active.id,{timeframe:t.value})}>{t.label}</button>)}<select aria-label="Chart timeframe" value={active.timeframe} onChange={e=>update(active.id,{timeframe:e.currentTarget.value as ChartConfig['timeframe']})}>{INTERVALS.map(t=><option value={t.value}>{t.label}</option>)}</select></div>
       <select aria-label="Chart type" value={active.type} onChange={e=>update(active.id,{type:e.currentTarget.value as ChartConfig['type']})}>{CHART_TYPES.map(t=><option>{t}</option>)}</select>
       <button class="indicators-trigger" onClick={()=>setDialog(active.id)}><Icon name="indicators"/><span>Indicators</span></button>
+      <ProjectionControl chart={active} change={projection=>update(active.id,{projection})}/>
       <button class="alert-trigger" onClick={()=>{setAlertPrice(String(market.quotes[active.symbol]?.price??''));setAlertDialog(true);}}><Icon name="bell"/><span>Alert</span></button>
       <div class="toolbar-spacer"/><div class="layout-controls" role="group" aria-label="Chart layout">{[1,2,3,4,5,6].map(n=><button aria-label={`${n} ${n===1?'chart':'charts'}`} aria-pressed={workspace.count===n} onClick={()=>{setMaximized(undefined);setWorkspace(w=>({...w,count:n,active:w.charts.slice(0,n).some(c=>c.id===w.active)?w.active:w.charts[0].id}));}}><span class={`layout-icon count-${n}`}>{Array.from({length:n},()=> <i/>)}</span>{n}</button>)}</div>
       <details class="sync-menu"><summary>Sync</summary><div>{(['syncSymbol','syncTimeframe','syncCrosshair','syncViewRange'] as const).map(key=><label class="checkbox"><input type="checkbox" checked={workspace[key]} onChange={e=>setWorkspace(w=>({...w,[key]:e.currentTarget.checked}))}/>{key==='syncSymbol'?'Symbol':key==='syncTimeframe'?'Timeframe':key==='syncCrosshair'?'Crosshair':'View range'}</label>)}</div></details>

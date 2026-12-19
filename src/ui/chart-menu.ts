@@ -30,6 +30,7 @@ interface Options {
   drawingAt: (x:number,y:number) => Drawing | undefined;
   edit: (id:string) => void;
   lastTime?: number;
+  latest?: () => void;
   length: number;
 }
 
@@ -42,10 +43,11 @@ export function chartMenu(host: HTMLElement, clientX: number, clientY: number, o
   const fit: MenuItem = {label:'Fit loaded history', icon:'expand', disabled:!length,
     run:() => { lead(); ts.fitContent(); }};
   const latest: MenuItem = {label:'Go to latest bar', icon:'clock', disabled:!length,
-    run:() => { lead(); ts.scrollToRealTime(); }};
+    run:() => { lead(); if (options.latest) options.latest(); else ts.scrollToRealTime(); }};
   const resetTime = () => {
     lead();
-    if (length) ts.setVisibleLogicalRange({from:Math.max(0,length-100), to:length+4});
+    if (options.latest) options.latest();
+    else if (length) ts.setVisibleLogicalRange({from:Math.max(0,length-100), to:length+4});
     else ts.resetTimeScale();
   };
   if (y >= rect.height - ts.height()) {
