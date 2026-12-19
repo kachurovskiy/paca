@@ -8,7 +8,7 @@ import { money, useFeature } from './hooks';
 import { marketStatus } from '../core/market-status';
 import { Segmented, Pnl } from './controls';
 import { ApiActivityView } from './api-activity';
-import { THIRD_PARTY_NOTICES } from '../charting/notices';
+import THIRD_PARTY_NOTICES from '../../THIRD_PARTY_NOTICES.md?raw';
 import type { Vault } from '../core/vault';
 
 function Connection({ vault, connecting, error, connect, cancel }: { vault: Vault; connecting: boolean; error: string; connect: (credentials: Credentials) => void; cancel: () => void }) {

@@ -1,3 +1,4 @@
+import { readFile } from 'node:fs/promises';
 import { expect, test } from '@playwright/test';
 import { INDICATORS } from '../src/charting/indicators';
 import { CHART_TYPES } from '../src/charting/workspace';
@@ -89,6 +90,7 @@ test('API activity and bundled license details remain accessible', async ({ page
   await expect(details).toContainText('Market Data');
   await page.getByLabel('Close API request details').click();
   await page.getByRole('button', { name: 'Licenses', exact: true }).click();
-  await expect(page.getByRole('dialog')).toContainText('Copyright (c) 2026 Wickline contributors');
+  const notices = page.getByRole('dialog', { name: 'Third-party licenses' }).locator('pre');
+  await expect(notices).toHaveText(await readFile('THIRD_PARTY_NOTICES.md', 'utf8'));
   expect(broker.errors).toEqual([]);
 });

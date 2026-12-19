@@ -22,7 +22,9 @@ for (const [file, tree] of trees) {
       const base = path.posix.normalize(path.posix.join(path.posix.dirname(file), specifier.text));
       const target = [base, `${base}.ts`, `${base}.tsx`, `${base}/index.ts`].find(value => trees.has(value));
       if (target) imports.push(target);
-      else if (!/\.(css|svg)$/.test(base)) unsupported.push(`${file}: unresolved ${specifier.text}`);
+      else if (!/\.(css|svg|md\?raw)$/.test(base) || !fs.existsSync(base.replace(/\?raw$/, ''))) {
+        unsupported.push(`${file}: unresolved ${specifier.text}`);
+      }
     }
     ts.forEachChild(node, visit);
   };
