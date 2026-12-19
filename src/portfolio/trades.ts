@@ -1,3 +1,4 @@
+import { compareTimes, subMillisecond } from '../core/time';
 import type { TradeActivity } from '../core/types';
 
 export interface HistoryTrade {
@@ -78,17 +79,6 @@ function quantity(value: number): number {
 
 function compareText(a: string, b: string): number {
   return a < b ? -1 : a > b ? 1 : 0;
-}
-
-function subMillisecond(time: string): string {
-  return (time.match(/\.(\d+)(?:Z|[+-]\d{2}:?\d{2})$/i)?.[1] ?? '').slice(3).replace(/0+$/, '');
-}
-
-function compareTimes(a: string, b: string): number {
-  const milliseconds = Date.parse(a) - Date.parse(b);
-  if (milliseconds) return milliseconds;
-  // Date.parse truncates sub-millisecond precision; broker fills can include it.
-  return compareText(subMillisecond(a), subMillisecond(b));
 }
 
 // Alpaca option symbols use an OCC expiry/type/strike suffix. This also covers

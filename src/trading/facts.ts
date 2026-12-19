@@ -1,3 +1,4 @@
+import { compareTimes } from '../core/time';
 import { isWorkingOrder } from '../core/orders';
 import type { Order } from '../core/types';
 /** A repeated or older observation cannot undo a confirmed fill or terminal state. */
@@ -12,11 +13,12 @@ export function observeOrder(orders: readonly Order[], next: Order): Order[] {
       || previous.parentOrderId && next.parentOrderId && previous.parentOrderId !== next.parentOrderId) {
       throw new Error('Broker order identity changed.');
     }
+    const timeOrder = next.updatedAt && previous.updatedAt ? compareTimes(next.updatedAt, previous.updatedAt) : 0;
     if (next.filledQty < (previous.filledQty ?? 0) || !isWorkingOrder(previous.status) && isWorkingOrder(next.status)) {
-      if (previous.updatedAt && next.updatedAt && next.updatedAt > previous.updatedAt) throw new Error('Newer broker facts regress confirmed order state.');
+      if (timeOrder > 0) throw new Error('Newer broker facts regress confirmed order state.');
       return [...orders];
     }
-    if (previous.updatedAt && next.updatedAt && next.updatedAt < previous.updatedAt && next.filledQty === previous.filledQty) return [...orders];
+    if (timeOrder < 0 && next.filledQty === previous.filledQty) return [...orders];
   }
   return [...orders.filter(order => order.id !== next.id), { ...next, ...(previous?.parentOrderId ? { parentOrderId: previous.parentOrderId } : {}) }];
 }

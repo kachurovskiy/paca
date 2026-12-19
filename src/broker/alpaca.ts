@@ -1,3 +1,4 @@
+import { isTimestamp } from '../core/time';
 import { dailyChange, validSymbol } from '../core/stock';
 import { CHART_LOOKBACK, CHART_PAGE_BARS } from '../core/bar-history';
 import { isOvernightTime } from '../core/trading-session';
@@ -24,7 +25,7 @@ const nullableNumeric = (value: unknown): number | null => isNumeric(value) ? Nu
 const optionalNumeric = (value: unknown): number | undefined => nullableNumeric(value) ?? undefined;
 const positiveNumeric = (value: unknown): number | null => isNumeric(value) && Number(value) > 0 ? Number(value) : null;
 const nonnegativeNumeric = (value: unknown): number | null => isNumeric(value) && Number(value) >= 0 ? Number(value) : null;
-const timestamp = (value: unknown): string | null => typeof value === 'string' && /^\d{4}-\d{2}-\d{2}T\d{2}:\d{2}:\d{2}(?:\.\d+)?(?:Z|[+-]\d{2}:\d{2})$/.test(value) && Number.isFinite(Date.parse(value)) ? value : null;
+const timestamp = (value: unknown) => isTimestamp(value) ? value : null;
 const identifier = (value: unknown): string | null => typeof value === 'string' && value.trim().length > 0 && value.length <= 256 && !/[\u0000-\u001f\u007f]/.test(value) ? value : null;
 
 function symbol(value: string): string {
