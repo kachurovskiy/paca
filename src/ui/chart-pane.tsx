@@ -34,7 +34,7 @@ export function ChartPane({ session, config, active, maximized, tool, magnet, li
   const quote=market.quotes[config.symbol],comparisonQuote=market.quotes[config.compare];
   const host=useRef<HTMLDivElement>(null), runtime=useRef<ChartRuntime>(), current=useRef({config,tool,magnet,change,active,syncCrosshair,activate});
   current.current={config,tool,magnet,change,active,syncCrosshair,activate};
-  const dataRef=useRef<Candle[]>([]), firstPoint=useRef<ChartPoint>(), drag=useRef<{drawing:Drawing;point:number}>();
+  const dataRef=useRef<Candle[]>([]), firstPoint=useRef<ChartPoint>(), drag=useRef<{drawing:Drawing;point:number;preview?:Drawing}>();
   const times=useRef<number[]>([]);
   const loadOlder=useRef<()=>Promise<void>>(),loadOlderComparison=useRef<()=>Promise<void>>();
   const [loadingOlder,setLoadingOlder]=useState(false),[moreHistory,setMoreHistory]=useState(true);
@@ -137,7 +137,7 @@ export function ChartPane({ session, config, active, maximized, tool, magnet, li
         const size=chart.paneSize(0);if(x<0||x>size.width||y<0||y>size.height)return;
         const point=pointAt(x,y);if(!point)return;
         // Native pointer events retain rapid second clicks that the chart's double-click detector suppresses.
-        c.activate();event.stopImmediatePropagation();event.preventDefault();
+        c.activate();element.focus({preventScroll:true});event.stopImmediatePropagation();event.preventDefault();
         if(c.tool==='Text'){setAnchor(point);setNote('');}
         else if(['Horizontal','Vertical','Anchored VWAP'].includes(c.tool))finish([point]);
         else if(firstPoint.current)finish([firstPoint.current,point]);else firstPoint.current=point;
@@ -150,10 +150,17 @@ export function ChartPane({ session, config, active, maximized, tool, magnet, li
       setSelected(undefined);
     };
     const moveEvent=(event:PointerEvent)=>{const d=drag.current;if(!d)return;const {x,y}=coordinates(event),point=pointAt(x,y);if(!point)return;
-      const next={...d.drawing,points:d.drawing.points.map((p,i)=>i===d.point?point:p)};drag.current={...d,drawing:next};
+      const next={...d.drawing,points:d.drawing.points.map((p,i)=>i===d.point?point:p)};d.preview=next;
       current.current.change({drawings:current.current.config.drawings.map(v=>v.id===next.id?next:v)});event.stopImmediatePropagation();
     };
-    const upEvent=(event:PointerEvent)=>{if(!drag.current)return;drag.current=undefined;event.stopImmediatePropagation();if(element.hasPointerCapture(event.pointerId))element.releasePointerCapture(event.pointerId);};
+    const upEvent=(event:PointerEvent)=>{
+      const d=drag.current;if(!d)return;drag.current=undefined;
+      const c=current.current,preview=d.preview;
+      if(event.type==='pointerup'&&preview&&c.config.drawings.includes(d.drawing)){
+        c.change({drawings:c.config.drawings.map(v=>v===d.drawing?preview:v)});
+      }else layer.update(c.config.drawings.filter(v=>v.symbol===c.config.symbol),dataRef.current);
+      if(element.hasPointerCapture(event.pointerId))element.releasePointerCapture(event.pointerId);
+    };
     element.addEventListener('pointerdown',downEvent,true);element.addEventListener('pointermove',moveEvent,true);element.addEventListener('pointerup',upEvent,true);element.addEventListener('wheel',leadView,{capture:true,passive:true});
     return()=>{unwatch();detachView();chart.timeScale().unsubscribeVisibleLogicalRangeChange(rangeChanged);element.removeEventListener('pointerdown',downEvent,true);element.removeEventListener('pointermove',moveEvent,true);element.removeEventListener('pointerup',upEvent,true);element.removeEventListener('wheel',leadView,true);chart.remove();runtime.current=undefined;};
   },[session,config.id,config.type]);
@@ -235,11 +242,11 @@ export function ChartPane({ session, config, active, maximized, tool, magnet, li
       <div class="chart-actions"><button class="icon-button" title="Indicators" aria-label={`Indicators for ${config.symbol}`} onClick={indicators}><Icon name="indicators" size={16}/></button><button class="icon-button" title="Save chart as PNG" aria-label={`Save ${config.symbol} chart`} onClick={saveImage}><Icon name="camera" size={16}/></button><button class="icon-button" title="Maximize chart" aria-label={maximized?'Restore charts':`Maximize ${config.symbol}`} onClick={maximize}><Icon name={maximized?'collapse':'expand'} size={16}/></button></div></div>
     <div class="chart-ohlc">{last?<><span>O <b>{last.open.toFixed(2)}</b></span><span>H <b>{last.high.toFixed(2)}</b></span><span>L <b>{last.low.toFixed(2)}</b></span><span>C <b class={last.close>=last.open?'positive':'negative'}>{last.close.toFixed(2)}</b></span></>:<span>{loading?'Loading candles…':'No candles'}</span>}</div>
     <div class="indicator-legend">{config.indicators.map(i=><span key={i.id} class={i.hidden?'hidden-indicator':''}><button onClick={()=>toggle(i)} title={i.hidden?'Show indicator':'Hide indicator'}>{indicatorLabel(INDICATORS[i.type],i)}</button><button aria-label={`Remove ${INDICATORS[i.type].short}`} onClick={()=>change({indicators:config.indicators.filter(v=>v.id!==i.id)})}>×</button></span>)}</div>
-    <div class="chart-canvas" ref={host} aria-label={`${config.symbol} interactive price chart`} />
+    <div class="chart-canvas" tabIndex={-1} ref={host} aria-label={`${config.symbol} interactive price chart`} />
     {loading&&<div class="chart-overlay" role="status">Loading {config.symbol}…</div>}
     {error&&<div class="chart-error" role="alert">{error}</div>}
     {anchor&&<form class="chart-note" onSubmit={e=>{e.preventDefault();change({drawings:[...config.drawings,{id:crypto.randomUUID(),symbol:config.symbol,tool:'Text',points:[anchor],color:'#e7b763',text:note.slice(0,200)}]});setAnchor(undefined);}}><input autoFocus aria-label="Chart note" value={note} maxLength={200} onInput={e=>setNote(e.currentTarget.value)}/><button>Add note</button><button type="button" onClick={()=>setAnchor(undefined)}>Cancel</button></form>}
-    {selected&&<div class="drawing-edit"><span>Drawing selected</span><input type="color" aria-label="Drawing color" value={config.drawings.find(d=>d.id===selected)?.color} onInput={e=>change({drawings:config.drawings.map(d=>d.id===selected?{...d,color:e.currentTarget.value}:d)})}/><button onClick={()=>{change({drawings:config.drawings.filter(d=>d.id!==selected)});setSelected(undefined);}}>Delete</button></div>}
+    {selected&&config.drawings.some(d=>d.id===selected&&d.symbol===config.symbol)&&<div class="drawing-edit"><span>Drawing selected</span><input type="color" aria-label="Drawing color" value={config.drawings.find(d=>d.id===selected)?.color} onChange={e=>change({drawings:config.drawings.map(d=>d.id===selected?{...d,color:e.currentTarget.value}:d)})}/><button onClick={()=>{change({drawings:config.drawings.filter(d=>d.id!==selected)});setSelected(undefined);}}>Delete</button></div>}
     <div class="chart-bottom"><button aria-pressed={replay!==null} onClick={()=>{const next=replay===null?Math.max(1,Math.floor(replayLength*.7)):null;setReplay(next);setPlaying(false);replayChanged(next!==null);}} disabled={!replayLength||loadingOlder}>{replay===null?'Replay':'Exit replay'}</button>
       {replay!==null?<><button onClick={()=>setPlaying(!playing)}>{playing?'Pause':'Play'}</button><button aria-label="Next candle" onClick={()=>setReplay(Math.min(replayLength,replay+1))}>Step</button><input aria-label="Replay position" type="range" min="1" max={replayLength} value={replay} onInput={e=>setReplay(Number(e.currentTarget.value))}/><select aria-label="Replay speed" value={speed} onChange={e=>setSpeed(Number(e.currentTarget.value))}>{[.5,1,2,5,10].map(s=><option value={s}>{s}×</option>)}</select><span>{replay}/{replayLength}</span></>
         :<><span class="chart-live-price">{config.type==='Heikin Ashi'?'Synthetic OHLC · ':''}{money(market.quotes[config.symbol]?.price)}{remaining>0&&remaining<=seconds&&seconds<86400?` · ${Math.floor(remaining/60)}:${String(remaining%60).padStart(2,'0')}`:''}</span><button onClick={()=>{link.views.lead(config.id);runtime.current?.chart.timeScale().scrollToRealTime();}}>Latest</button></>}

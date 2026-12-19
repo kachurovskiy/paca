@@ -13,6 +13,7 @@ const paths = {
   wave: 'M3 17c3 0 2-11 5-11s2 12 5 12 3-10 8-10',
   text: 'M4 6V3h16v3M12 3v18m-4 0h8',
   magnet: 'M5 3v10a7 7 0 0 0 14 0V3h-4v10a3 3 0 0 1-6 0V3zM5 8h4m6 0h4',
+  redo: 'M16 5l5 5-5 5m5-5H10a6 6 0 0 0 0 12',
   undo: 'M8 5 3 10l5 5M3 10h11a6 6 0 0 1 0 12',
   layers: 'm12 3 10 5-10 5L2 8zM2 12l10 5 10-5M2 16l10 5 10-5',
   indicators: 'M4 19 9 5m-6 5h9m2 3 6 6m0-6-6 6',

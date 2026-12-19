@@ -4,6 +4,7 @@ import type { Vault } from '../core/vault';
 import type { Position } from '../core/types';
 import { isWorkingOrder } from '../core/orders';
 import { CHART_TYPES, DRAWING_TOOLS, INTERVALS, crossed, readWorkspace, validSymbol, type ChartConfig, type DrawingTool, type PriceAlert } from '../charting/workspace';
+import { DrawingHistory } from '../charting/drawing-history';
 import { ChartLink, ChartPane } from './chart-pane';
 import { ChartGrid } from './chart-grid';
 import { IndicatorDialog } from './indicator-dialog';
@@ -23,11 +24,18 @@ export function TerminalView({session,vault,symbols,changeWatchlist}:{session:Se
   const [ticker,setTicker]=useState(''),[compare,setCompare]=useState(''),[notice,setNotice]=useState(''),[tab,setTab]=useState<'positions'|'orders'|'alerts'>('positions');
   const [replays,setReplays]=useState<Record<string,boolean>>({}),[sidebar,setSidebar]=useState(true),[dock,setDock]=useState(true),[objects,setObjects]=useState(false);
   const tickerInput=useRef<HTMLInputElement>(null);
+  const history=useRef(new DrawingHistory()).current;
   useEffect(()=>{const shortcut=(event:KeyboardEvent)=>{
-    if(document.querySelector('[role=dialog],dialog[open]'))return;
+    if(event.defaultPrevented||event.isComposing||document.querySelector('[role=dialog],[role=alertdialog],dialog[open]'))return;
+    if((event.ctrlKey||event.metaKey)&&!event.altKey&&['z','y'].includes(event.key.toLowerCase())){
+      if(event.target instanceof HTMLElement&&event.target.closest('input,textarea,[contenteditable]'))return;
+      event.preventDefault();
+      step(event.shiftKey||event.key.toLowerCase()==='y'?'redo':'undo');
+      return;
+    }
     if((event.ctrlKey||event.metaKey)&&event.key.toLowerCase()==='k'){event.preventDefault();tickerInput.current?.focus();tickerInput.current?.select();}
     if(event.key==='Escape')setTool('Cursor');
-  };addEventListener('keydown',shortcut);return()=>removeEventListener('keydown',shortcut);},[]);
+  };addEventListener('keydown',shortcut);return()=>removeEventListener('keydown',shortcut);},[workspace]);
   const link=useRef(new ChartLink()),prices=useRef(new Map<string,number>()),closePosition=useRef<(p:Position)=>Promise<void>>(),commandBusy=useRef(false);
   const visible=workspace.charts.slice(0,workspace.count),active=visible.find(c=>c.id===workspace.active)??visible[0];
   useLayoutEffect(()=>{link.current.views.configure(workspace.syncViewRange,active.id);},[workspace.syncViewRange,active.id]);
@@ -48,8 +56,16 @@ export function TerminalView({session,vault,symbols,changeWatchlist}:{session:Se
     Object.entries(market.quotes).forEach(([symbol,q])=>prices.current.set(symbol,q.price));
     if(fired.size)setWorkspace(w=>({...w,alerts:w.alerts.map(a=>fired.has(a.id)?{...a,triggeredAt:new Date().toISOString()}:a)}));
   },[market.quotes,workspace.alerts]);
-  const update=(id:string,patch:Partial<ChartConfig>)=>setWorkspace(w=>({...w,charts:w.charts.map(c=>c.id===id?{...c,...patch}:{...c,
+  const apply=(id:string,patch:Partial<ChartConfig>)=>setWorkspace(w=>({...w,charts:w.charts.map(c=>c.id===id?{...c,...patch}:{...c,
     ...(w.syncSymbol&&patch.symbol?{symbol:patch.symbol}:{}),...(w.syncTimeframe&&patch.timeframe?{timeframe:patch.timeframe}:{})})}));
+  const update=(id:string,patch:Partial<ChartConfig>)=>{
+    if(patch.drawings)history.record(workspace.charts.find(c=>c.id===id)!,patch.drawings);
+    apply(id,patch);
+  };
+  const step=(direction:'undo'|'redo')=>{
+    const drawings=history.step(active,direction);
+    if(drawings)apply(active.id,{drawings});
+  };
   const choose=(symbol:string)=>{update(active.id,{symbol});setTicker(symbol);};
   const act=async(work:()=>Promise<unknown>)=>{if(commandBusy.current)return;commandBusy.current=true;try{await work();await session.portfolio.refresh();}catch(e){setNotice(e instanceof Error?e.message:'Action failed.');}finally{commandBusy.current=false;}};
   const working=portfolio.orders.filter(o=>isWorkingOrder(o.status));
@@ -69,7 +85,8 @@ export function TerminalView({session,vault,symbols,changeWatchlist}:{session:Se
       {DRAWING_TOOLS.map(t=><button key={t} class="icon-button" aria-label={`${t} tool`} title={`${t}${t==='Cursor'?' (Esc)':''}`} aria-pressed={tool===t} onClick={()=>setTool(t)}><Icon name={toolIcons[t]} size={21}/></button>)}
       <span class="rail-divider"/>
       <button class="icon-button" aria-label="Magnet" aria-pressed={magnet} title="Snap drawings to OHLC" onClick={()=>setMagnet(!magnet)}><Icon name="magnet" size={21}/></button>
-      <button class="icon-button" aria-label="Undo drawing" title="Remove last drawing on this symbol" disabled={!active.drawings.some(d=>d.symbol===active.symbol)} onClick={()=>{const last=active.drawings.filter(d=>d.symbol===active.symbol).at(-1);update(active.id,{drawings:active.drawings.filter(d=>d.id!==last?.id)});}}><Icon name="undo" size={20}/></button>
+      <button class="icon-button" aria-label="Undo drawing" title="Undo drawing (Ctrl+Z)" disabled={!history.can(active,'undo')} onClick={()=>step('undo')}><Icon name="undo" size={20}/></button>
+      <button class="icon-button" aria-label="Redo drawing" title="Redo drawing (Ctrl+Shift+Z)" disabled={!history.can(active,'redo')} onClick={()=>step('redo')}><Icon name="redo" size={20}/></button>
       <div class="toolbar-spacer"/>
       <button class="icon-button" aria-label="Object tree" aria-pressed={objects&&sidebar} title="Drawings and studies" onClick={()=>{setObjects(!objects);setSidebar(true);}}><Icon name="layers" size={21}/></button>
     </div>
