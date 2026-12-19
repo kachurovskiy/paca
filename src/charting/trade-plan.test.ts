@@ -8,7 +8,7 @@ function series(step = 0.25, width = 1) {
   });
 }
 function trend(step = 0.25, width = 1) {
-  const result = analyzeTrend(series(step, width));
+  const result = analyzeTrend(series(step, width), step < 0 ? 'sell' : 'buy');
   if ('reason' in result) throw new Error(result.reason);
   return result;
 }
@@ -37,13 +37,14 @@ it('caps shares by available capital, the short reserve and the ticket maximum',
   expect(sizeTrade(trend(), { ...account, equity: 1e8, availableCents: 2e9 })).toMatchObject({ shares: 100000, cap: 'share limit' });
 });
 
-it('does not force a trade for flat, conflicting or insufficient price history', () => {
-  expect(analyzeTrend(series().slice(-20))).toHaveProperty('reason');
-  expect(analyzeTrend(series(0))).toHaveProperty('reason');
-  const reversal = series();
-  reversal.at(-1)!.close = 98;
-  expect(analyzeTrend(reversal)).toHaveProperty('reason');
-  expect(sizeTrade(trend(), { ...account, quote: { ...account.quote, price: 95 } })).toHaveProperty('reason');
+it('uses the selected side even against the trend or in a sideways market', () => {
+  const short = analyzeTrend(series(), 'sell');
+  if ('reason' in short) throw new Error(short.reason);
+  expect(short).toMatchObject({ side: 'sell', swing: 101 });
+  expect(sizeTrade(short, account)).toMatchObject({ entry: 99.98, stop: 102.98, shares: 33 });
+  expect(analyzeTrend(series(0), 'buy')).toMatchObject({ side: 'buy', swing: 99 });
+  expect(analyzeTrend(series(0, 0), 'buy')).toHaveProperty('reason');
+  expect(analyzeTrend(series().slice(-20), 'sell')).toHaveProperty('reason');
 });
 
 it('rejects invalid prices, crossed quotes, disabled shorts and sub-share budgets', () => {

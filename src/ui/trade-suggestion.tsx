@@ -1,5 +1,6 @@
 import type { TradePlan } from '../charting/trade-plan';
 import { dollars, type TradeSetup } from './trade-setup';
+import { Icon } from './icons';
 import { money, number } from './hooks';
 import './trade-suggestion.css';
 
@@ -27,6 +28,17 @@ export function TradeSuggestion({ setup, busy, applied, apply, reset, notice }: 
   return <section class="trade-suggestion" aria-label="Trade setup">
     <div class="setup-heading">
       <strong>Setup · {interval.label}</strong>
+      <button class="icon-button" type="button" aria-label="Close setup" onClick={setup.toggle}><Icon name="close" size={16}/></button>
+    </div>
+    <div class="setup-sides">
+      {(['buy', 'sell'] as const).map(side =>
+        <button type="button" aria-pressed={side === setup.side} disabled={busy} onClick={() => {
+          if (side === setup.side) return;
+          if (applied) reset();
+          setup.chooseSide(side);
+        }}>{side === 'buy' ? 'Long' : 'Short'}</button>)}
+    </div>
+    <div class="setup-budget">
       <label>Equity risk
         <input aria-label="Equity risk percent" type="number" inputMode="decimal" min="0.01" max="100" step="0.01"
           value={input} onInput={event => {
@@ -48,7 +60,7 @@ export function TradeSuggestion({ setup, busy, applied, apply, reset, notice }: 
       <div class="setup-risk"><span>Risk to stop</span><strong>{money(plan.risk)} / {money(plan.budget)}</strong></div>
       {plan.cap && <p>Size capped by {plan.cap}.</p>}
       <details>
-        <summary>EMA 9 {plan.side === 'buy' ? '>' : '<'} EMA 21 · ATR {dollars(trend.range)}</summary>
+        <summary>EMA 9 {trend.fast > trend.slow ? '>' : trend.fast < trend.slow ? '<' : '='} EMA 21 · ATR {dollars(trend.range)}</summary>
         <p>EMA 9 {dollars(trend.fast)} · EMA 21 {dollars(trend.slow)}. The stop clears the five-bar {plan.side === 'buy' ? 'low' : 'high'} of {dollars(trend.swing)} and is at least 1.5 × ATR(14) from entry.</p>
         <p>Whole shares are rounded down to fit your equity risk and available buying power.</p>
       </details>

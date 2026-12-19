@@ -20,15 +20,22 @@ export function useTradeSetup(session: Session, chart: ChartConfig, bars: readon
     const timer = setInterval(() => setNow(Date.now()), 1000);
     return () => clearInterval(timer);
   }, []);
+  const [open, setOpen] = useState(false);
+  const [side, chooseSide] = useState<TradePlan['side']>();
+  function toggle() {
+    chooseSide(undefined);
+    setOpen(!open);
+  }
   const [input, setInput] = useState(String(riskPercent));
   const risk = Number(input);
   const interval = INTERVALS.find(item => item.value === chart.timeframe)!;
-  const trend = useMemo(() => bars && analyzeTrend(bars), [bars]);
+  const trend = useMemo(() => side && bars && !replaying ? analyzeTrend(bars, side) : null, [side, bars, replaying]);
 
   // Read the same account, reservations and execution quotes as the manual
   // ticket. Recheck them at click time as quotes can change between renders.
   function proposal(): { reason: string; plan?: undefined; blocked?: undefined; live?: undefined } |
     { plan: TradePlan; blocked: string; live: boolean; reason?: undefined } {
+    if (!side) return { reason: 'Choose Long or Short to preview a trade.' };
     if (!validRiskPercent(risk)) return { reason: 'Enter 0.01 to 100% with up to two decimals.' };
     if (replaying) return { reason: 'Exit replay to analyze the live chart.' };
     if (!trend) return { reason: 'Waiting for chart data.' };
@@ -74,7 +81,7 @@ export function useTradeSetup(session: Session, chart: ChartConfig, bars: readon
     setInput(value);
     if (validRiskPercent(Number(value))) changeRisk(Number(value));
   }
-  return { now, input, editRisk, interval, trend, result, proposal, plot, bars };
+  return { now, open, toggle, side, chooseSide, input, editRisk, interval, trend, result, proposal, plot, bars };
 }
 
 export type TradeSetup = ReturnType<typeof useTradeSetup>;

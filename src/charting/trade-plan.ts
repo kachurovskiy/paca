@@ -32,7 +32,7 @@ export interface TradePlan {
 type Unavailable = { reason: string };
 
 /** Use actual OHLC bars from the selected chart, regardless of its rendering style. */
-export function analyzeTrend(bars: readonly Candle[]): Trend | Unavailable {
+export function analyzeTrend(bars: readonly Candle[], side: Trend['side']): Trend | Unavailable {
   if (bars.length < 21) return { reason: 'Need at least 21 candles to assess the trend.' };
   // Bound the moving-average warm-up even if years of minute bars have been loaded.
   const sample = bars.slice(-200);
@@ -40,11 +40,8 @@ export function analyzeTrend(bars: readonly Candle[]): Trend | Unavailable {
   const fast = ema(closes, 9).at(-1)!, slow = ema(closes, 21).at(-1)!;
   const { close, time } = sample.at(-1)!;
   const range = atr(sample, 14).at(-1)!;
-  if (![fast, slow, close, range].every(n => Number.isFinite(n) && n > 0) || Math.abs(fast - slow) < 1e-8
-      || (fast > slow ? close <= fast : close >= fast)) {
-    return { reason: 'No clear trend. Price and the 9 and 21 EMAs need to align.' };
-  }
-  const side = fast > slow ? 'buy' : 'sell';
+  if (![fast, slow, close, range].every(n => Number.isFinite(n) && n > 0))
+    return { reason: 'Need valid candles with a positive trading range.' };
   const recent = sample.slice(-5);
   const swing = side === 'buy' ? Math.min(...recent.map(b => b.low)) : Math.max(...recent.map(b => b.high));
   return { side, fast, slow, close, range, swing, time };
@@ -69,7 +66,6 @@ export function sizeTrade(trend: Trend, { equity, availableCents, riskPercent, s
   const { bid, ask, price } = quote ?? { bid: close, ask: close, price: close };
   const entry = automaticLimitPrice(side, bid, ask);
   if (!entry || !price || !Number.isFinite(price) || price <= 0) return { reason: 'Waiting for a valid market quote.' };
-  if (long ? price <= trend.fast : price >= trend.fast) return { reason: 'Latest trade no longer confirms the trend.' };
 
   // Clear the five-bar extreme by one tick, volatility by 1.5 ATR, and the
   // broker's minimum distance from both the limit and the current trade.

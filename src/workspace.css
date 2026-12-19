@@ -97,12 +97,13 @@ svg{flex-shrink:0}
 .watchlist-add input{outline:none;font-size:.8125rem;border:0;background:transparent;min-height:30px;padding:5px 8px}
 .watchlist-add button{display:flex;align-items:center;justify-content:center;border:0;background:var(--hover);border-radius:0;min-height:30px;color:var(--secondary)}
 .watchlist-empty{font-size:.8125rem;padding:12px;margin:0;color:var(--muted)}
-.symbol-overview{padding:15px 13px 10px;border-bottom:1px solid var(--line)}
-.symbol-overview>div:first-child{display:flex;align-items:center;gap:7px}
-.symbol-overview strong{font-size:.9375rem;font-weight:650}
-.symbol-overview>div:first-child>span:last-child{font-size:.625rem;color:var(--muted);letter-spacing:.04em;margin-left:auto}
-.symbol-price{display:flex;align-items:baseline;gap:10px;font-size:1.75rem;letter-spacing:-.04em;font-weight:600;margin-top:8px;font-variant-numeric:tabular-nums}
-.symbol-price>span{font-size:.875rem;letter-spacing:0;font-weight:500}
+@media(min-width:1150px){
+  .workspace:has(.with-setup){--setup-width:296px;grid-template-columns:48px minmax(0,1fr) calc(var(--sidebar) + var(--setup-width))}
+  .workspace-sidebar{position:relative}
+  .workspace-sidebar.with-setup{padding-left:var(--setup-width)}
+  .sidebar-content{height:100%;overflow:auto;scrollbar-width:thin;scrollbar-color:var(--border) transparent}
+  .with-setup .trade-suggestion{position:absolute;inset:0 auto 0 0;width:var(--setup-width);overflow:auto;scrollbar-width:thin;margin:0;padding:0 14px 14px;border:0;border-right:1px solid var(--line);border-radius:0;background:var(--surface)}
+}
 .quick-trade{padding:0 13px 14px}
 .quick-trade .section-heading{padding:12px 0}
 .quote-spread{padding-bottom:10px}
@@ -147,7 +148,7 @@ svg{flex-shrink:0}
   .workspace-toolbar{width:auto;padding:4px 6px;gap:3px}.workspace-toolbar>.toolbar-spacer{display:block}.drawing-toolbar{width:auto;flex-wrap:nowrap;padding:3px 5px}.drawing-toolbar>.toolbar-spacer{display:block}.drawing-toolbar .compare-form{display:none}.drawing-toolbar select{max-width:130px}.drawing-rail{grid-column:1;grid-row:2/4}.drawing-rail .icon-button{width:32px;height:30px;min-height:30px}
   .charts-grid{width:auto;height:auto;grid-column:2;grid-row:3}.workspace:has(.charts-3),.workspace:has(.charts-4){grid-template-rows:44px 36px 720px auto auto}.workspace:has(.charts-5),.workspace:has(.charts-6){grid-template-rows:44px 36px 1000px auto auto}
   .workspace-sidebar,.without-dock .workspace-sidebar{grid-column:1/-1;grid-row:5;width:auto;display:block;max-height:650px;overflow:auto;border-top:1px solid var(--line)}.workspace-watchlist{border-right:0}.watchlist-items{max-height:252px}.watchlist-items button:first-child{grid-template-columns:1.25fr 1fr 1fr}.watchlist-items button:first-child span:last-child{display:block}.watchlist-items button:last-child{opacity:1}.watchlist-columns{grid-template-columns:1.25fr 1fr 1fr}.watchlist-columns span:last-child{display:inline}
-  .trading-dock{grid-column:1/-1;grid-row:4;height:190px;width:auto;max-height:none;order:unset}.trading-dock.collapsed{height:39px}.dock-tabs{overflow-x:auto;gap:0}.dock-tabs button{font-size:.8125rem}.dock-broker{display:none}.section-heading>span{display:inline}.symbol-overview{padding-block:12px}.quick-sides{grid-template-columns:1fr 1fr}.quote-spread>span{display:inline}.session-footer{font-size:.6875rem;gap:8px}.chart-attribution{margin-left:0}.chart-heading{gap:4px}.chart-source{display:none}.chart-ohlc{gap:5px}.chart-actions button{min-width:22px}.indicator-legend button{font-size:.6875rem}
+  .trading-dock{grid-column:1/-1;grid-row:4;height:190px;width:auto;max-height:none;order:unset}.trading-dock.collapsed{height:39px}.dock-tabs{overflow-x:auto;gap:0}.dock-tabs button{font-size:.8125rem}.dock-broker{display:none}.section-heading>span{display:inline}.quick-sides{grid-template-columns:1fr 1fr}.quote-spread>span{display:inline}.session-footer{font-size:.6875rem;gap:8px}.chart-attribution{margin-left:0}.chart-heading{gap:4px}.chart-source{display:none}.chart-ohlc{gap:5px}.chart-actions button{min-width:22px}.indicator-legend button{font-size:.6875rem}
 }
 .chart-canvas{position:relative}
 .chart-canvas[data-tool="Dot"] canvas{cursor:url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' width='12' height='12'%3E%3Ccircle cx='6' cy='6' r='4' fill='%232962ff' stroke='white'/%3E%3C/svg%3E") 6 6,crosshair}

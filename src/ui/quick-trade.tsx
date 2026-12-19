@@ -73,9 +73,13 @@ export function QuickTrade({session,chart,setup,replaying,notice,onCloseReady}:{
       ||event.target instanceof HTMLElement&&event.target.closest('input,textarea,select,[contenteditable],dialog,[role=dialog]'))return;
     if(['l','s','x'].includes(event.key.toLowerCase())){event.preventDefault();const k=event.key.toLowerCase();if(k==='x'&&position)void send('close',position);else if(k==='l')void send('open_long');else if(k==='s')void send('open_short');}
   };addEventListener('keydown',key);return()=>removeEventListener('keydown',key);},[hotkeys,disabled,position,symbol,quantity,type,limit,duration,extended,stopEnabled,stopPrice,planSide]);
-  return <section class="quick-trade" aria-label="Quick trade"><div class="section-heading"><h2>Trade <strong>{symbol}</strong></h2><span class={`mode-badge ${session.environment}`}>{session.environment}</span></div>
+  return <section class="quick-trade" aria-label="Quick trade"><div class="section-heading"><h2>Trade <strong>{symbol}</strong></h2>
+      <span class={`mode-badge ${session.environment}`}>{session.environment}</span>
+      <button type="button" class="setup-trigger" aria-expanded={setup.open} onClick={setup.toggle}>Setup</button>
+    </div>
+    {setup.open&&<TradeSuggestion setup={setup} busy={busy} applied={!!applied} apply={applyPlan} reset={resetPlan} notice={notice}/>}
+    {applied&&!setup.open&&<button type="button" class="text-button" disabled={busy} onClick={resetPlan}>Reset ticket</button>}
     <div class="quote-spread"><div><small>Bid</small><strong class="negative">{money(quote?.bid)}</strong></div><span>{quote?.ask!=null&&quote.bid!=null?`Spread ${(quote.ask-quote.bid).toFixed(2)}`:'Quote unavailable'}</span><div><small>Ask</small><strong class="positive">{money(quote?.ask)}</strong></div></div>
-    <TradeSuggestion setup={setup} busy={busy} applied={!!applied} apply={applyPlan} reset={resetPlan} notice={notice}/>
     <div class="trade-type"><button aria-pressed={type==='market'} onClick={()=>{setType('market');setExtended(false);}}>Market</button><button aria-pressed={type==='limit'} onClick={()=>setType('limit')}>Limit</button></div>
     <label>Shares<input aria-label="Order quantity" inputMode="numeric" type="number" min="1" max="100000" step="1" value={quantity} onInput={e=>setQuantity(e.currentTarget.value)}/></label>
     <div class="quantity-presets">{[1,10,100,500].map(q=><button onClick={()=>setQuantity(String(q))}>{q}</button>)}</div>
