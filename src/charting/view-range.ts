@@ -1,14 +1,9 @@
+import { lowerBound } from '../core/bar-history';
 import type { Candle } from './types';
 
 /** First candle at or after a timestamp, clamped to the last available bar for drawing anchors. */
 export function candleIndex(bars: readonly Candle[], time: number): number {
-  let lo = 0, hi = bars.length - 1;
-  while (lo < hi) {
-    const mid = (lo + hi) >> 1;
-    if (bars[mid].time < time) lo = mid + 1;
-    else hi = mid;
-  }
-  return lo;
+  return bars.length ? Math.min(lowerBound(bars, time, bar => bar.time), bars.length - 1) : 0;
 }
 
 export function candleAt(bars: readonly Candle[], time: number) {
@@ -33,8 +28,7 @@ export function indexAtTime(time: number, times: readonly number[], interval: nu
   if (!times.length) return NaN;
   if (time <= times[0]) return (time - times[0]) / interval;
   if (time >= times[last]) return last + (time - times[last]) / interval;
-  let lo = 0, hi = last;
-  while (lo + 1 < hi) { const mid = (lo + hi) >> 1; if (times[mid] <= time) lo = mid; else hi = mid; }
+  const hi = lowerBound(times, time, t => t), lo = hi - 1;
   return lo + (time - times[lo]) / (times[hi] - times[lo]);
 }
 

@@ -733,6 +733,17 @@ describe('AlpacaApi', () => {
     expect(fetchMock).toHaveBeenCalledTimes(2);
   });
 
+  it('counts unique candle instants across offsets and pages before applying the requested limit', async () => {
+    vi.setSystemTime(new Date('2026-09-17T14:00:00Z'));
+    const bar = (t: string, c: number) => ({t, o:100, h:110, l:95, c, v:'100'});
+    fetchMock.mockResolvedValueOnce(response({bars:[
+      bar('2026-09-17T13:55:00Z',101), bar('2026-09-17T09:55:00.000-04:00',102)
+    ], next_page_token:'older'})).mockResolvedValueOnce(response({bars:[bar('2026-09-17T13:50:00Z',99)]}));
+    const bars = await new AlpacaApi(credentials).getBars('SPY','5Min',{limit:2});
+    expect(bars.map(b => b.c)).toEqual([99,102]);
+    expect(fetchMock).toHaveBeenCalledTimes(2);
+  });
+
   it('merges paginated daytime and overnight chart history without duplicate timestamps', async () => {
     vi.setSystemTime(new Date('2026-09-21T02:00:00Z'));
     const bar = (t: string, c: number) => ({ t, o: c, h: c + 1, l: c - 1, c, v: 100 });

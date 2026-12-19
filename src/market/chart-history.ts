@@ -2,7 +2,7 @@ import { validSymbol } from '../core/stock';
 import type { MarketReads } from '../broker/reads';
 import type { Bar, Timeframe } from '../core/types';
 import type { StockFeed } from '../core/stream';
-import { CHART_LOOKBACK, CHART_PAGE_BARS, CHART_HISTORY_START } from '../core/bar-history';
+import { CHART_LOOKBACK, CHART_PAGE_BARS, CHART_HISTORY_START, orderedBars } from '../core/bar-history';
 import type { CandleStore, CandleWindow, Series } from './candle-store';
 
 type Stored = Pick<CandleStore, 'load' | 'save' | 'clear'>;
@@ -125,7 +125,7 @@ export class ChartHistory {
     }
     let bars = previous;
     if (changed.length || replace) {
-      const updated = [...merged.values()].sort((a,b) => time(a) - time(b));
+      const updated = orderedBars(merged);
       bars = replace ? updated : previous.slice(0, -tail.length).concat(updated);
     }
     let exhausted = cached?.exhausted ?? false;

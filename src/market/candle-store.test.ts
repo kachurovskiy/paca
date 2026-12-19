@@ -45,6 +45,21 @@ it('upgrades a version-one vault without losing records and keeps candle indexes
   } finally { db.close(); raw.close(); }
 });
 
+it('replaces separated dirty pages without losing unchanged neighbors at page boundaries', async () => {
+  const db = await openDatabase(await testCipher(), crypto.randomUUID());
+  try {
+    const store = new CandleStore(db, account);
+    const original = {...window, bars:[1023,1024,1025,4096,4097].map(bar)};
+    await store.save(series, original, undefined, signal);
+    const corrected = {...bar(4096), v:456};
+    const updated = {...window, bars:[bar(1000), ...original.bars.slice(0,3), corrected, bar(4097)]};
+    await store.save(series, updated, [corrected, bar(1000)], signal);
+    expect(await store.load(series)).toEqual(updated);
+    await store.save(series, {...updated, exhausted:true}, [], signal);
+    expect(await store.load(series)).toEqual({...updated, exhausted:true});
+  } finally { db.close(); }
+});
+
 it('clears only that symbol across feeds and timeframes in the active account', async () => {
   const db = await openDatabase(await testCipher(), crypto.randomUUID());
   try {

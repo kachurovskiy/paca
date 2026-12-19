@@ -1,5 +1,5 @@
 import { accountKey, type AccountScope } from '../core/account';
-import { CHART_LOOKBACK } from '../core/bar-history';
+import { CHART_LOOKBACK, lowerBound, validatedBarTime } from '../core/bar-history';
 import type { Database } from '../core/database';
 import type { StockFeed } from '../core/stream';
 import type { Bar, Timeframe } from '../core/types';
@@ -14,12 +14,6 @@ interface Page { key: string; scope: string; bucket: number; bars: Bar[] }
 function bucketSize(timeframe: Timeframe) {
   const minutes = timeframe.endsWith('Min') ? 1 : timeframe.endsWith('Hour') ? 60 : 1440;
   return 1024 * minutes * parseInt(timeframe, 10) * 60_000;
-}
-
-function validBar(b: Bar) {
-  return typeof b?.t === 'string' && Number.isFinite(Date.parse(b.t)) &&
-    [b.o, b.h, b.l, b.c].every(price => Number.isFinite(price) && price > 0) &&
-    b.h >= Math.max(b.o, b.c) && b.l <= Math.min(b.o, b.c) && Number.isFinite(b.v) && b.v >= 0;
 }
 
 export class CandleStore {
@@ -43,9 +37,8 @@ export class CandleStore {
     for (const page of pages) {
       if (page.key !== JSON.stringify([scope, page.bucket]) || !Array.isArray(page.bars)) throw invalid();
       for (const bar of page.bars) {
-        if (!validBar(bar)) throw invalid();
-        const time = Date.parse(bar.t);
-        if (time <= previous || Math.floor(time / size) !== page.bucket) throw invalid();
+        const time = validatedBarTime(bar);
+        if (time === null || time <= previous || Math.floor(time / size) !== page.bucket) throw invalid();
         bars.push(bar); previous = time;
       }
     }
@@ -55,21 +48,16 @@ export class CandleStore {
   async save(series: Series, window: CandleWindow, changed: Bar[] | undefined, signal: AbortSignal) {
     const scope = this.scope(series), size = bucketSize(series.timeframe);
     const bucketOf = (bar: Bar) => Math.floor(Date.parse(bar.t) / size);
-    const dirty = changed && new Set(changed.map(bucketOf));
-    const pages = new Map<number, Page>();
-    if (!dirty || dirty.size) for (const bar of window.bars) {
-      const bucket = bucketOf(bar);
-      if (dirty && !dirty.has(bucket)) continue;
-      let page = pages.get(bucket);
-      if (!page) {
-        page = {scope, key: JSON.stringify([scope, bucket]), bucket, bars: []};
-        pages.set(bucket, page);
-      }
-      page.bars.push(bar);
+    // The window is sorted. Locate each changed page without scanning all older bars on every tick.
+    const pages: Page[] = [];
+    for (const bucket of new Set((changed ?? window.bars).map(bucketOf))) {
+      const first = lowerBound(window.bars, bucket, bucketOf);
+      const end = lowerBound(window.bars, bucket + 1, bucketOf);
+      pages.push({scope, key: JSON.stringify([scope, bucket]), bucket, bars: window.bars.slice(first, end)});
     }
     const header: Header = {scope, key: JSON.stringify([scope, 'header']), count: window.bars.length,
       checkedAt: window.checkedAt, exhausted: window.exhausted};
-    await this.db.commitCandles(dirty ? [] : [scope], [header, ...pages.values()], signal);
+    await this.db.commitCandles(changed ? [] : [scope], [header, ...pages], signal);
   }
   async clear(symbol: string) {
     const scopes: string[] = [];

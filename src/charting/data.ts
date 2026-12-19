@@ -1,3 +1,4 @@
+import { validatedBarTime } from '../core/bar-history';
 import type { Bar, Quote, Timeframe } from '../core/types';
 import type { Candle } from './types';
 import { INTERVALS } from './workspace';
@@ -39,10 +40,9 @@ export function candles(bars: Bar[]): Candle[] {
   for (const b of bars) {
     let candle = converted.get(b);
     if (!candle) {
-      const time = Date.parse(b.t) / 1000;
-      if (!Number.isFinite(time) || ![b.o,b.h,b.l,b.c,b.v].every(Number.isFinite) || b.l <= 0 ||
-          b.h < Math.max(b.o,b.c,b.l) || b.l > Math.min(b.o,b.c) || b.v < 0) continue;
-      candle = {time, open:b.o, high:b.h, low:b.l, close:b.c, volume:b.v};
+      const ms = validatedBarTime(b);
+      if (ms === null) continue;
+      candle = {time:ms / 1000, open:b.o, high:b.h, low:b.l, close:b.c, volume:b.v};
       converted.set(b, candle);
     }
     unique.set(candle.time, candle);

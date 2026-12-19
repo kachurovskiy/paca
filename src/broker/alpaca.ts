@@ -1,6 +1,6 @@
 import { isTimestamp } from '../core/time';
 import { dailyChange, validSymbol } from '../core/stock';
-import { CHART_LOOKBACK, CHART_PAGE_BARS } from '../core/bar-history';
+import { CHART_LOOKBACK, CHART_PAGE_BARS, orderedBars, validatedBarTime } from '../core/bar-history';
 import { isOvernightTime } from '../core/trading-session';
 import { executionRulesError } from '../core/orders';
 import type { Account, Bar, Credentials, MarketClock, Order, OrderRequest, Period, PortfolioHistory, Position, Quote, Timeframe, TradeActivitiesPage, TradeActivity } from '../core/types';
@@ -77,13 +77,10 @@ function mapTradeActivity(value: unknown, index: number): TradeActivity {
   };
 }
 
-function mapBar(value: unknown): Bar | null {
-  const item = object(value);
-  const t = string(item.t);
-  if (!Number.isFinite(Date.parse(t)) || ['o', 'h', 'l', 'c'].some(key => positiveNumeric(item[key]) === null) || nonnegativeNumeric(item.v) === null) return null;
-  const o = Number(item.o), h = Number(item.h), l = Number(item.l), c = Number(item.c), v = Number(item.v);
-  if (h < Math.max(o, l, c) || l > Math.min(o, h, c)) return null;
-  return { t, o, h, l, c, v };
+function mapBar(value: unknown): Bar {
+  const {t, o, h, l, c, v} = object(value);
+  return {t: string(t), o: nullableNumeric(o) ?? NaN, h: nullableNumeric(h) ?? NaN,
+    l: nullableNumeric(l) ?? NaN, c: nullableNumeric(c) ?? NaN, v: nullableNumeric(v) ?? NaN};
 }
 
 /** Direct browser REST adapter. Credentials live only in this instance and are cleared on dispose. */
@@ -279,17 +276,17 @@ export class AlpacaApi {
     if ((isOvernightTime(now) || options.includeOvernight) && (timeframe.endsWith('Min') || timeframe.endsWith('Hour'))) {
       histories.push(history('boats', new Date(Math.min(now, options.end ? Date.parse(options.end) : now)).toISOString()));
     }
-    const bars = new Map<string, Bar>();
-    for (const history of await Promise.all(histories)) for (const bar of history) bars.set(bar.t, bar);
-    return [...bars.values()].sort((a, b) => Date.parse(a.t) - Date.parse(b.t)).slice(-maxBars);
+    const [bars, overnight] = await Promise.all(histories);
+    if (overnight) for (const [time, bar] of overnight) bars.set(time, bar);
+    return orderedBars(bars, maxBars);
   }
 
-  private async getBarsForFeed(ticker: string, timeframe: Timeframe, start: string, feed: 'sip' | 'boats', maxBars: number, end?: string, signal?: AbortSignal): Promise<Bar[]> {
+  private async getBarsForFeed(ticker: string, timeframe: Timeframe, start: string, feed: 'sip' | 'boats', maxBars: number, end?: string, signal?: AbortSignal): Promise<Map<number, Bar>> {
     const query = new URLSearchParams({
       timeframe, start, limit: String(Math.min(CHART_PAGE_BARS, maxBars)), adjustment: 'split', feed, sort: 'desc',
     });
     if (end) query.set('end', end);
-    const bars = new Map<string, Bar>();
+    const bars = new Map<number, Bar>();
     const seenTokens = new Set<string>();
     let emptyPages = 0;
     while (bars.size < maxBars) {
@@ -297,7 +294,8 @@ export class AlpacaApi {
       const data = object(await this.request(`/v2/stocks/${encodeURIComponent(ticker)}/bars?${query}`, { data: true, signal }));
       for (const value of Array.isArray(data.bars) ? data.bars : []) {
         const bar = mapBar(value);
-        if (bar) bars.set(bar.t, bar);
+        const time = validatedBarTime(bar);
+        if (time !== null) bars.set(time, bar);
       }
       const token = string(data.next_page_token);
       if (!token || bars.size >= maxBars) break;
@@ -308,7 +306,7 @@ export class AlpacaApi {
       query.set('page_token', token);
       query.set('limit', String(Math.min(CHART_PAGE_BARS, maxBars - bars.size)));
     }
-    return [...bars.values()].sort((a, b) => Date.parse(a.t) - Date.parse(b.t)).slice(-maxBars);
+    return bars;
   }
 
   async getPortfolioHistory(period: Period): Promise<PortfolioHistory> {
