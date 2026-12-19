@@ -81,7 +81,9 @@ export class DrawingLayer implements ISeriesPrimitive {
           const x=timeX(point.time)??ts.logicalToCoordinate(indexAtTime(point.time,this.times,this.interval) as Logical),y=priceY(point.price);
           return x===null||y===null?[]:[{x,y}];
         });
-        if(points.length===d.points.length)this.hits.push(drawObject(ctx,d,points,space));
+        if(points.length!==d.points.length)continue;
+        const hit=drawObject(ctx,d,points,space);
+        if(d!==this.draft)this.hits.push(hit);
       }
     });
   }

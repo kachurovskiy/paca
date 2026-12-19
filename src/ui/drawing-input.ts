@@ -2,6 +2,7 @@ import type { IChartApi, ISeriesApi, Logical, SeriesType } from 'lightweight-cha
 import type { Candle } from '../charting/types';
 import type { ChartConfig, ChartPoint, Drawing, DrawingTool } from '../charting/workspace';
 import { cursorTool, freehand, pathTool, pointsNeeded, textTool } from '../charting/tools';
+import { measurement } from '../charting/measurement';
 import { indexAtTime, timeAtIndex } from '../charting/view-range';
 import type { DrawingLayer } from '../charting/primitives';
 import { zoomTime } from './chart-menu';
@@ -33,6 +34,9 @@ interface DrawingInput {
 
 export function attachDrawingInput({element, chart, main, layer, state, bars, times, interval, lead, select, annotate}:DrawingInput) {
   const scale=chart.timeScale();
+  // Shift borrows the two-point gesture without changing the toolbar or drawing history.
+  let ruler: {readout:HTMLOutputElement; fixed:boolean} | undefined;
+  const activeTool=():DrawingTool=>ruler?'Measure':state().tool;
   const coordinates=(event:PointerEvent)=>{
     const rect=element.getBoundingClientRect();
     return {x:event.clientX-rect.left-chart.priceScale('left').width(),y:event.clientY-rect.top};
@@ -44,9 +48,13 @@ export function attachDrawingInput({element, chart, main, layer, state, bars, ti
     return px===null||next===null||next===px?i:i+(x-px)/(next-px);
   };
   const pointAt=(x:number,y:number):ChartPoint|undefined=>{
+    if(ruler){
+      const size=chart.paneSize(0);
+      x=Math.max(0,Math.min(x,size.width));y=Math.max(0,Math.min(y,size.height));
+    }
     const data=bars(), ts=times(), price=main.coordinateToPrice(y), position=logical(x);
     if(!data.length||!ts.length||price===null||price<=0||!Number.isFinite(position))return;
-    const {tool,magnet}=state();
+    const tool=activeTool(),{magnet}=state();
     const time=timeAtIndex(freehand(tool)&&!magnet?position:Math.round(position),ts,interval());
     if(!magnet)return {time,price};
     let lo=0, hi=data.length-1;
@@ -63,12 +71,26 @@ export function attachDrawingInput({element, chart, main, layer, state, bars, ti
   let start:{x:number;y:number}|undefined;
   const cancel=()=>{
     if(pointer!==undefined&&element.hasPointerCapture(pointer))element.releasePointerCapture(pointer);
+    ruler?.readout.remove();ruler=undefined;
     pointer=undefined;start=undefined;zoom?.box.remove();zoom=undefined;drag=undefined;points=[];layer.preview();
   };
   const make=(points:ChartPoint[]):Drawing=>({
-    id:'preview',symbol:state().config.symbol,tool:state().tool,points,color:'#e7b763'
+    id:'preview',symbol:state().config.symbol,tool:activeTool(),points,color:'#e7b763'
   });
+  const show=(drawing:Drawing)=>{
+    layer.preview(drawing);
+    if(ruler){
+      const [a,b]=drawing.points;
+      const {price,span}=measurement(a,b,times(),interval());
+      ruler.readout.value=price+' · '+span;
+    }
+  };
   const finish=()=>{
+    if(ruler){
+      show(make(points));
+      ruler.fixed=true;points=[];
+      return;
+    }
     const s=state(),drawing={...make(points),id:crypto.randomUUID()};
     cancel();
     if(textTool(drawing.tool)){annotate(drawing);return;}
@@ -78,7 +100,7 @@ export function attachDrawingInput({element, chart, main, layer, state, bars, ti
   const preview=(point:ChartPoint)=>{
     const next=[...points,point];
     // Until the last anchor is available, show the connected vertices as a guide.
-    layer.preview(next.length>=pointsNeeded(state().tool)?make(next):{...make(next),tool:'Trend line'});
+    show(next.length>=pointsNeeded(activeTool())?make(next):{...make(next),tool:'Trend line'});
   };
   const consume=(event:PointerEvent)=>{
     event.stopImmediatePropagation();event.preventDefault();
@@ -87,11 +109,25 @@ export function attachDrawingInput({element, chart, main, layer, state, bars, ti
     pointer=event.pointerId;element.setPointerCapture(pointer);
   };
   const down=(event:PointerEvent)=>{
-    if(event.button!==0||!event.isPrimary)return;
+    if(!event.isPrimary)return;
+    if(event.button!==0){if(ruler)cancel();return;}
     lead();
     const {x,y}=coordinates(event),size=chart.paneSize(0);
     if(x<0||x>size.width||y<0||y>size.height)return;
-    const s=state(),{tool,config}=s;
+    if(ruler?.fixed){
+      cancel();
+      // Dismissing a measurement must not place or erase a drawing under it.
+      if(!event.shiftKey){consume(event);return;}
+    }
+    if(event.shiftKey&&!ruler){
+      cancel();
+      const readout=document.createElement('output');
+      readout.className='sr-only';
+      readout.setAttribute('aria-label','Chart measurement');
+      element.appendChild(readout);
+      ruler={readout,fixed:false};
+    }
+    const s=state(),{config}=s,tool=activeTool();
     const hit=!s.hidden&&!s.locked&&(cursorTool(tool)||tool==='Eraser')?layer.hit(x,y):undefined;
     select(hit?.drawing.id);
     if(cursorTool(tool)&&!hit)return;
@@ -105,7 +141,7 @@ export function attachDrawingInput({element, chart, main, layer, state, bars, ti
       if(hit){s.change({drawings:config.drawings.filter(d=>d.id!==hit.drawing.id)});select();s.done();}
       return;
     }
-    const point=pointAt(x,y);if(!point)return;
+    const point=pointAt(x,y);if(!point){if(ruler)cancel();return;}
     if(hit){drag={...hit,origin:point};capture(event);return;}
     if(freehand(tool)){points=[point];capture(event);return;}
     const last=points.at(-1);
@@ -141,7 +177,7 @@ export function attachDrawingInput({element, chart, main, layer, state, bars, ti
       });
       if(next.some(p=>p.price<=0))return;
       layer.preview(drag.preview={...drawing,points:next});consume(event);
-    }else if(freehand(state().tool)){
+    }else if(freehand(activeTool())){
       points.push(point);layer.preview(make(points));consume(event);
     }else preview(point);
   };
@@ -182,8 +218,11 @@ export function attachDrawingInput({element, chart, main, layer, state, bars, ti
   const key=(event:KeyboardEvent)=>{
     if(!state().active||event.defaultPrevented||event.isComposing||document.querySelector('[role=dialog],[role=menu]'))return;
     if(event.target instanceof HTMLElement&&event.target.closest('input,textarea,select,[contenteditable]'))return;
+    if(ruler&&(event.key==='Escape'||((event.ctrlKey||event.metaKey)&&event.key.toLowerCase()==='z'))){
+      event.preventDefault();cancel();return;
+    }
     if(event.key==='Escape'){cancel();select();}
-    if(event.key==='Enter'&&pathTool(state().tool)&&points.length>=2){event.preventDefault();finish();}
+    if(event.key==='Enter'&&pathTool(activeTool())&&points.length>=2){event.preventDefault();finish();}
     if((event.ctrlKey||event.metaKey)&&event.key.toLowerCase()==='z'&&(points.length||drag||zoom)){
       event.preventDefault();
       if(points.length>1&&!freehand(state().tool)){points.pop();preview(points.at(-1)!);}

@@ -1,0 +1,74 @@
+import { test, expect } from '@playwright/test';
+import { BrokerFixture } from './support/broker';
+
+for (const standalone of [false,true]) test((standalone?'standalone':'development')+' Shift ruler previews days and percentages without creating drawings', async ({page},info) => {
+  const broker = new BrokerFixture();
+  await broker.install(page, standalone);
+  const bars = Array.from({length:180},(_,i) => {
+    const date=new Date(broker.now-(180-i)*86_400_000);
+    const open=100+Math.cos(i/6)*3, close=open+Math.sin(i)*1.2;
+    return {t:date.toISOString(),o:open,c:close,h:Math.max(open,close)+.6,l:Math.min(open,close)-.6,v:10000};
+  }).filter(bar=>![0,6].includes(new Date(bar.t).getUTCDay()));
+  await page.route('**/v2/stocks/*/bars?*',route=>route.fulfill({json:{bars,next_page_token:null}}));
+  await broker.connected(page);
+  const button = (name:string)=>page.getByRole('button',{name,exact:true});
+  await button('1 chart').click();
+  await button('1D').click();
+  await expect(page.locator('.bar-count')).toHaveText(bars.length+' bars');
+  await expect(page.locator('.chart-overlay')).toHaveCount(0);
+  const canvas=page.locator('.chart-canvas');
+  const box=(await canvas.boundingBox())!;
+  const x=(t:number)=>box.x+box.width*t, y=(t:number)=>box.y+box.height*t;
+  const ruler=page.getByLabel('Chart measurement',{exact:true});
+
+  await page.keyboard.down('Shift');
+  await page.mouse.click(x(.25),y(.65));
+  await page.mouse.move(x(.62),y(.3));
+  await expect(ruler).toHaveText(/^\+[\d.]+ \(\+[\d.]+%\) · \d+ bars · \d+d$/);
+  await page.mouse.click(x(.62),y(.3));
+  await page.keyboard.up('Shift');
+  const fixed=(await ruler.textContent())!;
+  const [,count,days]=fixed.match(/(\d+) bars · (\d+)d/)!.map(Number);
+  expect(days).toBeGreaterThan(count);
+  await page.mouse.move(x(.1),y(.45));
+  await expect(ruler).toHaveText(fixed);
+  await expect(button('Undo drawing')).toBeDisabled();
+  await canvas.screenshot({path:info.outputPath('ruler-up.png')});
+  await page.mouse.click(x(.8),y(.4));
+  await expect(ruler).toHaveCount(0);
+
+  const picker=page.getByLabel('Drawing tool',{exact:true});
+  await picker.selectOption('Horizontal');
+  await page.keyboard.down('Shift');
+  await page.mouse.click(x(.25),y(.5));
+  await page.keyboard.up('Shift');
+  await page.mouse.click(x(.6),y(.5));
+  await expect(ruler).toHaveText(/^0\.00 \(0\.00%\) · \d+ bars · \d+d$/);
+  await page.mouse.click(x(.25),y(.5));
+  await expect(ruler).toHaveCount(0);
+  await expect(picker).toHaveValue('Horizontal');
+  await expect(button('Undo drawing')).toBeDisabled();
+
+  await picker.selectOption('Brush');
+  await page.keyboard.down('Shift');
+  await page.mouse.move(x(.7),y(.2));
+  await page.mouse.down();
+  await page.mouse.move(x(.3),y(.7),{steps:8});
+  await page.mouse.up();
+  await page.keyboard.up('Shift');
+  await expect(ruler).toHaveText(/^-[\d.]+ \(-[\d.]+%\) · \d+ bars · \d+d$/);
+  await canvas.screenshot({path:info.outputPath('ruler-down.png')});
+  await page.keyboard.press('Escape');
+  await expect(ruler).toHaveCount(0);
+  await expect(picker).toHaveValue('Brush');
+  await expect(button('Undo drawing')).toBeDisabled();
+  await button('Measure tool').click();
+  await page.mouse.click(x(.2),y(.3));
+  await page.mouse.click(x(.6),y(.6));
+  await expect(button('Undo drawing')).toBeEnabled();
+  await button('Object tree').click();
+  await expect(page.locator('.object-list>div')).toHaveCount(1);
+  await expect(page.locator('.object-list')).toContainText('Measure');
+  expect(broker.errors).toEqual([]);
+  expect(broker.writes).toEqual([]);
+});

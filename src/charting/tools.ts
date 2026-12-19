@@ -45,7 +45,7 @@ export function validPointCount(tool:DrawingTool, length:number) {
   return freehand(tool)||pathTool(tool) ? length>=2 : length>0 && length===pointsNeeded(tool);
 }
 export function toolHint(tool: DrawingTool) {
-  if (cursorTool(tool)) return 'Scroll to zoom · drag to pan';
+  if (cursorTool(tool)) return 'Scroll to zoom · drag to pan · Shift+click to measure';
   if (tool==='Eraser') return 'Click a drawing to erase it';
   if (tool==='Zoom in') return 'Drag an area to zoom in';
   if (tool==='Zoom out') return 'Click to zoom out';

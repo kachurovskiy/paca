@@ -57,7 +57,7 @@ export function DrawingRail({tool,select,controls,setControls,synced,sync,object
     setMenu(menu?.title===title?undefined:{anchor,title,x:rect.right+6,y:rect.top-5,groups});
   };
   const button=(label:string,icon:IconName,pressed:boolean,run:()=>void)=>
-    <button class="icon-button" aria-label={label} title={label} aria-pressed={pressed} onClick={run}><Icon name={icon} size={21}/></button>;
+    <button class="icon-button" aria-label={label} title={label==='Measure tool'?'Measure · Shift+click or Shift+drag for a temporary ruler':label} aria-pressed={pressed} onClick={run}><Icon name={icon} size={21}/></button>;
   const more=(title:string,groups:MenuItem[][])=>
     <button class="rail-more" title={title} aria-label={title} aria-haspopup="menu" aria-expanded={menu?.title===title}
       onClick={e=>open(e.currentTarget,title,groups)}><Icon name="right" size={13}/></button>;

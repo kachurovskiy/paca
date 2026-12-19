@@ -93,6 +93,7 @@ export function drawObject(ctx:CanvasRenderingContext2D, d:Drawing, p:XY[], spac
     case 'Vertical': line(x,0,x,h);break;
     case 'Ray': case 'Extended line':ray(a,b,tool==='Extended line');break;
     case 'Measure': {
+      if(right<0||left>w||Math.max(y,y2)<0||top>h)break;
       const {price,span}=measurement(start,end,space.times,space.interval);
       const color=d.color!=='#e7b763'?d.color:delta<0?'#d82d43':'#2962ff';
       const midX=x+dx/2, midY=y+dy/2;
