@@ -1,12 +1,14 @@
 import { expect, test, type Page } from '@playwright/test';
-import { BrokerFixture, MINUTE, OPEN, unlock } from './support/broker';
+import { BrokerFixture, MINUTE, unlock } from './support/broker';
 
-async function setupTrade(page: Page, standalone = false, count = 30) {
+async function setupTrade(page: Page, standalone = false, count = 30, configure?: (broker: BrokerFixture) => void) {
   const broker = new BrokerFixture();
   broker.equity = 10_000;
   broker.bid = 99.98;
   broker.ask = 100.02;
   broker.tradePrice = 100;
+  configure?.(broker);
+  const latest = broker.quoteTimestamp ? Date.parse(broker.quoteTimestamp) : broker.now;
   await broker.install(page, standalone);
   await page.route('**/v2/stocks/*/bars?*', route => {
     const url = new URL(route.request().url());
@@ -15,7 +17,7 @@ async function setupTrade(page: Page, standalone = false, count = 30) {
     const width = minutes === 1 ? 2 : 1;
     const bars = Array.from({ length: count }, (_, i) => {
       const close = 100 + (i - count + 1) * (falling ? -0.25 : 0.25);
-      const time = OPEN + (60 + (i - count + 1) * minutes) * MINUTE;
+      const time = (Math.floor(latest / MINUTE / minutes) + i - count + 1) * minutes * MINUTE;
       return { t: new Date(time).toISOString(), o: close, h: close + width, l: close - width, c: close, v: 500 };
     });
     return route.fulfill({ json: { bars, next_page_token: null } });
@@ -160,6 +162,96 @@ test('stale quotes permit a chart-close preview only', async ({ page }) => {
   await expect(fill).toBeDisabled();
   expect(broker.writes).toEqual([]);
 });
+
+for (const [phase, time, short] of [
+  ['premarket', '2026-09-17T12:30:06Z', false],
+  ['after-hours', '2026-09-17T20:30:06Z', true],
+  ['overnight', '2026-09-18T02:00:06Z', false],
+] as const) {
+  test(`${phase} supports a stop draft and an explicit extended limit without a stop`, async ({ page }) => {
+    const { broker, setup, fill, qty, limit, stop } = await setupTrade(page, short, 30, broker => {
+      broker.now = Date.parse(time);
+      broker.regtBuyingPower = 1050;
+    });
+    if (short) await setup.getByRole('button', { name: 'Short', exact: true }).click();
+    const extended = page.getByLabel('Extended hours', {exact: true});
+    const unprotected = setup.getByRole('button', {name:'Fill extended limit without stop'});
+    await expect(unprotected).toBeVisible();
+    await expect(setup).toContainText('Size capped by buying power');
+    await fill.click();
+    await expect(qty).toHaveValue('10');
+    await expect(limit).toHaveValue(short ? '99.98' : '100.02');
+    await expect(stop).toHaveValue(short ? '102.98' : '97.02');
+    await expect(extended).not.toBeChecked();
+    await expect(page.locator('.buy-button')).toBeDisabled();
+    await expect(page.locator('.sell-button')).toBeDisabled();
+    await expect(page.locator('.quick-trade')).toContainText('Draft only');
+    expect(broker.writes).toEqual([]);
+
+    await unprotected.click();
+    await expect(extended).toBeChecked();
+    await expect(page.getByLabel('Attach stop loss', {exact:true})).not.toBeChecked();
+    await expect(stop).toHaveCount(0);
+    await expect(page.locator('.quick-trade')).toContainText('No stop attached');
+    await expect(page.locator(short ? '.buy-button' : '.sell-button')).toBeDisabled();
+    expect(broker.writes).toEqual([]);
+    await page.locator(short ? '.sell-button' : '.buy-button').click();
+    await expect(page.locator('.trade-feedback')).toContainText('new');
+    expect(broker.writes).toHaveLength(1);
+    expect(broker.writes[0].body).toMatchObject({ side: short ? 'sell' : 'buy', type: 'limit', qty: '10',
+      limit_price: short ? '99.98' : '100.02', extended_hours: true });
+    expect(broker.writes[0].body).not.toHaveProperty('stop_loss');
+    expect(broker.errors).toEqual([]);
+  });
+}
+
+test('a premarket stop draft waits for review after the open and never auto-submits', async ({page}) => {
+  const { broker, setup, fill, stop, limit } = await setupTrade(page, false, 30, broker => {
+    broker.now = Date.parse('2026-09-17T13:29:55Z');
+  });
+  await expect(setup.getByRole('button', {name:'Fill extended limit without stop'})).toBeVisible();
+  await fill.click();
+  await expect(page.locator('.buy-button')).toBeDisabled();
+  broker.ask = 100.12;
+  await broker.advance(page, 10_000);
+  await page.getByRole('button', {name:'Reconcile'}).click();
+  await expect(setup.getByRole('button', {name:'Fill extended limit without stop'})).toHaveCount(0);
+  await expect(page.locator('.buy-button')).toBeEnabled();
+  await expect(setup).toContainText('$100.12');
+  await expect(limit).toHaveValue('100.02');
+  await expect(stop).toHaveValue('97.02');
+  expect(broker.writes).toEqual([]);
+  await page.locator('.buy-button').click();
+  await expect(page.locator('.trade-feedback')).toContainText('new');
+  expect(broker.writes).toHaveLength(1);
+  expect(broker.writes[0].body).toMatchObject({ extended_hours: false, order_class: 'oto',
+    limit_price: '100.02', stop_loss: { stop_price: '97.02' } });
+  expect(broker.errors).toEqual([]);
+});
+
+for (const [phase, time] of [['weekend', '2026-09-19T13:00:00Z'], ['after hours with stale quotes', '2026-09-17T21:00:00Z']]) {
+  test(`${phase} lets you copy the last close with its stop to a local draft`, async ({page}) => {
+    const { broker, setup, fill, limit, qty, stop } = await setupTrade(page, false, 30, broker => {
+      broker.now = Date.parse(time);
+      broker.quoteTimestamp = '2026-09-17T19:55:00Z';
+    });
+    await expect(setup).toContainText('Using the last chart close');
+    await expect(setup.getByRole('button', { name: 'Fill extended limit without stop' })).toHaveCount(0);
+    await expect(page.getByRole('img', { name: /Long draft · 33 @ \$100.00. Stop \$97.00/ })).toHaveCount(1);
+    await fill.click();
+    await expect(qty).toHaveValue('33');
+    await expect(limit).toHaveValue('100');
+    await expect(stop).toHaveValue('97');
+    await expect(page.locator('.buy-button')).toBeDisabled();
+    await expect(page.locator('.sell-button')).toBeDisabled();
+    await page.getByLabel('Hotkeys: Alt+L / S / X').check();
+    await page.locator('.hotkeys input').blur();
+    await page.keyboard.press('Alt+l');
+    await expect(page.locator('.trade-feedback')).toContainText('regular hours only');
+    expect(broker.writes).toEqual([]);
+    expect(broker.errors).toEqual([]);
+  });
+}
 
 test('a short plan uses the bid and a buy stop only after explicit submission', async ({ page }) => {
   const { broker, setup, fill } = await setupTrade(page);

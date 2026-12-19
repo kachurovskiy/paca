@@ -23,17 +23,17 @@ export function QuickTrade({session,chart,setup,replaying,notice,onCloseReady}:{
   const [stopEnabled,setStopEnabled]=useState(false),[stopPrice,setStopPrice]=useState('');
   const [busy,setBusy]=useState(false),[hotkeys,setHotkeys]=useState(false),[last,setLast]=useState('');const sending=useRef(false);
   const quote=market.quotes[symbol],position=portfolio.positions.find(p=>p.symbol===symbol);
-  // Copy a reviewed limit and stop once. Live analysis must never edit a ticket.
-  const applyPlan=(plan:TradePlan)=>{
-    setApplied(plan);setType('limit');setExtended(false);setQuantity(String(plan.shares));
-    setLimit(String(plan.entry));setStopPrice(String(plan.stop));setStopEnabled(true);setLast('');
+  // Only an explicit extended-limit action prepares a setup without a stop.
+  const applyPlan=(plan:TradePlan,extendedLimit:boolean)=>{
+    setApplied(plan);setType('limit');setExtended(extendedLimit);setQuantity(String(plan.shares));
+    setLimit(String(plan.entry));setStopPrice(extendedLimit?'':String(plan.stop));setStopEnabled(!extendedLimit);setLast('');
   };
   const resetPlan=()=>{
     setApplied(undefined);setQuantity('1');setType('market');setExtended(false);
     setLimit('');setStopPrice('');setStopEnabled(false);
   };
-  const planSide=applied && type==='limit' && stopEnabled && Number(limit)===applied.entry &&
-    Number(stopPrice)===applied.stop && Number(quantity)===applied.shares ? applied.side : null;
+  const planSide=applied && type==='limit' && Number(limit)===applied.entry &&
+    (!stopEnabled || Number(stopPrice)===applied.stop) && Number(quantity)===applied.shares ? applied.side : null;
   useLayoutEffect(()=>{
     if(applied)resetPlan();
   },[chart.id,symbol,chart.timeframe,chart.extended,replaying,!!position]);
@@ -87,7 +87,8 @@ export function QuickTrade({session,chart,setup,replaying,notice,onCloseReady}:{
     <div class="trade-options"><label>Duration<select aria-label="Order duration" value={duration} onChange={e=>setDuration(e.currentTarget.value as 'day'|'gtc')}><option value="day">Day</option><option value="gtc">GTC</option></select></label><label class="checkbox"><input type="checkbox" checked={extended} disabled={stopEnabled} onChange={e=>{setExtended(e.currentTarget.checked);if(e.currentTarget.checked)setType('limit');}}/>Extended hours</label></div>
     <div class="trade-stop"><label class="checkbox"><input type="checkbox" checked={stopEnabled} disabled={extended||!regular&&!stopEnabled} onChange={e=>setStopEnabled(e.currentTarget.checked)}/>Attach stop loss</label>
       {stopEnabled?<><label>Stop price<input aria-label="Stop loss price" type="number" min="0.0001" step="0.0001" placeholder="Price" value={stopPrice} onInput={e=>setStopPrice(e.currentTarget.value)}/></label><p class="trade-help">Below price for longs; above price for shorts. Alpaca activates the stop after these shares fill completely. Both orders use {duration==='gtc'?'GTC':'Day'}.</p></>:null}
-      {(!regular||extended)&&<p class="trade-help">Attached stops are available during regular hours only.</p>}
+      {applied&&!stopEnabled ? <p class="trade-help setup-unprotected">No stop attached. The setup stop is for sizing only.</p>
+        : (!regular||extended)&&<p class="trade-help">{applied&&stopEnabled?'Draft only. Review and submit during regular hours.':'Attached stops are available during regular hours only.'}</p>}
     </div>
     <div class="trade-estimate"><span>Est. value</span><strong>{money(Number(quantity)*(type==='limit'&&limit?Number(limit):quote?.price??NaN))}</strong></div>
     {type==='limit'&&stopEnabled&&Number(quantity)>0&&Number(limit)>0&&Number(stopPrice)>0&&

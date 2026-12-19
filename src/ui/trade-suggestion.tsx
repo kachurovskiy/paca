@@ -10,7 +10,7 @@ interface Props {
   setup: TradeSetup;
   busy: boolean;
   applied: boolean;
-  apply: (plan: TradePlan) => void;
+  apply: (plan: TradePlan, extended: boolean) => void;
   reset: () => void;
   notice: (message: string) => void;
 }
@@ -18,14 +18,15 @@ interface Props {
 export function TradeSuggestion({ setup, busy, applied, apply, reset, notice }: Props) {
   const { input, interval, trend, result, proposal } = setup;
   const { plan } = result;
-  const fill = () => {
+  const fill = (extended: boolean) => {
     const current = proposal();
-    if (!plan || !current.plan || current.blocked || current.plan.entry !== plan.entry ||
+    if (!plan || !current.plan || current.blocked || current.mode !== result.mode ||
+        (extended && current.mode !== 'extended') || current.plan.entry !== plan.entry ||
         current.plan.stop !== plan.stop || current.plan.shares !== plan.shares || current.plan.side !== plan.side) {
       notice('Market or account data changed. Review the updated setup.');
       return;
     }
-    apply(plan);
+    apply(plan, extended);
   };
   return <section class="trade-suggestion" aria-label="Trade setup">
     <div class="setup-heading">
@@ -52,7 +53,7 @@ export function TradeSuggestion({ setup, busy, applied, apply, reset, notice }: 
     {plan && trend && !('reason' in trend) ? <>
       <div class="setup-direction">
         <strong class={plan.side === 'buy' ? 'positive' : 'negative'}>{plan.side === 'buy' ? 'Long' : 'Short'} · {number(plan.shares)} {plan.shares === 1 ? 'share' : 'shares'}</strong>
-        <span>{result.live ? 'Live limit' : 'Preview'}</span>
+        <span>{result.mode === 'draft' ? 'Chart close' : result.mode === 'preview' ? 'Preview' : 'Live limit'}</span>
       </div>
       <dl>
         <div><dt>Entry</dt><dd>{dollars(plan.entry)}</dd></div>
@@ -67,11 +68,14 @@ export function TradeSuggestion({ setup, busy, applied, apply, reset, notice }: 
         <p>Whole shares are rounded down to fit your equity risk and available buying power.</p>
       </details>
       <p>Gaps and slippage can increase losses.</p>
-      {result.blocked && <p>{result.blocked}</p>}
+      {result.blocked ? <p>{result.blocked}</p> : (result.mode === 'extended' || result.mode === 'draft') &&
+        <p>{result.mode === 'draft' && 'Using the last chart close. '}Fill ticket keeps the stop for regular hours.</p>}
       <div class="setup-actions">
-        <button type="button" disabled={busy || !!result.blocked} onClick={fill}>{applied ? 'Update ticket' : 'Fill ticket'}</button>
+        <button type="button" disabled={busy || !!result.blocked} onClick={() => fill(false)}>{applied ? 'Update ticket' : 'Fill ticket'}</button>
         {applied && <button type="button" disabled={busy} onClick={reset}>Reset</button>}
       </div>
+      {result.mode === 'extended' && !result.blocked &&
+        <button type="button" class="extended-setup" disabled={busy} onClick={() => fill(true)}>Fill extended limit without stop</button>}
     </> : <>
       <p>{result.reason}</p>
       {applied && <button class="text-button" type="button" disabled={busy} onClick={reset}>Reset ticket</button>}

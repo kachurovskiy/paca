@@ -11,6 +11,8 @@ import { capitalAvailable } from '../trading/capital';
 import { money, number } from './hooks';
 import type { SetupPlot } from '../charting/setup-plot';
 
+type SetupMode = 'regular' | 'extended' | 'draft' | 'preview';
+
 export const dollars = (price: number) => price < 1 ? '$' + price.toFixed(4) : money(price);
 
 export function useTradeSetup(session: Session, chart: ChartConfig, bars: readonly Candle[] | null,
@@ -37,8 +39,8 @@ export function useTradeSetup(session: Session, chart: ChartConfig, bars: readon
 
   // Read the same account, reservations and execution quotes as the manual
   // ticket. Recheck them at click time as quotes can change between renders.
-  function proposal(): { reason: string; plan?: undefined; blocked?: undefined; live?: undefined } |
-    { plan: TradePlan; blocked: string; live: boolean; reason?: undefined } {
+  function proposal(): { reason: string; plan?: undefined; blocked?: undefined; mode?: undefined } |
+    { plan: TradePlan; blocked: string; mode: SetupMode; reason?: undefined } {
     if (!side) return { reason: 'Choose Long or Short to preview a trade.' };
     if (!validRiskPercent(risk)) return { reason: 'Enter 0.01 to 100% with up to two decimals.' };
     if (replaying) return { reason: 'Exit replay to analyze the live chart.' };
@@ -51,19 +53,24 @@ export function useTradeSetup(session: Session, chart: ChartConfig, bars: readon
     const quote = session.market.quote(chart.symbol);
     const age = now / 1000 - trend.time;
     const recent = age >= -5 && age <= interval.seconds * 2;
-    const live = recent && session.market.ready() && tradingSession(clock, now) === 'regular'
+    const phase = tradingSession(clock, now);
+    const extended = phase === 'extended' || phase === 'overnight';
+    const live = (phase === 'regular' || extended) && recent && session.market.ready()
       && freshQuote(quote, now, 'limit') && freshQuote(quote, now, 'market');
-    const { availableCents } = capitalAvailable(account, manual);
+    // A close-based draft is local. It can never enable the extended limit action.
+    const mode: SetupMode = live ? (extended ? 'extended' : 'regular')
+      : extended || phase === 'weekend' ? 'draft' : 'preview';
+    const { availableCents } = capitalAvailable(account, manual, mode === 'extended');
     const plan = sizeTrade(trend, { equity: account.equity, availableCents, riskPercent: risk,
       shortingEnabled: account.shortingEnabled === true, quote: live ? quote : null });
     if ('reason' in plan) return plan;
-    const blocked = !live ? 'Chart close preview. Filling requires regular hours, a current chart and live quotes.'
+    const blocked = mode === 'preview' ? 'Chart close preview. Waiting for the market clock, current candles and live quotes.'
       : account.tradingBlocked || hold ? 'Trading is currently blocked.'
       : session.environment === 'live' && !liveArmed ? 'Enable live trading to fill the ticket.'
       : positions.some(p => p.symbol === chart.symbol) ? 'For a new position only. Existing shares are excluded.'
       : orders.some(o => o.symbol === chart.symbol && isWorkingOrder(o.status)) ? 'Resolve working orders before using this setup.'
       : '';
-    return { plan, blocked, live };
+    return { plan, blocked, mode };
   }
 
   const result = proposal();
@@ -73,14 +80,14 @@ export function useTradeSetup(session: Session, chart: ChartConfig, bars: readon
     if (!plan || time === undefined) return null;
     const direction = plan.side === 'buy' ? 'Long' : 'Short';
     const compactStop = `Stop ${dollars(plan.stop)}`;
-    const kind = result.live ? 'setup' : 'preview';
+    const kind = result.mode === 'draft' ? 'draft' : result.mode === 'preview' ? 'preview' : 'setup';
     return {
       time, entry: plan.entry, stop: plan.stop,
       compactEntry: `${direction} ${dollars(plan.entry)}`, compactStop,
       entryLabel: `${direction} ${kind} · ${number(plan.shares)} @ ${dollars(plan.entry)}`,
       stopLabel: `${compactStop} · ${money(plan.risk)} risk`,
     };
-  }, [time, result.live, plan?.entry, plan?.stop, plan?.side, plan?.shares, plan?.risk]);
+  }, [time, result.mode, plan?.entry, plan?.stop, plan?.side, plan?.shares, plan?.risk]);
   function editRisk(value: string) {
     setInput(value);
     if (validRiskPercent(Number(value))) changeRisk(Number(value));

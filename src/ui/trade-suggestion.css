@@ -27,6 +27,8 @@
 .setup-actions {margin-top:8px}
 .setup-actions button {flex:1;min-height:29px;padding:4px 8px}
 .setup-actions button:first-child {color:var(--accent-text);background:var(--selected);border-color:#b9ccff}
+.extended-setup {width:100%;margin-top:6px;padding:5px;font-size:inherit}
+.quick-trade .setup-unprotected {color:var(--warning);background:var(--warning-bg);padding:6px 8px;border-radius:4px}
 .ticket-risk {display:flex;align-items:center;justify-content:space-between;font-size:.75rem;margin-bottom:8px}
 .setup-matches {margin-top:16px;border-top:1px solid var(--line)}
 .setup-matches .setup-heading {min-height:36px;margin-top:3px}
