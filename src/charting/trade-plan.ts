@@ -32,10 +32,10 @@ export interface TradePlan {
 type Unavailable = { reason: string };
 
 /** Use actual OHLC bars from the selected chart, regardless of its rendering style. */
-export function analyzeTrend(bars: readonly Candle[], side: Trend['side']): Trend | Unavailable {
-  if (bars.length < 21) return { reason: 'Need at least 21 candles to assess the trend.' };
+export function analyzeTrend(bars: readonly Candle[], side: Trend['side'], end = bars.length): Trend | Unavailable {
+  if (end < 21) return { reason: 'Need at least 21 candles to assess the trend.' };
   // Bound the moving-average warm-up even if years of minute bars have been loaded.
-  const sample = bars.slice(-200);
+  const sample = bars.slice(Math.max(0, end - 200), end);
   const closes = sample.map(bar => bar.close);
   const fast = ema(closes, 9).at(-1)!, slow = ema(closes, 21).at(-1)!;
   const { close, time } = sample.at(-1)!;
@@ -45,6 +45,18 @@ export function analyzeTrend(bars: readonly Candle[], side: Trend['side']): Tren
   const recent = sample.slice(-5);
   const swing = side === 'buy' ? Math.min(...recent.map(b => b.low)) : Math.max(...recent.map(b => b.high));
   return { side, fast, slow, close, range, swing, time };
+}
+
+export function setupStop({ side, range, swing }: Trend, entry: number, price: number) {
+  const long = side === 'buy';
+  // Clear the five-bar extreme by one tick, volatility by 1.5 ATR, and the
+  // broker's minimum distance from both the limit and the current trade.
+  const distance = Math.max(0.01, 1.5 * range);
+  const tick = swing >= 1 ? 0.01 : 0.0001;
+  const level = long ? Math.min(swing - tick, entry - distance, price - 0.01)
+    : Math.max(swing + tick, entry + distance, price + 0.01);
+  const stop = automaticLimitPrice(long ? 'sell' : 'buy', level, level);
+  return !stop || stopLossDistanceError(side, stop, entry) || stopLossDistanceError(side, stop, price) ? null : stop;
 }
 
 interface Sizing {
@@ -60,22 +72,15 @@ export function sizeTrade(trend: Trend, { equity, availableCents, riskPercent, s
   if (!validRiskPercent(riskPercent)) return { reason: 'Enter 0.01 to 100% with up to two decimals.' };
   if (!Number.isFinite(equity) || equity <= 0 || !Number.isSafeInteger(availableCents) || availableCents < 0)
     return { reason: 'Account balances are unavailable.' };
-  const { side, close, range, swing } = trend;
+  const { side, close } = trend;
   const long = side === 'buy';
   if (!long && !shortingEnabled) return { reason: 'Short selling is disabled for this account.' };
   const { bid, ask, price } = quote ?? { bid: close, ask: close, price: close };
   const entry = automaticLimitPrice(side, bid, ask);
   if (!entry || !price || !Number.isFinite(price) || price <= 0) return { reason: 'Waiting for a valid market quote.' };
 
-  // Clear the five-bar extreme by one tick, volatility by 1.5 ATR, and the
-  // broker's minimum distance from both the limit and the current trade.
-  const distance = Math.max(0.01, 1.5 * range);
-  const tick = swing >= 1 ? 0.01 : 0.0001;
-  const level = long ? Math.min(swing - tick, entry - distance, price - 0.01)
-    : Math.max(swing + tick, entry + distance, price + 0.01);
-  const stop = automaticLimitPrice(long ? 'sell' : 'buy', level, level);
-  if (!stop || stopLossDistanceError(side, stop, entry) || stopLossDistanceError(side, stop, price))
-    return { reason: 'No valid stop price for this range.' };
+  const stop = setupStop(trend, entry, price);
+  if (!stop) return { reason: 'No valid stop price for this range.' };
 
   // Use integer ten-thousandths so fractional-cent prices cannot round up a share.
   const entryUnits = Math.round(entry * 10000);
