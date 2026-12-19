@@ -1,6 +1,12 @@
-import { finite, integer, requireValue } from './validation';
-
 const QUANTITY_SCALE = 1_000_000_000n;
+
+class DomainValidationError extends Error {
+  readonly path = 'quantity';
+  constructor(readonly code: string) {
+    super(`quantity: ${code}`);
+    this.name = 'DomainValidationError';
+  }
+}
 
 /** Exact rational value of the number's shortest decimal representation, including exponents. */
 function decimal(value: number): { numerator: bigint; denominator: bigint } {
@@ -12,38 +18,22 @@ function decimal(value: number): { numerator: bigint; denominator: bigint } {
     : { numerator: digits * 10n ** BigInt(-scale), denominator: 1n };
 }
 
-/** Broker facts are rejected if unsupported, never rounded into zero or invented inventory. */
-export function validateQuantity(value: unknown, allowZero = false): asserts value is number {
-  finite(value, 'quantity');
-  requireValue(allowZero ? value >= 0 : value > 0, 'quantity', 'invalid_quantity');
+/** Validate and convert together so fractional inventory is never rounded up. */
+function checkedUnits(value: unknown, allowZero: boolean): bigint {
+  if (typeof value !== 'number' || !Number.isFinite(value)) throw new DomainValidationError('expected_finite_number');
+  if (value < 0 || (!allowZero && value === 0)) throw new DomainValidationError('invalid_quantity');
   const { numerator, denominator } = decimal(value);
-  requireValue(numerator * QUANTITY_SCALE % denominator === 0n
-    && numerator * QUANTITY_SCALE / denominator <= BigInt(Number.MAX_SAFE_INTEGER), 'quantity', 'unsupported_quantity_precision');
-}
-
-/** Exact share units for reconciling fills without rounding up inventory. */
-export function quantityUnits(value: number): bigint {
-  validateQuantity(value, true);
-  const { numerator, denominator } = decimal(value);
-  return numerator * QUANTITY_SCALE / denominator;
-}
-
-/** Floor a new order to 1e-9 shares using exact decimal arithmetic, never above budget. */
-export function quantityWithinBudget(capitalCents: number, priceUsd: number): number {
-  integer(capitalCents, 'capitalCents');
-  finite(priceUsd, 'priceUsd');
-  requireValue(priceUsd > 0, 'priceUsd', 'invalid_price');
-  const price = decimal(priceUsd);
-  let units = BigInt(capitalCents) * price.denominator * QUANTITY_SCALE / (100n * price.numerator);
-  requireValue(units <= BigInt(Number.MAX_SAFE_INTEGER), 'quantity', 'unsupported_quantity_precision');
-  // Conversion to a JS number can round up at large magnitudes. Conservatively step
-  // down until its serialized decimal still fits the exact floored quantity.
-  while (units > 0n) {
-    const quantity = Number(units) / Number(QUANTITY_SCALE);
-    const represented = decimal(quantity);
-    if (represented.numerator * QUANTITY_SCALE <= units * represented.denominator
-      && represented.numerator * QUANTITY_SCALE % represented.denominator === 0n) return quantity;
-    units--;
+  const scaled = numerator * QUANTITY_SCALE;
+  if (scaled % denominator !== 0n || scaled / denominator > BigInt(Number.MAX_SAFE_INTEGER)) {
+    throw new DomainValidationError('unsupported_quantity_precision');
   }
-  return 0;
+  return scaled / denominator;
+}
+
+export function validateQuantity(value: unknown, allowZero = false): asserts value is number {
+  checkedUnits(value, allowZero);
+}
+
+export function quantityUnits(value: number): bigint {
+  return checkedUnits(value, true);
 }

@@ -30,7 +30,7 @@ for (const [file, tree] of trees) {
 }
 
 describe('checked production architecture', () => {
-  it('resolves static, re-exported and dynamic imports and has no production cycles', () => {
+  it('reaches every production module from the browser entry point without cycles', () => {
     expect(unsupported).toEqual([]);
     const completed = new Set<string>(), cycles: string[] = [];
     const visit = (file: string, stack: string[]): void => {
@@ -39,7 +39,8 @@ describe('checked production architecture', () => {
       for (const target of dependencies.get(file) ?? []) visit(target, [...stack, file]);
       completed.add(file);
     };
-    for (const file of files) visit(file, []);
+    visit('src/main.ts', []);
+    expect(files.filter(file => !file.endsWith('.d.ts') && !completed.has(file))).toEqual([]);
     expect(cycles).toEqual([]);
   });
   it('keeps capabilities and feature ownership separate', () => {
