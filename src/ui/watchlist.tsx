@@ -9,14 +9,16 @@ export function Watchlist({symbols,quotes,selected,choose,change,notice}:{symbol
   const [query,setQuery]=useState(''),[add,setAdd]=useState(''),[top,setTop]=useState(0);
   const [sort,setSort]=useState<'manual'|'symbol'|'price'|'change'>('manual'),[descending,setDescending]=useState(false);
   const viewport=useRef<HTMLDivElement>(null);
+  const sortQuotes = sort==='price'||sort==='change' ? quotes : undefined;
   const rows=useMemo(()=>{
-    const values=symbols.filter(s=>s.includes(query.trim().toUpperCase()));
+    const filter=query.trim().toUpperCase();
+    const values=symbols.filter(s=>s.includes(filter));
     if(sort!=='manual')values.sort((a,b)=>{
-      const difference=sort==='symbol'?a.localeCompare(b):sort==='price'?(quotes[a]?.price??-Infinity)-(quotes[b]?.price??-Infinity):(quotes[a]?.changePercent??-Infinity)-(quotes[b]?.changePercent??-Infinity);
+      const difference=sort==='symbol'?a.localeCompare(b):sort==='price'?(sortQuotes?.[a]?.price??-Infinity)-(sortQuotes?.[b]?.price??-Infinity):(sortQuotes?.[a]?.changePercent??-Infinity)-(sortQuotes?.[b]?.changePercent??-Infinity);
       return (descending?-1:1)*difference;
     });
     return values;
-  },[symbols,quotes,query,sort,descending]);
+  },[symbols,sortQuotes,query,sort,descending]);
   // Keep a large saved list inexpensive to render while retaining every ticker.
   const start=Math.min(Math.max(0,rows.length-24),Math.max(0,Math.floor(top/ROW)-4));
   const sortBy=(key:typeof sort)=>{setDescending(sort===key?!descending:false);setSort(key);};

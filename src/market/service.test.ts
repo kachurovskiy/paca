@@ -1,6 +1,7 @@
 import { expect, it, vi } from 'vitest';
 import { Market } from './service';
 import type { MarketReads, MarketStream } from '../broker/reads';
+import type { StreamHandlers } from '../core/stream';
 import type { Quote } from '../core/types';
 
 it('subscribes every watched ticker and fetches quotes in bounded batches',async()=>{
@@ -17,4 +18,54 @@ it('subscribes every watched ticker and fetches quotes in bounded batches',async
     expect(vi.mocked(reads.getSnapshots).mock.calls.map(([batch])=>batch.length)).toEqual([100,100,100,100,50]);
     expect(market.model.quotes.S449.price).toBe(100);
   }finally{market.dispose();}
+});
+
+const now = Date.parse('2026-09-17T14:30:00Z');
+const snapshot = (symbol: string): Quote => ({symbol, price:100, previousClose:80, change:20, changePercent:25,
+  bid:99, ask:101, volume:500, high:106, low:98, timestamp:new Date(now - 1000).toISOString()});
+
+function marketFixture(getSnapshots: MarketReads['getSnapshots']) {
+  const events: Partial<StreamHandlers> = {};
+  const stream: MarketStream = {
+    addListener(listener) { Object.assign(events,listener); return () => {}; },
+    setOwnerSubscriptions:vi.fn(), removeOwner:vi.fn()
+  };
+  const market = new Market({getSnapshots, getBars:vi.fn(), getTradingDates:vi.fn(), getPortfolioHistory:vi.fn()},
+    stream, () => {}, () => now);
+  return {market,events};
+}
+
+it('merges daily statistics into newer stream prices without replacing the live book or execution facts', async () => {
+  const {market,events} = marketFixture(async () => ({SPY:snapshot('SPY')}));
+  try {
+    market.watch(['SPY']);
+    const timestamp = new Date(now).toISOString();
+    events.onQuote!({symbol:'SPY',bid:103,ask:105,bidSize:10,askSize:10,timestamp});
+    events.onTrade!({symbol:'SPY',price:104,timestamp});
+    await vi.waitFor(() => expect(market.model.quotes.SPY).toMatchObject({
+      price:104, previousClose:80, change:24, changePercent:30, bid:103, ask:105, volume:500, high:106, low:98, timestamp
+    }));
+    expect(market.quote('SPY')).toMatchObject({price:104, bid:103, ask:105});
+  } finally {market.dispose();}
+});
+
+it('queues newly watched symbols behind pending snapshots without downloading the old list again', async () => {
+  let release!: () => void;
+  const wait = new Promise<void>(resolve => { release = resolve; });
+  const snapshots = vi.fn(async (symbols: string[]) => {
+    await wait;
+    return Object.fromEntries(symbols.map(symbol => [symbol, snapshot(symbol)]));
+  });
+  const {market} = marketFixture(snapshots);
+  try {
+    market.watch(['SPY','QQQ']);
+    market.watch(['SPY','AMD']);
+    market.watch(['SPY','AMD','NVDA']);
+    release();
+    await vi.waitFor(() => expect(Object.keys(market.model.quotes).sort()).toEqual(['AMD','NVDA','SPY']));
+    expect(snapshots.mock.calls.map(([symbols]) => symbols)).toEqual([['QQQ','SPY'],['AMD','NVDA']]);
+    market.watch(['SPY']);
+    await vi.waitFor(() => expect(Object.keys(market.model.quotes)).toEqual(['SPY']));
+    expect(snapshots).toHaveBeenCalledTimes(2);
+  } finally {market.dispose();}
 });

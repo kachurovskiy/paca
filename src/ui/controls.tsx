@@ -31,9 +31,12 @@ export function TablePanel({ title, children, className = '', tools }: {
     <div class="table-scroll" tabIndex={0} role="region" aria-label={`${title} table`}>{children}</div></section>;
 }
 
+const localDate = new Intl.DateTimeFormat(undefined, {month:'short', day:'numeric', year:'numeric'});
+const localTime = new Intl.DateTimeFormat(undefined, {hour:'2-digit', minute:'2-digit'});
+
 export function Timestamp({ value }: { value: string }) {
   const date = new Date(value);
   if (!Number.isFinite(date.getTime())) return <span>{value}</span>;
-  return <time dateTime={value} title={date.toLocaleString()}>{date.toLocaleDateString(undefined, { month: 'short', day: 'numeric', year: 'numeric' })}
-    <small class="cell-detail">{date.toLocaleTimeString(undefined, { hour: '2-digit', minute: '2-digit' })}</small></time>;
+  return <time dateTime={value} title={date.toLocaleString()}>{localDate.format(date)}
+    <small class="cell-detail">{localTime.format(date)}</small></time>;
 }

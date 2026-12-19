@@ -1,4 +1,4 @@
-import { validSymbol } from '../core/stock';
+import { dailyChange, validSymbol } from '../core/stock';
 import { CHART_LOOKBACK, CHART_PAGE_BARS } from '../core/bar-history';
 import { isOvernightTime } from '../core/trading-session';
 import { executionRulesError } from '../core/orders';
@@ -254,9 +254,8 @@ export class AlpacaApi {
       const latest = candidates[0];
       if (!latest) continue;
       const previousClose = positiveNumeric(previous.c);
-      const change = previousClose !== null ? latest.price - previousClose : null;
       result[ticker] = {
-        symbol: ticker, price: latest.price, previousClose, change, changePercent: previousClose !== null && change !== null ? change / previousClose * 100 : null,
+        symbol: ticker, price: latest.price, previousClose, ...dailyChange(latest.price, previousClose),
         bid: positiveNumeric(quote.bp), ask: positiveNumeric(quote.ap), volume: nonnegativeNumeric(daily.v),
         high: positiveNumeric(daily.h), low: positiveNumeric(daily.l), timestamp: latest.timestamp,
       };

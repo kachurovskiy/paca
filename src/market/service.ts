@@ -1,3 +1,4 @@
+import { dailyChange } from '../core/stock';
 import { nextDate } from '../core/exchange-session';
 import type { MarketReads, MarketStream } from '../broker/reads';
 import type { StockFeed } from '../core/stream';
@@ -15,7 +16,8 @@ export class Market {
   private generation = 0;
   private quotes: Record<string, Quote> = {};
   private facts = new Map<string, ExecutionQuote>();
-  private symbols: string[] = [];
+  private symbols = new Set<string>();
+  private pending = new Set<string>();
   private listeners = new Set<() => void>();
   private readonly unsubscribe: () => void;
   private readonly displayTimer: ReturnType<typeof setInterval>;
@@ -48,9 +50,9 @@ export class Market {
         const fact = prior ?? this.empty(trade.symbol);
         this.facts.set(trade.symbol, { ...fact, price: trade.price, tradeAt: at, receivedAt: this.now() });
         const quote = this.quotes[trade.symbol];
-        const previousClose = quote?.previousClose ?? null, change = previousClose === null ? null : trade.price - previousClose;
-        this.quotes[trade.symbol] = { symbol: trade.symbol, price: trade.price, previousClose, change,
-          changePercent: change === null || previousClose === null ? null : change / previousClose * 100,
+        if (quote && Date.parse(quote.timestamp) > at) return;
+        const previousClose = quote?.previousClose ?? null;
+        this.quotes[trade.symbol] = { symbol: trade.symbol, price: trade.price, previousClose, ...dailyChange(trade.price, previousClose),
           bid: fact.bid, ask: fact.ask, volume: quote?.volume ?? null, high: quote?.high ?? null, low: quote?.low ?? null, timestamp: trade.timestamp };
         this.dirty = true;
       },
@@ -71,6 +73,7 @@ export class Market {
   private syncFeed(): void {
     const feed = this.expectedFeed(); if (this.disposed || feed === this.feed) return;
     this.generation++; this.authenticated = false; this.facts.clear(); this.quotes = {}; this.charts.clear();
+    this.pending = new Set(this.symbols);
 
     this.model = { ...this.model, quotes: {}, status: 'connecting', error: '', feed }; this.publish(); this.routeFeed(feed);
   }
@@ -81,38 +84,59 @@ export class Market {
   private publish(): void { if (!this.disposed) for (const listener of this.listeners) listener(); }
   watch(symbols: string[]): void {
     if (this.disposed) return;
-    const next = [...new Set(symbols)].sort();
-    if (next.join(',') === this.symbols.join(',')) return;
+    const next = new Set(symbols);
+    if (next.size === this.symbols.size && symbols.every(s => this.symbols.has(s))) return;
+    const sorted = [...next].sort();
+    this.stream.setOwnerSubscriptions('market', { trades: sorted, quotes: sorted });
+    for (const symbol of this.symbols) if (!next.has(symbol)) {
+      this.pending.delete(symbol);
+      this.facts.delete(symbol);
+      delete this.quotes[symbol];
+      this.dirty = true;
+    }
+    for (const symbol of sorted) if (!this.symbols.has(symbol)) this.pending.add(symbol);
     this.symbols = next;
-    this.stream.setOwnerSubscriptions('market', { trades: this.symbols, quotes: this.symbols });
-    const keep = new Set(this.symbols);
-    for (const symbol of this.facts.keys()) if (!keep.has(symbol)) this.facts.delete(symbol);
-    for (const symbol of Object.keys(this.quotes)) if (!keep.has(symbol)) delete this.quotes[symbol];
-    void this.refresh();
+    void this.drainSnapshots();
   }
   async refresh(): Promise<void> {
-    if (this.disposed || this.polling || !this.symbols.length) return;
+    if (this.polling || this.disposed) return;
+    for (const symbol of this.symbols) this.pending.add(symbol);
+    await this.drainSnapshots();
+  }
+  private async drainSnapshots() {
+    if (this.polling || !this.pending.size) return;
     this.polling = true;
-    const generation = this.generation;
     try {
-      const values: Record<string, Quote> = {};
-      // Batch URL sizes without discarding the tail of a large watchlist.
-      const symbols = [...this.symbols];
-      for (let i = 0; i < symbols.length; i += 100) {
-        Object.assign(values, await this.reads.getSnapshots(symbols.slice(i, i + 100)));
-        if (this.disposed || generation !== this.generation) return;
-      }
-      if (this.disposed || generation !== this.generation) return;
-      for (const [symbol, quote] of Object.entries(values)) {
-        if (!this.symbols.includes(symbol)) continue;
-        const previous = this.quotes[symbol];
-        this.quotes[symbol] = previous && Date.parse(previous.timestamp) > Date.parse(quote.timestamp)
-          ? { ...quote, price: previous.price, timestamp: previous.timestamp, bid: previous.bid, ask: previous.ask } : quote;
+      // Drain additions that arrive during a request without restarting the watchlist.
+      while (this.pending.size && !this.disposed) {
+        const generation = this.generation, batch: string[] = [];
+        for (const symbol of this.pending) {
+          this.pending.delete(symbol);
+          batch.push(symbol);
+          if (batch.length === 100) break;
+        }
+        const values = await this.reads.getSnapshots(batch);
+        if (this.disposed || generation !== this.generation) continue;
+        for (const [symbol, snapshot] of Object.entries(values)) {
+          if (!this.symbols.has(symbol)) continue;
+          // REST supplies session statistics. A newer trade and the current live
+          // book take precedence independently. REST never refreshes execution facts.
+          const previous = this.quotes[symbol], book = this.facts.get(symbol);
+          const at = Date.parse(snapshot.timestamp);
+          const {price, timestamp} = previous && (Date.parse(previous.timestamp) > at || book?.tradeAt === at) ? previous : snapshot;
+          const liveBook = book?.quoteAt != null && this.now() - book.quoteAt <= 30_000 ? book : snapshot;
+          this.quotes[symbol] = {...snapshot, price, timestamp, ...dailyChange(price, snapshot.previousClose),
+            bid:liveBook.bid, ask:liveBook.ask};
+        }
+        this.dirty = true;
       }
       if (this.model.status === 'ready') this.model = { ...this.model, error: '' };
-      this.dirty = true;
-    } catch (error) { if (!this.disposed) { this.model = { ...this.model, error: error instanceof Error ? error.message : 'Quotes unavailable.' }; this.publish(); } }
-    finally { this.polling = false; }
+    } catch (error) {
+      if (!this.disposed) {
+        this.model = { ...this.model, error: error instanceof Error ? error.message : 'Quotes unavailable.' };
+        this.publish();
+      }
+    } finally { this.polling = false; }
   }
   futureSessions(date: string, signal: AbortSignal) {
     return this.reads.getTradingDates(nextDate(date, 1), nextDate(date, 210), signal);

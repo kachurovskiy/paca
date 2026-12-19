@@ -11,7 +11,7 @@ import { rate, ratio } from './outcome-charts';
 import { PerformanceChart, type PerformanceMetric } from './performance-chart';
 
 const periods: { value: Period; label: string }[] = [{ value: '1D', label: '1D' }, { value: '1W', label: '1W' }, { value: '1M', label: '1M' }, { value: 'ALL', label: 'All time' }];
-const shares = (qty: number) => qty.toLocaleString('en-US', { maximumFractionDigits: 9 });
+const shares = new Intl.NumberFormat('en-US', { maximumFractionDigits: 9 }).format;
 
 export function PortfolioView({ session, history = false }: { session: Session; history?: boolean }) {
   const model = useFeature(session.portfolio), [period, setPeriod] = useState<Period>('1M');
