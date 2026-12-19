@@ -1,22 +1,10 @@
-import { useMemo, useState } from 'preact/hooks';
-import type { Session } from '../app/session';
-import { analyzeTrend, sizeTrade, validRiskPercent, type TradePlan } from '../charting/trade-plan';
-import type { Candle } from '../charting/types';
-import { INTERVALS, type ChartConfig } from '../charting/workspace';
-import { isWorkingOrder } from '../core/orders';
-import { freshQuote } from '../core/quote';
-import { tradingSession } from '../core/trading-session';
-import { capitalAvailable } from '../trading/capital';
+import type { TradePlan } from '../charting/trade-plan';
+import { dollars, type TradeSetup } from './trade-setup';
 import { money, number } from './hooks';
 import './trade-suggestion.css';
 
 interface Props {
-  session: Session;
-  chart: ChartConfig;
-  bars: readonly Candle[] | null;
-  riskPercent: number;
-  changeRisk: (percent: number) => void;
-  replaying: boolean;
+  setup: TradeSetup;
   busy: boolean;
   applied: boolean;
   apply: (plan: TradePlan) => void;
@@ -24,45 +12,8 @@ interface Props {
   notice: (message: string) => void;
 }
 
-const dollars = (price: number) => price < 1 ? '$' + price.toFixed(4) : money(price);
-
-export function TradeSuggestion({ session, chart, bars, riskPercent, changeRisk, replaying, busy, applied, apply, reset, notice }: Props) {
-  const [input, setInput] = useState(String(riskPercent));
-  const risk = Number(input);
-  const interval = INTERVALS.find(item => item.value === chart.timeframe)!;
-  const trend = useMemo(() => bars && analyzeTrend(bars), [bars]);
-
-  // Read the same account, reservations and execution quotes as the manual
-  // ticket. Recheck them at click time as quotes can change between renders.
-  function proposal(): { reason: string; plan?: undefined; blocked?: undefined; live?: undefined } |
-    { plan: TradePlan; blocked: string; live: boolean; reason?: undefined } {
-    if (!validRiskPercent(risk)) return { reason: 'Enter 0.01 to 100% with up to two decimals.' };
-    if (replaying) return { reason: 'Exit replay to analyze the live chart.' };
-    if (!trend) return { reason: 'Waiting for chart data.' };
-    if ('reason' in trend) return trend;
-    const { account, syncedAt, positions, orders, clock, error } = session.portfolio.model;
-    const { manual, hold, liveArmed } = session.trading.model;
-    const now = Date.now();
-    if (!account || !syncedAt || error || now - syncedAt > 30_000) return { reason: 'Waiting for current account balances.' };
-    const quote = session.market.quote(chart.symbol);
-    const age = now / 1000 - trend.time;
-    const recent = age >= -5 && age <= interval.seconds * 2;
-    const live = recent && session.market.ready() && tradingSession(clock, now) === 'regular'
-      && freshQuote(quote, now, 'limit') && freshQuote(quote, now, 'market');
-    const { availableCents } = capitalAvailable(account, manual);
-    const plan = sizeTrade(trend, { equity: account.equity, availableCents, riskPercent: risk,
-      shortingEnabled: account.shortingEnabled === true, quote: live ? quote : null });
-    if ('reason' in plan) return plan;
-    const blocked = !live ? 'Chart close preview. Filling requires regular hours, a current chart and live quotes.'
-      : account.tradingBlocked || hold ? 'Trading is currently blocked.'
-      : session.environment === 'live' && !liveArmed ? 'Enable live trading to fill the ticket.'
-      : positions.some(p => p.symbol === chart.symbol) ? 'For a new position only. Existing shares are excluded.'
-      : orders.some(o => o.symbol === chart.symbol && isWorkingOrder(o.status)) ? 'Resolve working orders before using this setup.'
-      : '';
-    return { plan, blocked, live };
-  }
-
-  const result = proposal();
+export function TradeSuggestion({ setup, busy, applied, apply, reset, notice }: Props) {
+  const { input, interval, trend, result, proposal } = setup;
   const { plan } = result;
   const fill = () => {
     const current = proposal();
@@ -79,10 +30,8 @@ export function TradeSuggestion({ session, chart, bars, riskPercent, changeRisk,
       <label>Equity risk
         <input aria-label="Equity risk percent" type="number" inputMode="decimal" min="0.01" max="100" step="0.01"
           value={input} onInput={event => {
-            const value = event.currentTarget.value;
-            setInput(value);
             if (applied) reset();
-            if (validRiskPercent(Number(value))) changeRisk(Number(value));
+            setup.editRisk(event.currentTarget.value);
           }} />%
       </label>
     </div>

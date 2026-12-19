@@ -6,6 +6,8 @@ import { candles, liveCandle, regularBar, exchangeCalendarBars } from '../charti
 import { INDICATORS, UP as up, DOWN as down, heikinAshi, indicatorLabel, plotColor } from '../charting/indicators';
 import type { Candle, IndicatorInstance } from '../charting/types';
 import { drawingColor } from '../charting/drawing-colors';
+import { SetupLayer } from '../charting/setup-plot';
+import type { TradeSetup } from './trade-setup';
 import { BandFill, DrawingLayer } from '../charting/primitives';
 import { INTERVALS, type ChartConfig, type Drawing, type DrawingTool } from '../charting/workspace';
 import { ViewRangeLink, indexAtTime, timeAtIndex } from '../charting/view-range';
@@ -23,14 +25,15 @@ export class ChartLink {
   subscribe(listener: CrosshairListener) { this.listeners.add(listener); return () => this.listeners.delete(listener); }
   move(source: string, time: number | null) { if(this.publishing) return; this.publishing=true; try { this.listeners.forEach(l=>l(source,time)); } finally {this.publishing=false;} }
 }
-type ChartRuntime = { chart: IChartApi; main: ISeriesApi<SeriesType>; data: SeriesData; baseline?: number; indicators: ISeriesApi<SeriesType>[]; studyKey?: string; studies: Map<string,{series:ISeriesApi<SeriesType>[];fills:BandFill[]}>; lines: IPriceLine[]; layer: DrawingLayer; compare?: ISeriesApi<'Line'>; compareSymbol?: string };
+type ChartRuntime = { chart: IChartApi; main: ISeriesApi<SeriesType>; data: SeriesData; baseline?: number; indicators: ISeriesApi<SeriesType>[]; studyKey?: string; studies: Map<string,{series:ISeriesApi<SeriesType>[];fills:BandFill[]}>; lines: IPriceLine[]; layer: DrawingLayer; setupLayer: SetupLayer; compare?: ISeriesApi<'Line'>; compareSymbol?: string };
 const timestamp=(time:number)=>time as UTCTimestamp;
 const timeLabel=new Intl.DateTimeFormat('en-US',{timeZone:'America/New_York',hour:'2-digit',minute:'2-digit',hour12:false});
 const dateLabel=new Intl.DateTimeFormat('en-US',{timeZone:'America/New_York',month:'short',day:'numeric'});
 const crosshairLabel=new Intl.DateTimeFormat('en-US',{timeZone:'America/New_York',month:'short',day:'numeric',hour:'2-digit',minute:'2-digit'});
 
-export function ChartPane({ session, config, active, maximized, tool, magnet, link, syncCrosshair, publishBars, change, activate, maximize, indicators, replayChanged, alert, notice, done, hidden=false, locked=false, hideStudies=false, hideOrders=false }: {
+export function ChartPane({ session, config, active, maximized, tool, magnet, link, syncCrosshair, publishBars, setup, change, activate, maximize, indicators, replayChanged, alert, notice, done, hidden=false, locked=false, hideStudies=false, hideOrders=false }: {
   publishBars: (bars: readonly Candle[] | null) => void;
+  setup?: Pick<TradeSetup, 'plot' | 'bars'>;
   done: () => void; hidden?: boolean; locked?: boolean; hideStudies?: boolean; hideOrders?: boolean;
   alert: (price:number) => void; notice: (message:string) => void;
   session: Session; config: ChartConfig; active: boolean; maximized: boolean; tool: DrawingTool; magnet: boolean; link: ChartLink; syncCrosshair: boolean;
@@ -122,8 +125,9 @@ export function ChartPane({ session, config, active, maximized, tool, magnet, li
     else if(config.type==='Baseline')main=chart.addSeries(BaselineSeries,{...common,baseValue:{type:'price',price:bars[0]?.close??0},topLineColor:up,bottomLineColor:down});
     else if(config.type==='Columns')main=chart.addSeries(HistogramSeries,{...common,color:blue});
     else main=chart.addSeries(LineSeries,{...common,color:blue,lineWidth:2,lineType:config.type==='Step line'?LineType.WithSteps:LineType.Simple,pointMarkersVisible:config.type==='Line with markers'});
+    const setupLayer=new SetupLayer();main.attachPrimitive(setupLayer);
     const layer=new DrawingLayer([],[]);main.attachPrimitive(layer);
-    runtime.current={chart,main,layer,data:new SeriesData(),indicators:[],studies:new Map(),lines:[]};
+    runtime.current={chart,main,layer,setupLayer,data:new SeriesData(),indicators:[],studies:new Map(),lines:[]};
     identity.current='';
     times.current=[];
     const detachView=link.views.attach(config.id,{
@@ -230,6 +234,11 @@ export function ChartPane({ session, config, active, maximized, tool, magnet, li
     if(position)r.lines.push(r.main.createPriceLine({price:position.avgEntryPrice,color:position.side==='long'?up:down,lineStyle:LineStyle.Dashed,lineWidth:1,axisLabelVisible:true,title:`${position.side.toUpperCase()} ${Math.abs(position.qty)}`}));
     for(const order of portfolio.orders.filter(o=>o.symbol===config.symbol&&!['filled','canceled','expired','rejected','replaced'].includes(o.status))){const price=order.limitPrice??order.stopPrice;if(price)r.lines.push(r.main.createPriceLine({price,color:'#ac5800',lineStyle:LineStyle.Dotted,lineWidth:1,axisLabelVisible:true,title:`${order.side.toUpperCase()} ${order.qty??''}`}));}
   },[portfolio.positions,portfolio.orders,replay,hideOrders,config.symbol,config.type]);
+  // Match the exact candle set that the panel analyzed. Pane activation and
+  // timeframe changes can otherwise briefly show the previous chart's levels.
+  const plot = active && !loading && !error && replay === null && loadedSource.current === source &&
+    setup?.bars === bars ? setup.plot : null;
+  useEffect(() => { runtime.current?.setupLayer.update(plot); }, [plot, config.type, session, config.id]);
   const selectedDrawing=selected&&config.drawings.find(d=>d.id===selected&&d.symbol===config.symbol);
   const last=hover??bars.at(-1), seconds=INTERVALS.find(t=>t.value===config.timeframe)!.seconds;
   const remaining=last?Math.ceil(last.time+seconds-now/1000):0;
@@ -251,6 +260,7 @@ export function ChartPane({ session, config, active, maximized, tool, magnet, li
           alert,notice,indicators,exportImage:saveImage,lastTime:bars.at(-1)?.time,length:times.current.length
         }));
       }}/>
+    {plot && <span class="sr-only" role="img" aria-label={`Proposed trade for ${config.symbol}. ${plot.entryLabel}. ${plot.stopLabel}.`}/>}
     {menu&&<PopupMenu menu={menu} close={()=>setMenu(undefined)}/>}
     {loading&&<div class="chart-overlay" role="status">Loading {config.symbol}…</div>}
     {error&&<div class="chart-error" role="alert">{error}</div>}

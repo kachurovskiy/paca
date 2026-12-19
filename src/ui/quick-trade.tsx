@@ -1,7 +1,7 @@
 import { useEffect, useLayoutEffect, useRef, useState } from 'preact/hooks';
 import type { Session } from '../app/session';
 import type { ChartConfig } from '../charting/workspace';
-import type { Candle } from '../charting/types';
+import type { TradeSetup } from './trade-setup';
 import type { TradePlan } from '../charting/trade-plan';
 import { TradeSuggestion } from './trade-suggestion';
 import type { Position } from '../core/types';
@@ -12,15 +12,15 @@ import { hasOrderConflict, stopsForFullClose } from '../trading/order-conflicts'
 import { money, number, useFeature } from './hooks';
 import { Pnl } from './controls';
 
-export function QuickTrade({session,chart,bars,riskPercent,changeRisk,replaying,notice,onCloseReady}:{
-  session:Session;chart:ChartConfig;bars:readonly Candle[]|null;riskPercent:number;changeRisk:(percent:number)=>void;
+export function QuickTrade({session,chart,setup,replaying,notice,onCloseReady}:{
+  session:Session;chart:ChartConfig;setup:TradeSetup;
   replaying:boolean;notice:(message:string)=>void;onCloseReady?:(close:(position:Position)=>Promise<void>)=>void;
 }){
   const {symbol}=chart;
   const [applied,setApplied]=useState<TradePlan>();
   const market=useFeature(session.market), portfolio=useFeature(session.portfolio),trading=useFeature(session.trading);
   const [quantity,setQuantity]=useState('1'),[type,setType]=useState<'market'|'limit'>('market'),[limit,setLimit]=useState(''),[duration,setDuration]=useState<'day'|'gtc'>('day'),[extended,setExtended]=useState(false);
-  const [stopEnabled,setStopEnabled]=useState(false),[stopPrice,setStopPrice]=useState(''),[now,setNow]=useState(Date.now());
+  const [stopEnabled,setStopEnabled]=useState(false),[stopPrice,setStopPrice]=useState('');
   const [busy,setBusy]=useState(false),[hotkeys,setHotkeys]=useState(false),[last,setLast]=useState('');const sending=useRef(false);
   const quote=market.quotes[symbol],position=portfolio.positions.find(p=>p.symbol===symbol);
   // Copy a reviewed limit and stop once. Live analysis must never edit a ticket.
@@ -46,9 +46,8 @@ export function QuickTrade({session,chart,bars,riskPercent,changeRisk,replaying,
   const entryWorking=hasOrderConflict({symbol,type,intent:position?.side==='short'?'open_short':'open_long',side:position?.side==='short'?'sell':'buy'},position,portfolio.orders,quote?.price);
   const protectedClose=!!stopsForFullClose(symbol,position,portfolio.orders)?.length;
   const disabled=busy||!allowed||!session.market.ready()||!!trading.hold||replaying;
-  const regular=tradingSession(portfolio.clock,now)==='regular',entryDisabled=disabled||entryWorking||stopEnabled&&(!regular||extended);
+  const regular=tradingSession(portfolio.clock,setup.now)==='regular',entryDisabled=disabled||entryWorking||stopEnabled&&(!regular||extended);
   useLayoutEffect(()=>{setLimit('');setStopEnabled(false);setStopPrice('');setLast('');},[symbol]);
-  useEffect(()=>{const timer=setInterval(()=>setNow(Date.now()),1000);return()=>clearInterval(timer);},[]);
   const send=async(intent:NonNullable<ManualOrder['intent']>,closing?:Position,fraction=1)=>{
     if(sending.current)return;
     if(replaying){notice('Exit replay before trading.');return;}
@@ -76,8 +75,7 @@ export function QuickTrade({session,chart,bars,riskPercent,changeRisk,replaying,
   };addEventListener('keydown',key);return()=>removeEventListener('keydown',key);},[hotkeys,disabled,position,symbol,quantity,type,limit,duration,extended,stopEnabled,stopPrice,planSide]);
   return <section class="quick-trade" aria-label="Quick trade"><div class="section-heading"><h2>Trade <strong>{symbol}</strong></h2><span class={`mode-badge ${session.environment}`}>{session.environment}</span></div>
     <div class="quote-spread"><div><small>Bid</small><strong class="negative">{money(quote?.bid)}</strong></div><span>{quote?.ask!=null&&quote.bid!=null?`Spread ${(quote.ask-quote.bid).toFixed(2)}`:'Quote unavailable'}</span><div><small>Ask</small><strong class="positive">{money(quote?.ask)}</strong></div></div>
-    <TradeSuggestion session={session} chart={chart} bars={bars} riskPercent={riskPercent} changeRisk={changeRisk}
-      replaying={replaying} busy={busy} applied={!!applied} apply={applyPlan} reset={resetPlan} notice={notice}/>
+    <TradeSuggestion setup={setup} busy={busy} applied={!!applied} apply={applyPlan} reset={resetPlan} notice={notice}/>
     <div class="trade-type"><button aria-pressed={type==='market'} onClick={()=>{setType('market');setExtended(false);}}>Market</button><button aria-pressed={type==='limit'} onClick={()=>setType('limit')}>Limit</button></div>
     <label>Shares<input aria-label="Order quantity" inputMode="numeric" type="number" min="1" max="100000" step="1" value={quantity} onInput={e=>setQuantity(e.currentTarget.value)}/></label>
     <div class="quantity-presets">{[1,10,100,500].map(q=><button onClick={()=>setQuantity(String(q))}>{q}</button>)}</div>

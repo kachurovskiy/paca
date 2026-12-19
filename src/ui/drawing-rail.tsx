@@ -27,7 +27,7 @@ const icons: Partial<Record<DrawingTool,IconName>> = {
 export const toolIcon = (t:DrawingTool):IconName => icons[t]??(stamps[t]?'smile':'pattern');
 
 export const initialControls = {
-  magnet:false, keep:false, locked:false, hideDrawings:false, hideStudies:false, hideOrders:false
+  magnet:false, keep:false, locked:false, hideDrawings:false, hideStudies:false, hideOrders:false, hideSetup:false
 };
 type Controls = typeof initialControls;
 interface Props {
@@ -62,7 +62,7 @@ export function DrawingRail({tool,select,controls,setControls,synced,sync,object
     <button class="rail-more" title={title} aria-label={title} aria-haspopup="menu" aria-expanded={menu?.title===title}
       onClick={e=>open(e.currentTarget,title,groups)}><Icon name="right" size={13}/></button>;
   const hide=(label:string,key:keyof Controls):MenuItem=>({label,checked:controls[key],run:()=>toggle(key)});
-  const all=controls.hideDrawings&&controls.hideStudies&&controls.hideOrders;
+  const all=controls.hideDrawings&&controls.hideStudies&&controls.hideOrders&&controls.hideSetup;
   return <div class="drawing-rail" role="toolbar" aria-label="Chart annotations" aria-orientation="vertical">
     {toolGroups.map(group=>{
       const primary=picked[group.name]??group.tools[0];
@@ -81,8 +81,8 @@ export function DrawingRail({tool,select,controls,setControls,synced,sync,object
     {button('Lock all drawings',controls.locked?'lock':'unlock',controls.locked,()=>toggle('locked'))}
     <div class="rail-group">
       {button('Hide drawings',controls.hideDrawings?'eyeOff':'eye',controls.hideDrawings,()=>toggle('hideDrawings'))}
-      {more('Hide options',[[hide('Hide drawings','hideDrawings'),hide('Hide indicators','hideStudies'),hide('Hide positions and orders','hideOrders')],
-        [{label:'Hide all',checked:all,run:()=>setControls({...controls,hideDrawings:!all,hideStudies:!all,hideOrders:!all})}]])}
+      {more('Hide options',[[hide('Hide drawings','hideDrawings'),hide('Hide indicators','hideStudies'),hide('Hide positions and orders','hideOrders'),hide('Hide trade setup','hideSetup')],
+        [{label:'Hide all',checked:all,run:()=>setControls({...controls,hideDrawings:!all,hideStudies:!all,hideOrders:!all,hideSetup:!all})}]])}
     </div>
     {button('Sync drawings in layout','sync',synced,sync)}
     <span class="rail-divider"/>
