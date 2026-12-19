@@ -1,3 +1,4 @@
+import { validSymbol } from '../core/stock';
 import type { OwnerSubscriptions, StatusCapability, StockFeed, StreamChannel, StreamHandlers, StreamStatus } from '../core/stream';
 import type { Credentials } from '../core/types';
 import { updatesTradePrice } from './trade-conditions';
@@ -10,7 +11,6 @@ const MAX_RECONNECTS = 5;
 const emptySubscription = (): Subscription => ({ trades: new Set(), quotes: new Set(), bars: new Set(), updatedBars: new Set(), statuses: new Set() });
 const isPrice = (value: unknown): value is number => typeof value === 'number' && Number.isFinite(value) && value > 0;
 const isTimestamp = (value: unknown): value is string => typeof value === 'string' && /^\d{4}-\d{2}-\d{2}T\d{2}:\d{2}:\d{2}(?:\.\d+)?(?:Z|[+-]\d{2}:\d{2})$/.test(value) && Number.isFinite(Date.parse(value));
-const validSymbol = (value: unknown): value is string => typeof value === 'string' && /^[A-Z][A-Z0-9.-]{0,14}$/.test(value);
 const validFeed = (value: unknown): value is StockFeed => ['sip', 'boats'].includes(String(value));
 
 function symbols(values: string[]): Set<string> {
@@ -64,14 +64,15 @@ export class AlpacaStream {
     this.retryCount = 0;
     this.ownerErrors.clear();
     this.closeSocket();
-    if (!this.desired.size) return;
+    if (!this.desired.size && !this.owners.size) return;
     this.active = true;
     this.openSocket();
   }
 
-  async connect(values: string[]): Promise<void> {
+  async connect(values?: string[]): Promise<void> {
     if (this.disposed) throw new Error('This stream is closed. Create a new connection.');
-    this.desired = symbols(values);
+    if (values) this.desired = symbols(values);
+    else if (!this.owners.size) throw new Error('Register subscriptions before connecting.');
     const ready = new Promise<void>((resolve, reject) => this.waiters.push({ resolve, reject }));
     if (!this.active) {
       this.active = true;
@@ -261,7 +262,8 @@ export class AlpacaStream {
         this.reconcileSubscriptions();
         return;
       }
-      if ((frame.code === 405 || frame.code === 410) && this.owners.size && this.authenticated) {
+      // Extra owners are optional only when a primary subscription remains.
+      if ((frame.code === 405 || frame.code === 410) && this.desired.size && this.owners.size && this.authenticated) {
         const message = this.clean(`${reason || 'Market subscriptions unavailable.'}${detail ? ` ${detail}` : ''}`);
         const owners = [...this.owners.keys()];
         this.owners.clear();

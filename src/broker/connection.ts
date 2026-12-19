@@ -21,7 +21,7 @@ export function createBroker(credentials: Credentials, feed: StockFeed = 'sip') 
     setOwnerSubscriptions: socket.setOwnerSubscriptions.bind(socket), removeOwner: socket.removeOwner.bind(socket) });
   return { activity, account, market, mutations, stream,
     routeFeed: socket.setFeed.bind(socket),
-    connect: (symbols: string[]) => socket.connect(symbols.length ? symbols : ['SPY']),
+    connect: () => socket.connect(),
     stopReads: () => { api.abortReads(); socket.dispose(); },
     dispose: () => api.dispose() };
 }

@@ -1,3 +1,4 @@
+import { validSymbol } from '../core/stock';
 import type { MarketReads } from '../broker/reads';
 import type { Bar, Timeframe } from '../core/types';
 import type { StockFeed } from '../core/stream';
@@ -14,7 +15,7 @@ const time = (bar: Bar) => Date.parse(bar.t);
 const same = (a: Bar, b: Bar) => a.o === b.o && a.h === b.h && a.l === b.l && a.c === b.c && a.v === b.v;
 const normalized = (ticker: string) => {
   const symbol = ticker.trim().toUpperCase();
-  if (!/^[A-Z][A-Z0-9.-]{0,14}$/.test(symbol)) throw new Error('Invalid chart history request.');
+  if (!validSymbol(symbol)) throw new Error('Invalid chart history request.');
   return symbol;
 };
 

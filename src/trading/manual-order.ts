@@ -1,3 +1,4 @@
+import { stockPosition } from '../core/stock';
 import { automaticLimitPrice } from '../core/auto-order';
 import { executionRulesError, stopLossDistanceError } from '../core/orders';
 import type { ExecutionQuote } from '../core/quote';
@@ -65,6 +66,7 @@ export function previewManual(draft: ManualOrder, account: Account | null, posit
         : stopLossDistanceError(draft.side, draft.stopLossPrice!, currentPrice)
     : null;
   const error = !account || availableCapital === null ? 'Account balances are unavailable.'
+    : position && !stockPosition(position) ? 'Only US stock and ETF positions can be traded here.'
     : !['open_long', 'open_short', 'close'].includes(intent) ? 'Choose an opening or closing action.'
     : closing && draft.stopLossPrice !== undefined ? 'Attach a stop loss to an opening order only.'
     : closing && (!positionQty || draft.side !== (positionQty > 0 ? 'sell' : 'buy') || quantity > Math.abs(positionQty)) ? 'Insufficient confirmed inventory to close; refresh the position.'

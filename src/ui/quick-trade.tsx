@@ -1,3 +1,4 @@
+import { stockPosition } from '../core/stock';
 import { useEffect, useLayoutEffect, useRef, useState } from 'preact/hooks';
 import type { Session } from '../app/session';
 import type { ChartConfig } from '../charting/workspace';
@@ -45,7 +46,7 @@ export function QuickTrade({session,chart,setup,replaying,notice,onCloseReady}:{
   const working=portfolio.orders.some(o=>o.symbol===symbol&&isWorkingOrder(o.status));
   const entryWorking=hasOrderConflict({symbol,type,intent:position?.side==='short'?'open_short':'open_long',side:position?.side==='short'?'sell':'buy'},position,portfolio.orders,quote?.price);
   const protectedClose=!!stopsForFullClose(symbol,position,portfolio.orders)?.length;
-  const disabled=busy||!allowed||!session.market.ready()||!!trading.hold||replaying;
+  const disabled=busy||!!position&&!stockPosition(position)||!allowed||!session.market.ready()||!!trading.hold||replaying;
   const regular=tradingSession(portfolio.clock,setup.now)==='regular',entryDisabled=disabled||entryWorking||stopEnabled&&(!regular||extended);
   useLayoutEffect(()=>{setLimit('');setStopEnabled(false);setStopPrice('');setLast('');},[symbol]);
   const send=async(intent:NonNullable<ManualOrder['intent']>,closing?:Position,fraction=1)=>{

@@ -1,3 +1,4 @@
+import { validSymbol } from '../core/stock';
 import { CHART_LOOKBACK, CHART_PAGE_BARS } from '../core/bar-history';
 import { isOvernightTime } from '../core/trading-session';
 import { executionRulesError } from '../core/orders';
@@ -28,7 +29,7 @@ const identifier = (value: unknown): string | null => typeof value === 'string' 
 
 function symbol(value: string): string {
   const normalized = value.trim().toUpperCase();
-  if (!/^[A-Z][A-Z0-9.-]{0,14}$/.test(normalized)) throw new Error('Enter a valid US stock or ETF ticker.');
+  if (!validSymbol(normalized)) throw new Error('Enter a valid US stock or ETF ticker.');
   return normalized;
 }
 
@@ -155,6 +156,7 @@ export class AlpacaApi {
         throw new Error('Alpaca returned incomplete position data. Trading is paused until holdings are available.');
       }
       return {
+        ...(item.asset_class != null ? {assetClass: string(item.asset_class)} : {}),
         symbol: string(item.symbol), qty: Number(item.qty), avgEntryPrice: Number(item.avg_entry_price), currentPrice: nullableNumeric(item.current_price),
         marketValue: nullableNumeric(item.market_value), unrealizedPl: nullableNumeric(item.unrealized_pl), unrealizedPlpc: nullableNumeric(item.unrealized_plpc),
         side: item.side === 'short' ? 'short' : 'long',

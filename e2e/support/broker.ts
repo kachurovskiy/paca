@@ -170,6 +170,9 @@ export class BrokerFixture {
     await page.getByRole('group', { name: 'Environment' }).getByRole('button', { name: environment === 'live' ? 'Live' : 'Paper', exact: true }).click();
     await page.getByRole('button', { name: 'Connect account', exact: true }).last().click();
   }
+  subscribed(page: Page, channel: string) {
+    return [...(this.sockets.get(page)?.subscriptions[channel] ?? [])].sort();
+  }
   quote(page: Page) {
     const connection = this.sockets.get(page); if (!connection) return;
     const iso = this.quoteTimestamp ?? new Date(this.now).toISOString();

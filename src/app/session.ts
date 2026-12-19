@@ -1,3 +1,4 @@
+import { stockPosition } from '../core/stock';
 import { createBroker } from '../broker/connection';
 import { openDatabase, type Database } from '../core/database';
 import type { Credentials } from '../core/types';
@@ -41,7 +42,8 @@ export class Session {
       const portfolio = new Portfolio(broker.account, broker.market, trading, new HistoryStore(db, scope));
       session = new Session(credentials.environment, account.id, market, portfolio, trading, broker, db);
       await trading.initialize(); active();
-      await broker.connect(symbols); active(); session.watch(symbols);
+      session.watch(symbols.length ? symbols : ['SPY']);
+      await broker.connect(); active();
       await portfolio.refresh(); active();
       return session;
     } catch (error) {
@@ -52,7 +54,7 @@ export class Session {
   }
   watch(symbols: string[]): void {
     if (this.disposed) return; this.watched = symbols;
-    this.market.watch([...symbols, ...this.portfolio.model.positions.map(position => position.symbol)]);
+    this.market.watch([...symbols, ...this.portfolio.model.positions.filter(stockPosition).map(position => position.symbol)]);
   }
   async dispose(): Promise<void> {
     if (this.disposed) return; this.disposed = true;

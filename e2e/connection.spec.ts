@@ -113,3 +113,36 @@ test('legacy plaintext credentials are ignored by the new vault', async ({ page 
   await page.getByRole('button', { name: 'Cancel', exact: true }).click();
   await broker.connected(page); expect(broker.errors).toEqual([]);
 });
+
+test('account holdings outside the stock feed stay visible without breaking charts or subscriptions', async ({page}) => {
+  const broker = new BrokerFixture();
+  const holding = {qty:'1',side:'long',avg_entry_price:'100',current_price:'101',market_value:'101',unrealized_pl:'1',unrealized_plpc:'.01'};
+  broker.positions = [
+    {...holding, symbol:'SPY261218C00600000', asset_class:'us_option'},
+    {...holding, symbol:'BTCUSD', asset_class:'crypto'},
+    {...holding, symbol:'MSFT', asset_class:'us_equity'},
+  ];
+  await broker.install(page);
+  await broker.connected(page);
+  await expect(page.locator('.dock-table')).toContainText('SPY261218C00600000');
+  await expect.poll(() => broker.subscribed(page,'trades')).toContain('MSFT');
+  for (const symbol of ['SPY261218C00600000','BTCUSD']) {
+    const row = page.locator('.dock-table tr').filter({hasText:symbol});
+    await expect(row.getByRole('button',{name:'Close',exact:true})).toBeDisabled();
+    expect(broker.subscribed(page,'trades')).not.toContain(symbol);
+    expect(broker.requests.some(url => url.searchParams.get('symbols')?.includes(symbol))).toBe(false);
+  }
+  expect(broker.errors).toEqual([]);expect(broker.writes).toEqual([]);
+});
+
+test('removing a startup ticker releases every unused stock subscription', async ({page}) => {
+  const broker = new BrokerFixture();
+  await broker.install(page);
+  await broker.connected(page);
+  await page.getByRole('button',{name:'1 chart',exact:true}).click();
+  await page.getByRole('button',{name:'Remove QQQ from watchlist'}).click();
+  await expect.poll(() => broker.subscribed(page, 'trades'),{timeout:3000}).toEqual(['SPY']);
+  expect(broker.subscribed(page, 'quotes')).toEqual(['SPY']);
+  expect(broker.subscribed(page, 'bars')).toEqual([]);
+  expect(broker.errors).toEqual([]);expect(broker.writes).toEqual([]);
+});

@@ -1,3 +1,4 @@
+import { validSymbol } from '../core/stock';
 import { horizons, type Horizon } from './projection';
 import { positionLevels, validPosition } from './position-drawing';
 import { DRAWING_TOOLS, positionTool, validPointCount, type DrawingTool } from './tools';
@@ -92,7 +93,7 @@ export interface Drawing { id: string; symbol: string; tool: DrawingTool; points
 export interface PriceAlert { id: string; symbol: string; price: number; direction: 'crossing' | 'up' | 'down'; triggeredAt?: string; createdAt: string }
 export interface ChartConfig { id: string; projection?: Horizon; symbol: string; timeframe: Timeframe; type: ChartType; scale: 'normal' | 'log' | 'percent' | 'indexed'; inverted?: boolean; extended: boolean; indicators: IndicatorInstance[]; drawings: Drawing[]; compare: string }
 export interface Workspace { version: 1; riskPercent: number; count: number; active: string; syncDrawings: boolean; syncSymbol: boolean; syncTimeframe: boolean; syncCrosshair: boolean; syncViewRange: boolean; charts: ChartConfig[]; alerts: PriceAlert[]; splits: Record<string,{columns:number[];rows:number[]}> }
-export const validSymbol = (symbol: string) => /^[A-Z][A-Z0-9.-]{0,14}$/.test(symbol);
+export { validSymbol } from '../core/stock';
 export const newIndicator = (type: string): IndicatorInstance => ({ id: crypto.randomUUID(), type, params: defaultParams(type) });
 export function initialWorkspace(symbols: string[]): Workspace {
   const defaults = [...new Set([...symbols, 'SPY', 'QQQ', 'NVDA', 'AAPL', 'TSLA', 'AMD'])];
@@ -118,16 +119,16 @@ export function readWorkspace(vault: Pick<Vault, 'get'>, symbols: string[]): Wor
       const colors = record(item.colors) ? Object.fromEntries(Object.entries(item.colors).filter(([,v]) => typeof v === 'string' && /^#[0-9a-f]{6}$/i.test(v))) as Record<string,string> : {};
       indicators.push({ id: typeof item.id === 'string' ? item.id : crypto.randomUUID(), type: item.type, params: params as ParameterValues, hidden: item.hidden === true, colors });
     }
-    const drawings: Drawing[] = Array.isArray(s.drawings) ? s.drawings.filter((d): d is Drawing => record(d) && typeof d.id === 'string' && typeof d.symbol === 'string' && validSymbol(d.symbol)
+    const drawings: Drawing[] = Array.isArray(s.drawings) ? s.drawings.filter((d): d is Drawing => record(d) && typeof d.id === 'string' && validSymbol(d.symbol)
       && drawingTool(d.tool) && Array.isArray(d.points) && validPointCount(d.tool,d.points.length) && d.points.every(point) && typeof d.color === 'string' && /^#[0-9a-f]{6}$/i.test(d.color)
       && (!positionTool(d.tool) || d.points.length===2 || (d.points[1].time===d.points[2].time && validPosition(d.tool,positionLevels(d.tool,d.points))))
       && (d.text === undefined || typeof d.text === 'string' && d.text.length <= 200)) : [];
-    return { ...chart, symbol: typeof s.symbol === 'string' && validSymbol(s.symbol) ? s.symbol : chart.symbol,
+    return { ...chart, symbol: validSymbol(s.symbol) ? s.symbol : chart.symbol,
       timeframe: INTERVALS.some(t => t.value === s.timeframe) ? s.timeframe as Timeframe : chart.timeframe,
       projection: typeof s.projection === 'string' && Object.hasOwn(horizons, s.projection) ? s.projection as Horizon : undefined,
       type: CHART_TYPES.includes(s.type as ChartType) ? s.type as ChartType : chart.type,
       inverted: s.inverted === true, scale: ['normal','log','percent','indexed'].includes(String(s.scale)) ? s.scale as ChartConfig['scale'] : 'normal' as const,
-      extended: s.extended !== false, compare: typeof s.compare === 'string' && validSymbol(s.compare) ? s.compare : '', indicators, drawings };
+      extended: s.extended !== false, compare: validSymbol(s.compare) ? s.compare : '', indicators, drawings };
   });
   const alerts: PriceAlert[] = Array.isArray(saved.alerts) ? saved.alerts.filter((a): a is PriceAlert => record(a) && typeof a.id === 'string' && typeof a.symbol === 'string' && validSymbol(a.symbol)
     && typeof a.price === 'number' && Number.isFinite(a.price) && a.price > 0 && ['crossing','up','down'].includes(String(a.direction)) && typeof a.createdAt === 'string'

@@ -1,3 +1,4 @@
+import { validSymbol } from '../core/stock';
 import type { Database } from '../core/database';
 import { EXECUTION_CONTRACT, recordKey, type CommandEvidence, type ExecutionStorage, type ManualCommand } from './records';
 import { validateQuantity } from '../core/precision';
@@ -35,7 +36,7 @@ function validateCommand(value: unknown): asserts value is CommandEvidence {
   else {
     check(action.kind === 'submit');
     const request = row(action.request);
-    check(typeof request.symbol === 'string' && /^[A-Z][A-Z0-9.-]{0,14}$/.test(request.symbol));
+    check(validSymbol(request.symbol));
     check(typeof request.qty === 'number' && Number.isFinite(request.qty) && request.qty > 0);
     validateQuantity(request.qty);
     check(['buy', 'sell'].includes(String(request.side)) && ['market', 'limit', 'stop'].includes(String(request.type)));

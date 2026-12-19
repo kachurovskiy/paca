@@ -37,7 +37,8 @@ export class Market {
         this.authenticated = status === 'ready';
         // Subscription changes keep the authenticated feed and existing observations.
         // Readiness still waits for acknowledgement, and quote/cache ages still expire.
-        if (!this.authenticated && status !== 'subscribing') { this.generation++; this.facts.clear();  }
+        if (!this.authenticated && status !== 'subscribing') this.facts.clear();
+        if (status === 'error' || status === 'disconnected') this.generation++;
         this.model = { ...this.model, status, error: ['error', 'disconnected'].includes(status) ? error : '' }; this.publish();
       },
       onTrade: trade => {

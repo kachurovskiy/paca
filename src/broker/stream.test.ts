@@ -93,6 +93,21 @@ describe('AlpacaStream', () => {
     expect(sockets()).toHaveLength(0);
   });
 
+  it('keeps owner-only stock subscriptions required across rejections and feed changes', async () => {
+    const stream = make();
+    stream.setOwnerSubscriptions('market', {trades:['SPY'], quotes:['SPY']});
+    const pending = stream.connect();
+    authenticate();
+    expect(latestSocket().sent.at(-1)).toEqual({action:'subscribe', trades:['SPY'], quotes:['SPY']});
+    latestSocket().receive([{T:'subscription', trades:['SPY'], quotes:['SPY'], bars:[]}]);
+    await pending;
+    stream.setFeed('boats');
+    authenticate();
+    expect(latestSocket().sent.at(-1)).toEqual({action:'subscribe', trades:['SPY'], quotes:['SPY']});
+    latestSocket().receive([{T:'error',code:405,msg:'too many symbols'}]);
+    expect(handlers.onStatus).toHaveBeenLastCalledWith('error', expect.stringContaining('Reduce the watchlist'));
+  });
+
   it('uses the overnight API version for BOATS', async () => {
     const stream = make('boats');
     await ready(stream);
