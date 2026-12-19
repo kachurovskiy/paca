@@ -35,7 +35,9 @@ interface State { projection?: Projection; past?: PastProjection[]; history?: Ca
 
 export function useProjection(session: Session, config: ChartConfig, bars: Candle[], ready: boolean, replaying: boolean, anchor?: number): State {
   const horizon = horizonFor(config);
-  const options = useMemo(() => projectionOptions(config.timeframe, horizon ?? 'auto'), [config.timeframe, horizon]);
+  const adjustVolatility = config.projectionPreferences?.[config.symbol]?.adjustVolatility !== false;
+  const options = useMemo(() => projectionOptions(config.timeframe, horizon ?? 'auto', adjustVolatility),
+    [config.timeframe, horizon, adjustVolatility]);
   const {cadence, steps} = options[0];
   const intraday = cadence === 'daily' && config.timeframe !== '1Day';
   const segment = useMemo(() => horizon && ready && !replaying
@@ -107,7 +109,7 @@ export function ProjectionLegend({state, remove, anchor, intraday, picking, pick
   const {projection: p, message, past} = state;
   const [panel, setPanel] = useState<'summary' | 'skill' | 'past'>();
   const steps = p ? p.points.length - 1 : 0;
-  const score = useProjectionSkill(state.history, steps);
+  const score = useProjectionSkill(state.history, steps, preferences.adjustVolatility !== false);
   const showingPast = preferences.showPast !== false;
   const visibilityLabel = showingPast ? 'Hide past projections' : 'Show past projections';
   const expanded = panel === 'summary' || (panel === 'skill' && !!p) || (panel === 'past' && !!past?.length);
@@ -166,6 +168,16 @@ export function ProjectionLegend({state, remove, anchor, intraday, picking, pick
           <p>{dateLabel.format(end.time*1000)} · {steps} {p.cadence} {steps === 1 ? 'step' : 'steps'}</p>
           {past?.length === 0 && <p>No six-month starts with enough history. Load earlier candles to check further back.</p>}
           <p>Median <b>{projectedPrice(p, end.median)}</b><br/>Middle 50% <b>{money(end.low)} – {money(end.high)}</b></p>
+          <div class="projection-volatility">
+            <label class="checkbox"><input type="checkbox" checked={p.adjustVolatility}
+              onChange={event => updatePreferences({adjustVolatility:event.currentTarget.checked})}/>Adjust for volatility</label>
+            <span title="Root mean square of the last 20 close-to-close log returns at the forecast start">
+              {(100 * p.moveRms).toFixed(2)}% {p.cadence} RMS
+            </span>
+            <small>{p.adjustVolatility
+              ? 'Each historical move scales by ⅓× to 3× based on volatility over the 20 bars before the forecast and before that move.'
+              : 'Uses historical percentage changes at their original size.'} The median can be smoother than individual paths.</small>
+          </div>
         </>}
         <HistoricalSkill score={score} steps={steps} cadence={p.cadence} intraday={intraday}/>
         {panel === 'summary' && <>

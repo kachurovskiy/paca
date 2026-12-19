@@ -117,9 +117,12 @@ test('hiding past paths keeps the live projection, comparisons and skill and fol
   await expect(chart.getByRole('region',{name:'Past projections'})).toContainText('Mar 17, 2026');
   await chart.getByRole('button',{name:'Close projection details'}).click();
   expect(requests()).toEqual({daily:1,calendars:1});
+  const adjust = chart.getByRole('checkbox',{name:'Adjust for volatility'});
+  await legend.click(); await adjust.uncheck(); await legend.click();
   const ticker = page.getByLabel('Chart ticker',{exact:true});
   await ticker.fill('MSTR'); await ticker.press('Enter');
   await expect(hide).toBeVisible();
+  await legend.click(); await expect(adjust).toBeChecked(); await legend.click();
   await ticker.fill('SPY'); await ticker.press('Enter');
   await expect(show).toBeVisible();
   const salt = await page.evaluate(() => JSON.parse(localStorage.getItem('paca.vault.1')!).salt);
@@ -127,9 +130,10 @@ test('hiding past paths keeps the live projection, comparisons and skill and fol
   await expect.poll(async () => {
     const saved = await page.evaluate(() => localStorage.getItem('paca.vault.1.workspace'));
     return saved && (await cipher.open(JSON.parse(saved),'paca.vault.1.workspace') as Workspace).charts[0];
-  }).toMatchObject({symbol:'SPY', projectionPreferences:{SPY:{showPast:false}}});
+  }).toMatchObject({symbol:'SPY', projectionPreferences:{SPY:{showPast:false, adjustVolatility:false}}});
   await page.reload(); await unlock(page); await broker.ready(page);
   await expect(show).toBeVisible();
+  await legend.click(); await expect(adjust).not.toBeChecked(); await legend.click();
   await show.click();
   await expect(hide).toBeVisible();
   expect(broker.errors).toEqual([]); expect(broker.writes).toEqual([]);
@@ -353,12 +357,25 @@ test('historical intraday projections align daily closes to existing candles and
 });
 
 test('historical skill compares held-out forecasts to no change and updates with the horizon', async ({page},info) => {
-  const {broker, chart, toggle, horizon, requests} = await chartWithHistory(page, true);
+  const {broker, chart, toggle, horizon, legend, requests} = await chartWithHistory(page, true);
   await page.getByRole('button',{name:'1 chart',exact:true}).click();
   await toggle.click();
   const badge = chart.getByTitle('Historical skill versus no price change');
   const results = chart.getByRole('region',{name:'Historical forecast performance'});
+  await expect(badge).toHaveText('Skill -10.3%');
+  await legend.click();
+  const adjust = chart.getByRole('checkbox',{name:'Adjust for volatility'});
+  await expect(adjust).toBeChecked();
+  await chart.screenshot({path:info.outputPath('projection-volatility.png')});
+  const scaled = await legend.innerText();
+  await adjust.uncheck();
+  await expect(legend).not.toHaveText(scaled);
   await expect(badge).toHaveText('Skill -12.8%');
+  await expect(results).toContainText('12.8% more error');
+  await adjust.check();
+  await expect(legend).toHaveText(scaled);
+  await expect(badge).toHaveText('Skill -10.3%');
+  await adjust.uncheck();
   await horizon.selectOption('1M');
   await expect(badge).toHaveText('Skill +6.4%');
   await badge.click();

@@ -3,9 +3,9 @@ import { useProjectionChecks, useProjectionHistory } from './projection-history'
 import { maxTrials, minTrials, projectionSkill, projectionTrials, type Cadence, type ProjectionSkill } from '../charting/projection';
 import type { Candle } from '../charting/types';
 
-export function useProjectionSkill(history: Candle[] | undefined, steps: number) {
+export function useProjectionSkill(history: Candle[] | undefined, steps: number, adjustVolatility: boolean) {
   const completed = useProjectionHistory(history);
-  const run = useMemo(() => completed && projectionTrials(completed, steps), [completed, steps]);
+  const run = useMemo(() => completed && projectionTrials(completed, steps, adjustVolatility), [completed, steps, adjustVolatility]);
   const trials = useProjectionChecks(run);
   return useMemo(() => trials && projectionSkill(trials), [trials]);
 }

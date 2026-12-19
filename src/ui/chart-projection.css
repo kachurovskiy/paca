@@ -31,6 +31,9 @@
 .projection-details .icon-button {position:absolute;top:4px;right:4px}
 .projection-details p {margin:8px 0}
 .projection-details summary {cursor:pointer;color:var(--accent-text)}
+.projection-volatility {display:flex;flex-wrap:wrap;align-items:center;justify-content:space-between;gap:4px 8px;font-size:.75rem}
+.projection-volatility .checkbox {font-size:inherit;color:var(--text);font-weight:600}
+.projection-volatility small {flex-basis:100%;font-size:.73rem}
 @media(max-width:1400px){.projection-control button span{display:none}}
 @media(max-width:1260px){.workspace-toolbar:has(.projection-control select){overflow-x:auto;scrollbar-width:none}.workspace-toolbar:has(.projection-control select)>*{flex-shrink:0}}
 

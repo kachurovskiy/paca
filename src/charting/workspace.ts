@@ -91,7 +91,7 @@ export type ChartType = typeof CHART_TYPES[number];
 export type { ChartPoint } from './types';
 export interface Drawing { id: string; symbol: string; tool: DrawingTool; points: ChartPoint[]; color: string; text?: string }
 export interface PriceAlert { id: string; symbol: string; price: number; direction: 'crossing' | 'up' | 'down'; triggeredAt?: string; createdAt: string }
-export interface ProjectionPreferences { showPast?: boolean }
+export interface ProjectionPreferences { showPast?: boolean; adjustVolatility?: boolean }
 export interface ChartConfig { id: string; projection?: HorizonSetting; projectionPreferences?: Record<string, ProjectionPreferences>; symbol: string; timeframe: Timeframe; type: ChartType; scale: 'normal' | 'log' | 'percent' | 'indexed'; inverted?: boolean; extended: boolean; indicators: IndicatorInstance[]; drawings: Drawing[]; compare: string }
 export interface Workspace { version: 1; riskPercent: number; count: number; active: string; syncDrawings: boolean; syncSymbol: boolean; syncTimeframe: boolean; syncCrosshair: boolean; syncViewRange: boolean; charts: ChartConfig[]; alerts: PriceAlert[]; splits: Record<string,{columns:number[];rows:number[]}> }
 export { validSymbol } from '../core/stock';
@@ -110,7 +110,9 @@ function projectionPreferences(source: unknown): Record<string, ProjectionPrefer
   const settings: Record<string, ProjectionPreferences> = {};
   for (const [symbol, entry] of Object.entries(source)) {
     if (!validSymbol(symbol) || !record(entry)) continue;
-    if (entry.showPast === false) settings[symbol] = {showPast:false};
+    if (entry.showPast === false || entry.adjustVolatility === false) {
+      settings[symbol] = {showPast:entry.showPast !== false, adjustVolatility:entry.adjustVolatility !== false};
+    }
   }
   return settings;
 }

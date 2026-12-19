@@ -30,7 +30,12 @@ it('steps back six calendar months, clamps month ends and uses only prices known
   expect(p.horizon).toBe('6M');
   expect(p.comparison.actual).toHaveLength(126);
   const known = daily.filter(b => b.time <= p.anchor);
-  expect(p.points).toEqual(projectPrices(known, p.comparison.actual.map(b => b.time))!.points);
+  const times = p.comparison.actual.map(b => b.time);
+  expect(p.points).toEqual(projectPrices(known, times)!.points);
+  const raw = pastProjections(daily, '2026-08-31', projectionOptions('1Day', 'auto', false)).next().value!;
+  expect(raw.samples).toEqual(p.samples);
+  expect(raw.points).toEqual(projectPrices(known, times, false)!.points);
+  expect(raw.points).not.toEqual(p.points);
   const changed = daily.map(b => b.time > p.anchor ? {...b, close: b.close * 2} : b);
   const revised = pastProjections(changed, '2026-08-31', options).next().value!;
   expect(revised.points).toEqual(p.points);

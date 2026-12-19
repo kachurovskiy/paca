@@ -17,10 +17,10 @@ export function projectionSpec(timeframe: Timeframe, horizon: Horizon) {
   return { cadence, steps };
 }
 
-export function projectionOptions(timeframe: Timeframe, setting: HorizonSetting) {
+export function projectionOptions(timeframe: Timeframe, setting: HorizonSetting, adjustVolatility = true) {
   const choices: Horizon[] = setting === 'auto' ? ['6M', '3M', '1M', '5D'] : [setting];
   return choices.filter(id => id !== '5D' || timeframe !== '1Month')
-    .map(horizon => ({horizon, ...projectionSpec(timeframe, horizon)}));
+    .map(horizon => ({horizon, adjustVolatility, ...projectionSpec(timeframe, horizon)}));
 }
 
 export function projectionDates(date: string, cadence: Cadence, steps: number, sessions: readonly string[]) {
@@ -50,6 +50,8 @@ export interface ProjectedPrice { low: number; median: number; high: number }
 export interface ProjectionPoint extends ProjectedPrice { time: number }
 export interface Projection {
   horizon: Horizon;
+  adjustVolatility: boolean;
+  moveRms: number;
   steps: number;
   anchor: number;
   cadence: Cadence;
@@ -109,11 +111,13 @@ function volatility(log: number[], end: number) {
   return Math.sqrt(total / moves);
 }
 
-export function patternEnds(bars: readonly Candle[], steps: number) {
-  if (!Number.isInteger(steps) || steps < 1 || bars.length < requiredBars(steps)) return [];
+interface Patterns { log: number[]; current: number; ends: number[] }
+
+function matchPatterns(bars: readonly Candle[], steps: number): Patterns | undefined {
+  if (!Number.isInteger(steps) || steps < 1 || bars.length < requiredBars(steps)) return;
   const log = bars.map(b => Math.log(b.close));
   const last = bars.length - 1, current = volatility(log, last);
-  if (!(current > 0) || !log.every(Number.isFinite)) return [];
+  if (!(current > 0) || !log.every(Number.isFinite)) return;
   const candidates: { end: number; score: number }[] = [];
   const span = moves + 1 + steps;
   // Keep the entire forward path before the reference window. Only values
@@ -134,7 +138,11 @@ export function patternEnds(bars: readonly Candle[], steps: number) {
     if (ends.every(other => Math.abs(end - other) >= span)) ends.push(end);
     if (ends.length === sampleLimit) break;
   }
-  return ends;
+  return {log, current, ends};
+}
+
+export function patternEnds(bars: readonly Candle[], steps: number) {
+  return matchPatterns(bars, steps)?.ends ?? [];
 }
 
 function percentile(sorted: number[], fraction: number) {
@@ -143,35 +151,47 @@ function percentile(sorted: number[], fraction: number) {
 }
 
 /** Rebase the realized returns after each selected pattern to the latest real close. */
-export function projectPrices(bars: readonly Candle[], times: readonly number[]) {
-  return pricesFromPatterns(bars, times, patternEnds(bars, times.length));
+export function projectPrices(bars: readonly Candle[], times: readonly number[], adjustVolatility = true) {
+  const match = matchPatterns(bars, times.length);
+  return match ? pricesFromPatterns(bars, times, match, adjustVolatility) : null;
 }
 
-function pricesFromPatterns(bars: readonly Candle[], times: readonly number[], ends: number[]) {
+function pricesFromPatterns(bars: readonly Candle[], times: readonly number[], match: Patterns, adjustVolatility: boolean) {
+  const {ends, log, current} = match;
   if (ends.length < minimumSample) return null;
+  const cumulative = ends.map(() => 0);
   const last = bars.at(-1)!;
   const points: ProjectionPoint[] = [{ time: last.time, low: last.close, median: last.close, high: last.close }];
   for (const [i, time] of times.entries()) {
     if (!(time > points.at(-1)!.time)) return null;
-    const values = ends.map(end => last.close * (bars[end + i + 1].close / bars[end].close)).sort((a,b) => a - b);
+    const values = ends.map((end, path) => {
+      const prior = end + i;
+      if (!adjustVolatility) return last.close * (bars[prior + 1].close / bars[end].close);
+      // Normalize each historical move with the 20 moves BEFORE it. The target
+      // stays fixed at the forecast start, even in a historical comparison.
+      const past = volatility(log, prior);
+      const scale = past > 0 ? Math.max(1 / 3, Math.min(3, current / past)) : 1;
+      cumulative[path] += (log[prior + 1] - log[prior]) * scale;
+      return last.close * Math.exp(cumulative[path]);
+    }).sort((a,b) => a - b);
     if (!values.every(value => value > 0 && Number.isFinite(value))) return null;
     points.push({ time, low: percentile(values, .25), median: percentile(values, .5), high: percentile(values, .75) });
   }
-  return { points, anchor: last.time, samples: ends.map(end => bars[end].time) };
+  return { points, anchor: last.time, moveRms: current, samples: ends.map(end => bars[end].time) };
 }
 
 /** Choose the horizon from training data alone. Past overlays stop at the last observed close. */
 export function forecast(history: Candle[], options: ReturnType<typeof projectionOptions>, actual?: Candle[],
   extend?: (remaining: number) => ReturnType<typeof projectionDates>): Projection | undefined {
   for (const option of options) {
-    const ends = patternEnds(history, option.steps);
-    if (ends.length < minimumSample) continue;
+    const match = matchPatterns(history, option.steps);
+    if (!match || match.ends.length < minimumSample) continue;
     const observed = actual?.slice(0, option.steps);
     const remaining = option.steps - (observed?.length ?? 0);
     const future = remaining ? extend?.(remaining) : undefined;
     const times = [...(observed ?? []).map(b => b.time), ...(future?.times ?? [])];
     if (!times.length) return;
-    const result = pricesFromPatterns(history, times, ends);
+    const result = pricesFromPatterns(history, times, match, option.adjustVolatility);
     if (result) return {...result, ...option, estimated: future?.estimated ?? false,
       comparison: observed && compareProjection(result.points, observed)};
   }
@@ -194,7 +214,7 @@ export interface ProjectionTrial {
  * projection anchor and may be unfinished. Even the latest test ends before it.
  * Yield after each attempt so the UI can give control back to the chart.
  */
-export function* projectionTrials(history: readonly Candle[], steps: number): Generator<ProjectionTrial | null> {
+export function* projectionTrials(history: readonly Candle[], steps: number, adjustVolatility = true): Generator<ProjectionTrial | null> {
   if (!Number.isInteger(steps) || steps < 1) return;
   const last = history.length - 2;
   for (let n = 0; n < maxTrials; n++) {
@@ -202,7 +222,7 @@ export function* projectionTrials(history: readonly Candle[], steps: number): Ge
     if (start + 1 < requiredBars(steps)) break;
     const training = history.slice(0, start + 1);
     const times = history.slice(start + 1, end + 1).map(bar => bar.time);
-    const point = projectPrices(training, times)?.points[steps];
+    const point = projectPrices(training, times, adjustVolatility)?.points[steps];
     const base = history[start].close, close = history[end].close;
     if (!point || !Number.isFinite(close) || close <= 0) {
       yield null;
