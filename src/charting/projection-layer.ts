@@ -1,5 +1,6 @@
 import type { IPrimitivePaneView, ISeriesPrimitive, Logical, SeriesAttachedParameter, UTCTimestamp } from 'lightweight-charts';
 import type { CanvasRenderingTarget2D } from 'fancy-canvas';
+import type { PastProjection } from './past-projections';
 import type { Projection } from './projection';
 
 const violet = '#7043ca';
@@ -9,12 +10,14 @@ export class ProjectionLayer implements ISeriesPrimitive {
   private api?: SeriesAttachedParameter;
   private views: IPrimitivePaneView[] = [{ zOrder: () => 'normal', renderer: () => ({draw: target => this.draw(target)}) }];
   value?: Projection;
+  private past?: PastProjection[];
   paneViews() { return this.views; }
   attached(api: SeriesAttachedParameter) { this.api = api; }
   detached() { this.api = undefined; }
-  update(value?: Projection) {
-    if (this.value === value) return;
+  update(value?: Projection, past?: PastProjection[]) {
+    if (this.value === value && this.past === past) return;
     this.value = value;
+    this.past = past;
     this.api?.requestUpdate();
   }
 
@@ -25,27 +28,37 @@ export class ProjectionLayer implements ISeriesPrimitive {
     // Include both ends of every visible segment, even when it spans the viewport.
     const scale = api.chart.timeScale();
     let minValue = Infinity, maxValue = -Infinity;
-    let previous = scale.timeToIndex(value.anchor as UTCTimestamp);
-    if (previous == null || previous > to) return null;
-    for (let i = 1; i < value.points.length && previous <= to; i++) {
-      const a = value.points[i - 1], b = value.points[i];
-      const index = scale.timeToIndex(b.time as UTCTimestamp);
-      if (index == null) return null;
-      if (index >= from) {
-        minValue = Math.min(minValue, a.low, b.low);
-        maxValue = Math.max(maxValue, a.high, b.high);
+    for (const path of [value, ...(this.past ?? [])]) {
+      let previous = scale.timeToIndex(path.anchor as UTCTimestamp);
+      if (previous == null || previous > to) continue;
+      const end = scale.timeToIndex(path.points.at(-1)!.time as UTCTimestamp);
+      if (end == null || end < from) continue;
+      for (let i = 1; i < path.points.length && previous <= to; i++) {
+        const a = path.points[i - 1], b = path.points[i];
+        const index = scale.timeToIndex(b.time as UTCTimestamp);
+        if (index == null) break;
+        if (index >= from) {
+          minValue = Math.min(minValue, a.low, b.low);
+          maxValue = Math.max(maxValue, a.high, b.high);
+        }
+        previous = index;
       }
-      previous = index;
     }
     return Number.isFinite(minValue) ? {priceRange: {minValue, maxValue}} : null;
   }
 
   private draw(target: CanvasRenderingTarget2D) {
-    const {api, value} = this;
-    if (!api || !value) return;
+    if (!this.value || !this.api) return;
+    for (const path of this.past ?? []) this.drawPath(target, this.api, path, path.months);
+    this.drawPath(target, this.api, this.value);
+  }
+
+  private drawPath(target: CanvasRenderingTarget2D, api: SeriesAttachedParameter, value: Projection, months?: number) {
     const scale = api.chart.timeScale();
     const first = scale.timeToCoordinate(value.anchor as UTCTimestamp);
     if (first === null || first > scale.width()) return;
+    const end = scale.timeToCoordinate(value.points.at(-1)!.time as UTCTimestamp);
+    if (end === null || end < 0) return;
     const points = value.points.map(p => ({
       x: scale.timeToCoordinate(p.time as UTCTimestamp),
       y: api.series.priceToCoordinate(p.median),
@@ -54,23 +67,24 @@ export class ProjectionLayer implements ISeriesPrimitive {
     }));
     if (points.some(p => p.x === null || p.low === null || p.high === null || p.y === null)) return;
     const last = points.at(-1)!;
-    if (last.x! < 0) return;
     const observed = value.comparison?.actual;
     const actualY = observed?.length ? api.series.priceToCoordinate(observed.at(-1)!.close) : null;
     target.useMediaCoordinateSpace(({context: ctx, mediaSize: {width, height}}) => {
       ctx.save();
-      ctx.fillStyle = '#7043ca09';
-      ctx.fillRect(first, 0, last.x! - first, height);
-      ctx.strokeStyle = '#7043ca88';
+      if (!months) {
+        ctx.fillStyle = '#7043ca09';
+        ctx.fillRect(first, 0, last.x! - first, height);
+      }
+      ctx.strokeStyle = months ? '#7043ca44' : '#7043ca88';
       ctx.setLineDash([3,4]);
       ctx.beginPath(); ctx.moveTo(first, 0); ctx.lineTo(first, height); ctx.stroke();
-      ctx.fillStyle = '#8551ed32';
+      ctx.fillStyle = months ? '#8551ed1b' : '#8551ed32';
       ctx.beginPath();
       for (const p of points) ctx.lineTo(p.x!, p.high!);
       for (let i = points.length - 1; i >= 0; i--) ctx.lineTo(points[i].x!, points[i].low!);
       ctx.closePath(); ctx.fill();
       ctx.strokeStyle = ctx.fillStyle = violet;
-      ctx.lineWidth = 2;
+      ctx.lineWidth = months ? 1.5 : 2;
       ctx.setLineDash([5,3]);
       ctx.beginPath();
       for (const p of points) ctx.lineTo(p.x!, p.y!);
@@ -93,12 +107,13 @@ export class ProjectionLayer implements ISeriesPrimitive {
         ctx.fillStyle = violet;
       }
       const available = Math.min(width, last.x!) - Math.max(0, first);
-      if (available > 55) {
+      if (available > (months ? 42 : 55)) {
         ctx.font = '600 11px "DM Sans Variable", system-ui';
-        const label = available > 115 ? `Projection · ${value.cadence}` : 'Projection';
-        if (observed) ctx.textAlign = 'right';
-        const x = observed ? Math.min(width, last.x!) - 5 : Math.max(first, 0) + 5;
-        ctx.fillText(label, x, 16, available - 8);
+        const label = months ? `−${months}M` : available > 115 ? `Projection · ${value.horizon}` : 'Projection';
+        const right = observed && !months;
+        if (right) ctx.textAlign = 'right';
+        const x = right ? Math.min(width, last.x!) - 5 : Math.max(first, 0) + 5;
+        ctx.fillText(label, x, months ? 34 : 16, available - 8);
       }
       ctx.restore();
     });

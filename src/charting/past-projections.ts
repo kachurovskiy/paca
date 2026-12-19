@@ -30,15 +30,14 @@ export function* pastProjections(history: Candle[], date: string, options: Retur
     const count = before(complete, target);
     if (count < minimum) break;
     const index = displayed ? before(displayed, target) - 1 : -1;
-    const onChart = !displayed || index >= 0;
-    const bars = displayed && onChart ? displayed : complete;
-    const start = bars[displayed && onChart ? index : count - 1];
+    const intraday = displayed !== undefined && index >= 0;
+    const bars = intraday ? displayed : complete;
+    const start = bars[intraday ? index : count - 1];
     if (start.time >= previous) continue;
     previous = start.time;
-    const intraday = !!displayed && onChart;
     const window = projectionWindow(bars, start.time, steps, intraday)!;
     const training = intraday ? historyThroughCandle(complete, start) : window.history;
     const result = forecast(training, options, window.actual);
-    if (result?.comparison) yield {...result, comparison:result.comparison, months, onChart};
+    if (result?.comparison) yield {...result, comparison:result.comparison, months, onChart: !displayed || intraday};
   }
 }

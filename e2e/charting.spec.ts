@@ -1,3 +1,4 @@
+import { chartLabels } from './support/chart-labels';
 import { readFile } from 'node:fs/promises';
 import { expect, test } from '@playwright/test';
 import { INDICATORS } from '../src/charting/indicators';
@@ -30,16 +31,7 @@ test('the time axis shows year boundaries and keeps intraday times when switchin
     t: new Date(Date.UTC(2021, 9 + i, 1, 5)).toISOString(), o: 100 + i, h: 102 + i, l: 99 + i, c: 101 + i, v: 1000
   }));
   await page.route('**/v2/stocks/SPY/bars?*', route => route.fulfill({ json: { bars, next_page_token: null } }));
-  // Read labels painted by the real chart, including the crosshair on its separate canvas.
-  const labels = await page.evaluateHandle(() => {
-    const painted = new Set<string>();
-    const fillText = CanvasRenderingContext2D.prototype.fillText;
-    CanvasRenderingContext2D.prototype.fillText = function(text, ...args) {
-      if (this.canvas.closest('.chart-canvas')) painted.add(text);
-      fillText.call(this, text, ...args);
-    };
-    return painted;
-  });
+  const labels = await chartLabels(page);
   const readLabels = () => labels.evaluate(set => [...set]);
   const timeframe = page.getByLabel('Chart timeframe', {exact:true});
   await timeframe.selectOption('1Month');

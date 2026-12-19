@@ -5,8 +5,11 @@ import { candles } from '../charting/data';
 import type { ChartConfig } from '../charting/workspace';
 import type { Candle } from '../charting/types';
 import { forecast, historyThroughCandle, projectionWindow, horizons, projectionOptions, projectionDates, requiredBars, type HorizonSetting, type Projection } from '../charting/projection';
+import { pastProjections, type PastProjection } from '../charting/past-projections';
+import { useProjectionChecks, useProjectionHistory } from './projection-history';
 import { money } from './hooks';
 import { Icon } from './icons';
+import { PastProjections } from './past-projections';
 import { HistoricalSkill, skillLabel, skillTone, useProjectionSkill } from './projection-skill';
 import './chart-projection.css';
 
@@ -28,7 +31,7 @@ export function ProjectionControl({chart, change}: {chart: ChartConfig; change: 
 }
 
 interface Inputs { key: string; days: string[]; daily?: Candle[]; error?: string }
-interface State { projection?: Projection; history?: Candle[]; message?: string }
+interface State { projection?: Projection; past?: PastProjection[]; history?: Candle[]; message?: string }
 
 export function useProjection(session: Session, config: ChartConfig, bars: Candle[], ready: boolean, replaying: boolean, anchor?: number): State {
   const horizon = horizonFor(config);
@@ -59,7 +62,7 @@ export function useProjection(session: Session, config: ChartConfig, bars: Candl
   }, [session, key]);
   const future = useMemo(() => date ? projectionDates(date, cadence, remaining, inputs?.days ?? [])
     : {times:[], estimated:false}, [date, cadence, remaining, inputs]);
-  return useMemo(() => {
+  const state = useMemo<State>(() => {
     if (!horizon) return {};
     if (replaying) return {message:'Paused during replay'};
     if (ready && !bars.length) return {message:'No candles available'};
@@ -75,6 +78,13 @@ export function useProjection(session: Session, config: ChartConfig, bars: Candl
     if (!projection) return {message:horizon === 'auto' ? 'Too few separate patterns for any horizon.' : 'Too few separate patterns. Try a shorter horizon.'};
     return {history, projection};
   }, [horizon, replaying, ready, segment, anchor, future, key, inputs, intraday, bars.length, options, cadence]);
+
+  const complete = useProjectionHistory(anchor === undefined ? state.history : undefined);
+  const displayed = useProjectionHistory(complete && intraday ? bars : undefined);
+  const checks = useMemo(() => complete && pastProjections(complete, date, options, displayed),
+    [complete, date, options, displayed]);
+  const past = useProjectionChecks(checks);
+  return {...state, past};
 }
 
 const dateLabel = new Intl.DateTimeFormat('en-US', {timeZone:'America/New_York', month:'short', day:'numeric', year:'numeric'});
@@ -88,16 +98,16 @@ export function projectedPrice(projection: Projection, value: number) {
 const intradayLabel = new Intl.DateTimeFormat('en-US', {timeZone:'America/New_York', month:'short', day:'numeric',
   year:'numeric', hour:'numeric', minute:'2-digit', timeZoneName:'short'});
 
-export function ProjectionLegend({state, remove, anchor, intraday, picking, pick, reset, previous, next}: {
+export function ProjectionLegend({state, remove, anchor, intraday, picking, pick, reset, previous, next, inspect}: {
   state: State; remove: () => void; anchor?: number; intraday: boolean;
-  previous?: () => void; next?: () => void;
+  previous?: () => void; next?: () => void; inspect: (time:number) => void;
   picking: boolean; pick?: () => void; reset: () => void;
 }) {
-  const {projection: p, message} = state;
-  const [panel, setPanel] = useState<'summary' | 'skill'>();
+  const {projection: p, message, past} = state;
+  const [panel, setPanel] = useState<'summary' | 'skill' | 'past'>();
   const steps = p ? p.points.length - 1 : 0;
   const score = useProjectionSkill(state.history, steps);
-  const expanded = !!panel && (panel !== 'skill' || !!p);
+  const expanded = panel === 'summary' || (panel === 'skill' && !!p) || (panel === 'past' && !!past?.length);
   if (!p && !message) return null;
   const end = p?.points.at(-1), comparison = p?.comparison;
   const n = comparison?.actual.length ?? 0;
@@ -114,20 +124,24 @@ export function ProjectionLegend({state, remove, anchor, intraday, picking, pick
     {p && !picking && <button class="skill-badge" data-skill={skillTone(score)}
       title="Historical skill versus no price change" aria-expanded={panel === 'skill'}
       onClick={() => setPanel(panel === 'skill' ? undefined : 'skill')}>Skill {skillLabel(score)}</button>}
+    {!!past?.length && !picking && <button title="Past projections" aria-expanded={panel === 'past'}
+      onClick={() => setPanel(panel === 'past' ? undefined : 'past')}>Past {past.length}</button>}
     {pick && <button class="projection-pick" aria-pressed={picking} title="Start a projection at a past candle" onClick={() => {
       setPanel(undefined); pick();
     }}>{picking ? 'Cancel' : 'Pick candle'}</button>}
     {anchor !== undefined && !picking && <button title="Project from the latest candle" onClick={reset}>From latest</button>}
     <button aria-label="Hide projection" onClick={remove}>×</button>
     {expanded && !picking && <div class="projection-details" role="region" aria-label="Projection details">
-      <strong>{panel === 'skill' ? 'Forecast history' : anchor !== undefined ? 'Projection vs actual' : 'Historical projection'}</strong>
+      <strong>{panel === 'past' ? 'Past projections' : panel === 'skill' ? 'Forecast history' : anchor !== undefined ? 'Projection vs actual' : 'Historical projection'}</strong>
       <button class="icon-button" aria-label="Close projection details" onClick={() => setPanel(undefined)}><Icon name="close" size={15}/></button>
       {panel === 'summary' && anchor !== undefined && <div class="projection-position">
         <button aria-label="Previous start candle" title="Previous candle" disabled={!previous} onClick={previous}><Icon name="chevron" size={14}/></button>
         <span>{start}{p && <> · <b>{money(p.points[0].median)}</b></>}</span>
         <button aria-label="Next start candle" title="Next candle" disabled={!next} onClick={next}><Icon name="chevron" size={14}/></button>
       </div>}
-      {p && end ? <>
+      {panel === 'past' && past?.length ?
+        <PastProjections paths={past} inspect={time => { setPanel(undefined); inspect(time); }}/> :
+        p && end ? <>
         {panel === 'summary' && comparison && <div class="projection-score">
           <strong>{n} of {p.points.length - 1} {p.cadence} steps observed</strong>
           {observed ? <>
@@ -143,6 +157,7 @@ export function ProjectionLegend({state, remove, anchor, intraday, picking, pick
         </div>}
         {panel === 'summary' && <>
           <p>{dateLabel.format(end.time*1000)} · {steps} {p.cadence} {steps === 1 ? 'step' : 'steps'}</p>
+          {past?.length === 0 && <p>No six-month starts with enough history. Load earlier candles to check further back.</p>}
           <p>Median <b>{projectedPrice(p, end.median)}</b><br/>Middle 50% <b>{money(end.low)} – {money(end.high)}</b></p>
         </>}
         <HistoricalSkill score={score} steps={steps} cadence={p.cadence} intraday={intraday}/>

@@ -1,3 +1,4 @@
+import { chartLabels } from './support/chart-labels';
 import { expect, test, type Page } from '@playwright/test';
 import { BrokerFixture, PASSWORD, unlock } from './support/broker';
 import { VaultCipher } from '../src/core/vault';
@@ -51,6 +52,86 @@ async function chartWithHistory(page: Page, standalone = false, intradayCount = 
   });
   return {broker, chart, toggle, horizon, legend, ink, dates, requests:()=>({daily,calendars})};
 }
+
+test('automatic projection plots six-month starts, compares outcomes and opens the selected forecast', async ({page},info) => {
+  const {broker, chart, toggle, horizon, legend, requests} = await chartWithHistory(page);
+  await page.getByRole('button',{name:'1 chart',exact:true}).click();
+  await page.getByRole('button',{name:'1D',exact:true}).click();
+  await expect(chart.locator('.bar-count')).toHaveText('2,200 bars');
+  const labels = await chartLabels(page);
+  await toggle.click();
+  await expect(horizon).toHaveValue('auto');
+  await expect(legend).toContainText('daily · 6M');
+  const past = chart.getByTitle('Past projections');
+  await expect(past).toBeVisible();
+  await expect.poll(() => labels.evaluate(set => [...set])).toEqual(expect.arrayContaining(['−12M','−6M','Projection · 6M']));
+  await chart.screenshot({path: info.outputPath('projection-overview.png')});
+  await past.click();
+  const panel = chart.getByRole('region',{name:'Past projections'});
+  await expect(panel).toContainText('Mar 17, 2026');
+  await expect(panel).toContainText('126/126 daily steps');
+  await expect(panel.getByRole('img')).toBeVisible();
+  const row = panel.getByRole('button',{name:/12 mo ago/});
+  await row.click();
+  await expect(row).toHaveAttribute('aria-pressed','true');
+  await expect(panel).toContainText('Sep 17, 2025');
+  await expect(panel.getByRole('button',{name:/18 mo ago/})).toBeVisible();
+  await chart.screenshot({path: info.outputPath('projection-comparisons.png')});
+  expect(requests()).toEqual({daily:1,calendars:1});
+  await panel.getByRole('button',{name:'Show on chart'}).click();
+  await expect(legend).toContainText(/From Sep 17, 2025 · 126\/126 steps.+Actual/);
+  await expect(past).toHaveCount(0);
+  await chart.getByRole('button',{name:'From latest'}).click();
+  await expect(past).toBeVisible();
+  await horizon.selectOption('1M');
+  await expect(legend).toContainText('daily · 1M');
+  await past.click();
+  await expect(panel).toContainText('21/21 daily steps');
+  await expect(chart.locator('.bar-count')).toHaveText('2,200 bars');
+  await toggle.click();
+  await expect(past).toHaveCount(0);
+  expect(broker.errors).toEqual([]); expect(broker.writes).toEqual([]);
+});
+
+test('past projections outside an intraday chart use daily closes without extending real history', async ({page},info) => {
+  const {broker, chart, toggle, requests} = await chartWithHistory(page,true);
+  await page.getByRole('button',{name:'1 chart',exact:true}).click();
+  await toggle.click();
+  await chart.getByTitle('Past projections').click();
+  const panel = chart.getByRole('region',{name:'Past projections'});
+  await expect(panel).toContainText('outside the loaded intraday candles');
+  await expect(panel.getByRole('button',{name:'Show on chart'})).toHaveCount(0);
+  await page.setViewportSize({width:390,height:844});
+  await panel.getByRole('button',{name:/12 mo ago/}).click();
+  await expect(panel).toContainText('Sep 17, 2025');
+  await expect.poll(() => panel.evaluate(el => el.scrollWidth <= el.clientWidth)).toBe(true);
+  await chart.screenshot({path: info.outputPath('projection-past-mobile.png')});
+  await expect(chart.locator('.bar-count')).toHaveText('160 bars');
+  expect(requests()).toEqual({daily:1,calendars:1});
+  expect(broker.errors).toEqual([]); expect(broker.writes).toEqual([]);
+});
+
+test('monthly past projections distinguish partial outcomes and use the longest viable horizon', async ({page}) => {
+  const {broker, chart, toggle, horizon, legend, requests} = await chartWithHistory(page);
+  await page.getByRole('button',{name:'1 chart',exact:true}).click();
+  const bars = Array.from({length: 240}, (_, i) => {
+    const c = 100 + 3 * Math.sin(i / 5) + Math.cos(i / 13);
+    return {t:new Date(Date.UTC(2006,9+i,1,5)).toISOString(), o:c, c, h:c+1, l:c-1, v:1000};
+  });
+  await page.route('**/v2/stocks/SPY/bars?*', route => route.fulfill({json:{bars, next_page_token:null}}));
+  await page.getByLabel('Chart timeframe', {exact:true}).selectOption('1Month');
+  await expect(chart.locator('.bar-count')).toHaveText('240 bars');
+  await toggle.click();
+  await expect(horizon).toHaveValue('auto');
+  await expect(legend).toContainText('monthly · 6M');
+  await chart.getByTitle('Past projections').click();
+  const panel = chart.getByRole('region',{name:'Past projections'});
+  await expect(panel).toContainText('5/6 monthly steps · Partial');
+  await panel.getByRole('button',{name:/12 mo ago/}).click();
+  await expect(panel).toContainText('6/6 monthly steps');
+  expect(requests()).toEqual({daily:0,calendars:0});
+  expect(broker.errors).toEqual([]); expect(broker.writes).toEqual([]);
+});
 
 test('projection extends only the chosen chart and is independent of candles, orders and replay', async ({page},info) => {
   const {broker, chart, toggle, horizon, legend, ink, requests} = await chartWithHistory(page, true);

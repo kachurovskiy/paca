@@ -1,47 +1,13 @@
-import { useEffect, useMemo, useRef, useState } from 'preact/hooks';
-import { maxTrials, minTrials, projectionSkill, projectionTrials, type Cadence, type ProjectionSkill, type ProjectionTrial } from '../charting/projection';
+import { useMemo } from 'preact/hooks';
+import { useProjectionChecks, useProjectionHistory } from './projection-history';
+import { maxTrials, minTrials, projectionSkill, projectionTrials, type Cadence, type ProjectionSkill } from '../charting/projection';
 import type { Candle } from '../charting/types';
 
-interface Run { history: Candle[]; steps: number }
-
-/** Quote updates can replace the anchor many times while all completed closes stay unchanged. */
 export function useProjectionSkill(history: Candle[] | undefined, steps: number) {
-  const prior = useRef<Run>();
-  const run = useMemo(() => {
-    const previous = prior.current;
-    if (!history) {
-      prior.current = undefined;
-      return;
-    }
-    if (previous && previous.steps === steps && previous.history.length === history.length &&
-      history.every((bar, i) => i === history.length - 1 ||
-        (bar.time === previous.history[i].time && bar.close === previous.history[i].close))) return previous;
-    prior.current = {history, steps};
-    return prior.current;
-  }, [history, steps]);
-  const [result, setResult] = useState<{run: Run; score: ProjectionSkill}>();
-  useEffect(() => {
-    setResult(undefined);
-    if (!run) return;
-    const checks = projectionTrials(run.history, run.steps);
-    const trials: (ProjectionTrial | null)[] = [];
-    // Yield to painting and input between short batches. Superseded runs are discarded.
-    const batch = () => {
-      const until = performance.now() + 6;
-      do {
-        const check = checks.next();
-        if (check.done) {
-          setResult({run, score: projectionSkill(trials)});
-          return;
-        }
-        trials.push(check.value);
-      } while (performance.now() < until);
-      timer = window.setTimeout(batch, 0);
-    };
-    let timer = window.setTimeout(batch, 0);
-    return () => window.clearTimeout(timer);
-  }, [run]);
-  return result && result.run === run ? result.score : undefined;
+  const completed = useProjectionHistory(history);
+  const run = useMemo(() => completed && projectionTrials(completed, steps), [completed, steps]);
+  const trials = useProjectionChecks(run);
+  return useMemo(() => trials && projectionSkill(trials), [trials]);
 }
 
 const dates = new Intl.DateTimeFormat('en-US', {timeZone:'America/New_York', month:'short', day:'numeric', year:'numeric'});

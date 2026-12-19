@@ -91,7 +91,7 @@ export function ChartPane({ session, config, active, maximized, tool, magnet, li
     setPicking(false);
   }, [source, config.extended]);
   useLayoutEffect(() => {
-    if (!config.projection) setProjectionStart(undefined);
+    if (!config.projection) { setProjectionStart(undefined); focusedProjection.current = ''; }
     if (!active || !config.projection || !canProject) setPicking(false);
   }, [active, !!config.projection, canProject]);
   useEffect(() => {
@@ -116,6 +116,7 @@ export function ChartPane({ session, config, active, maximized, tool, magnet, li
   };
   const projected = useProjection(session, config, bars, ready, replay !== null, projectionStart);
   const {projection} = projected;
+  const past = useMemo(() => projected.past?.filter(path => path.onChart), [projected.past]);
   dataRef.current=bars;
   // Only the active pane supplies analysis. Never label the previous load's
   // candles with a new symbol, timeframe or feed while its request is pending.
@@ -257,11 +258,11 @@ export function ChartPane({ session, config, active, maximized, tool, magnet, li
       const future=projection?.points.slice(1 + (projection.comparison?.actual.length ?? 0)).map(p=>p.time)??[];
       if(future.length&&!r.calendar)r.calendar=r.chart.addSeries(LineSeries,{priceLineVisible:false,lastValueVisible:false,crosshairMarkerVisible:false});
       if(r.calendar)r.data.write(r.calendar,future.map(time=>({time:timestamp(time)})));
-      r.projectionLayer.update(projection);
+      r.projectionLayer.update(projection, past);
       times.current=future.length?[...real,...future]:real;
       const key=`${source}:${config.type}`;
       const focus = projection?.comparison ? `${key}/${projection.anchor}/${projection.points.length}` : '';
-      if (projectionStart === undefined) focusedProjection.current = '';
+      const overview = interval >= 86400 && config.projection === 'auto' ? past?.[1] ?? past?.[0] : undefined;
       if (projection && focus && focusedProjection.current !== focus) {
         const from = indexAtTime(projection.anchor, times.current, interval);
         const to = indexAtTime(projection.points.at(-1)!.time, times.current, interval);
@@ -269,6 +270,13 @@ export function ChartPane({ session, config, active, maximized, tool, magnet, li
         r.chart.timeScale().setVisibleLogicalRange({from:from - Math.max(30,padding), to:to + padding});
         focusedProjection.current = focus;
         identity.current = key;
+      }
+      else if (overview && focusedProjection.current !== key && !link.views.follows(config.id)) {
+        // Fit the two most recent comparisons once. Preserve a wider view and later user pans.
+        const start = indexAtTime(overview.anchor, times.current, interval);
+        const from = Math.min(start - 6, prior?.from ?? start);
+        r.chart.timeScale().setVisibleLogicalRange({from, to:times.current.length + 4});
+        focusedProjection.current = identity.current = key;
       }
       else if(bars.length&&identity.current!==key){if(!link.views.align(config.id))r.chart.timeScale().setVisibleLogicalRange({from:Math.max(0,real.length-100),to:times.current.length+4});identity.current=key;}
       else if(projectionStart===undefined && previousSteps!==future.length && real.length && (future.length || rightOffset>=0)){
@@ -283,7 +291,7 @@ export function ChartPane({ session, config, active, maximized, tool, magnet, li
     });
     // Data can advance the time window while range notifications are muted (including rolling history).
     link.views.changed(config.id);
-  },[source,bars,projection,projectionStart,config.type,config.indicators,hideStudies,comparison,config.compare]);
+  },[source,bars,projection,past,projectionStart,config.projection,config.type,config.indicators,hideStudies,comparison,config.compare]);
   useEffect(()=>{
     const interval=INTERVALS.find(t=>t.value===config.timeframe)!.seconds;
     runtime.current?.layer.update(hidden?[]:config.drawings.filter(d=>d.symbol===config.symbol),bars,times.current,interval);
@@ -334,7 +342,9 @@ export function ChartPane({ session, config, active, maximized, tool, magnet, li
   const editDrawing=(next:Drawing)=>change({drawings:config.drawings.map(d=>d.id===next.id?next:d)});
   const removeDrawing=()=>{change({drawings:config.drawings.filter(d=>d.id!==selected)});setSelected(undefined);};
   const startIndex = projectionStart === undefined || !canProject ? -1 : candleIndex(bars, projectionStart);
-  const forecast = projection && hoverTime && hoverTime>projection.anchor ? projection.points.find(p=>p.time===hoverTime) : undefined;
+  const hoveredPath = hoverTime && projection && (hoverTime > projection.anchor ? projection :
+    past?.find(path => hoverTime > path.anchor && hoverTime <= path.points.at(-1)!.time));
+  const forecast = hoveredPath && hoveredPath.points.find(p => p.time === hoverTime);
   const last=hover??bars.at(-1), seconds=INTERVALS.find(t=>t.value===config.timeframe)!.seconds;
   const remaining=last?Math.ceil(last.time+seconds-now/1000):0;
   const saveImage=()=>{try{const canvas=runtime.current?.chart.takeScreenshot(true);if(!canvas)return;const link=document.createElement('a');link.download=`paca-${config.symbol}-${config.timeframe}.png`;link.href=canvas.toDataURL('image/png');link.click();}catch(e){notice(`PNG export: ${e instanceof Error?e.message:'unavailable'}`);}};
@@ -351,10 +361,10 @@ export function ChartPane({ session, config, active, maximized, tool, magnet, li
     }}>
     <div class="chart-heading"><button class="chart-symbol" onClick={activate}>{config.symbol}</button><span>{INTERVALS.find(t=>t.value===config.timeframe)?.label}</span><span class="chart-source">{market.feed.toUpperCase()}</span>
       <div class="chart-actions"><button class="icon-button" title="Indicators" aria-label={`Indicators for ${config.symbol}`} onClick={indicators}><Icon name="indicators" size={16}/></button><button class="icon-button" title="Save chart as PNG" aria-label={`Save ${config.symbol} chart`} onClick={saveImage}><Icon name="camera" size={16}/></button><button class="icon-button" title="Maximize chart" aria-label={maximized?'Restore charts':`Maximize ${config.symbol}`} onClick={maximize}><Icon name={maximized?'collapse':'expand'} size={16}/></button></div></div>
-    {forecast && projection ? <div class="chart-ohlc projected"><strong>Projection {projectedPrice(projection, forecast.median)}</strong> {hover?.time === forecast.time ? <>· Actual {projectedPrice(projection, hover.close)}</> : <>· Middle 50% {money(forecast.low)} – {money(forecast.high)}</>}</div> :
+    {forecast && hoveredPath ? <div class="chart-ohlc projected"><strong>Projection {projectedPrice(hoveredPath, forecast.median)}</strong> {hover?.time === forecast.time ? <>· Actual {projectedPrice(hoveredPath, hover.close)}</> : <>· Middle 50% {money(forecast.low)} – {money(forecast.high)}</>}</div> :
     <div class="chart-ohlc">{last?<><span>O <b>{last.open.toFixed(2)}</b></span><span>H <b>{last.high.toFixed(2)}</b></span><span>L <b>{last.low.toFixed(2)}</b></span><span>C <b class={last.close>=last.open?'positive':'negative'}>{last.close.toFixed(2)}</b></span></>:<span>{loading?'Loading candles…':'No candles'}</span>}</div>}
     <ProjectionLegend state={projected} remove={()=>change({projection:undefined})} anchor={projectionStart}
-      intraday={seconds < 86400} picking={picking}
+      intraday={seconds < 86400} picking={picking} inspect={projectFrom}
       previous={startIndex > 0 ? () => projectFrom(bars[startIndex-1].time) : undefined}
       next={startIndex >= 0 && startIndex < bars.length-2 ? () => projectFrom(bars[startIndex+1].time) : undefined}
       pick={canProject ? () => { input.current?.cancel(); setPicking(!picking); } : undefined}
