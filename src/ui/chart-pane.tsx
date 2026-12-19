@@ -1,5 +1,5 @@
 import { useEffect, useLayoutEffect, useMemo, useRef, useState } from 'preact/hooks';
-import { createChart, CandlestickSeries, BarSeries, LineSeries, AreaSeries, BaselineSeries, HistogramSeries, ColorType, CrosshairMode, PriceScaleMode, LineStyle, LineType,
+import { createChart, CandlestickSeries, BarSeries, LineSeries, AreaSeries, BaselineSeries, HistogramSeries, ColorType, CrosshairMode, PriceScaleMode, LineStyle, LineType, TickMarkType,
   type IChartApi, type ISeriesApi, type SeriesType, type UTCTimestamp, type Time, type IPriceLine } from 'lightweight-charts';
 import type { Session } from '../app/session';
 import { isWorkingOrder } from '../core/orders';
@@ -43,7 +43,8 @@ function editorAbove(drawing: Drawing, runtime?: ChartRuntime) {
 const timestamp=(time:number)=>time as UTCTimestamp;
 const timeLabel=new Intl.DateTimeFormat('en-US',{timeZone:'America/New_York',hour:'2-digit',minute:'2-digit',hour12:false});
 const dateLabel=new Intl.DateTimeFormat('en-US',{timeZone:'America/New_York',month:'short',day:'numeric'});
-const crosshairLabel=new Intl.DateTimeFormat('en-US',{timeZone:'America/New_York',month:'short',day:'numeric',hour:'2-digit',minute:'2-digit'});
+const crosshairDate=new Intl.DateTimeFormat('en-US',{timeZone:'America/New_York',month:'short',day:'numeric',year:'numeric'});
+const crosshairTime=new Intl.DateTimeFormat('en-US',{timeZone:'America/New_York',month:'short',day:'numeric',year:'numeric',hour:'2-digit',minute:'2-digit'});
 
 export function ChartPane({ session, config, active, maximized, tool, magnet, link, syncCrosshair, publishBars, setup, change, activate, maximize, indicators, replayChanged, alert, notice, done, hidden=false, locked=false, hideStudies=false, hideOrders=false }: {
   publishBars: (bars: readonly Candle[] | null) => void;
@@ -133,6 +134,8 @@ export function ChartPane({ session, config, active, maximized, tool, magnet, li
     const color=(name:string)=>style.getPropertyValue(name).trim();
     const borderColor=color('--line'), gridColor=color('--grid'), blue=color('--accent');
     const crosshairLine={color:color('--muted'),labelBackgroundColor:color('--text')};
+    const currentInterval=()=>INTERVALS.find(t=>t.value===current.current.config.timeframe)!.seconds;
+    const intraday=(time:Time)=>currentInterval()<86400 && Number(time)<=(dataRef.current.at(-1)?.time??Infinity);
     const chart=createChart(host.current,{autoSize:true,
       layout:{background:{type:ColorType.Solid,color:color('--surface')},textColor:color('--secondary'),fontFamily:'DM Sans Variable, system-ui',fontSize:12,
         panes:{separatorColor:borderColor,separatorHoverColor:color('--border'),enableResize:true}},
@@ -140,8 +143,12 @@ export function ChartPane({ session, config, active, maximized, tool, magnet, li
       crosshair:{mode:CrosshairMode.Normal,vertLine:crosshairLine,horzLine:crosshairLine},
       leftPriceScale:{borderColor},rightPriceScale:{borderColor,minimumWidth:62},
       timeScale:{borderColor,timeVisible:true,secondsVisible:false,rightOffset:5,minBarSpacing:.01,lockVisibleTimeRangeOnResize:true,
-        tickMarkFormatter:(time:Time,type:number)=>(type>=3 && Number(time)<=(dataRef.current.at(-1)?.time??Infinity)?timeLabel:dateLabel).format(Number(time)*1000)},
-      localization:{locale:'en-US',timeFormatter:(time:Time)=>crosshairLabel.format(Number(time)*1000)}});
+        tickMarkFormatter:(time:Time,type:TickMarkType)=>{
+          // Let the chart label calendar boundaries using the year and month it grouped the bars into.
+          if(type===TickMarkType.Year || type===TickMarkType.Month)return null;
+          return (type!==TickMarkType.DayOfMonth && intraday(time)?timeLabel:dateLabel).format(Number(time)*1000);
+        }},
+      localization:{locale:'en-US',timeFormatter:(time:Time)=>(intraday(time)?crosshairTime:crosshairDate).format(Number(time)*1000)}});
     let main: ISeriesApi<SeriesType>;
     const common={priceLineVisible:true,lastValueVisible:true};
     if(['Candles','Hollow candles','Heikin Ashi'].includes(config.type))main=chart.addSeries(CandlestickSeries,{...common,upColor:config.type==='Hollow candles'?'transparent':up,downColor:down,borderUpColor:up,borderDownColor:down,wickUpColor:up,wickDownColor:down});
@@ -158,13 +165,13 @@ export function ChartPane({ session, config, active, maximized, tool, magnet, li
     observed.current=times.current=[];
     const detachView=link.views.attach(config.id,{
       read:()=>{const range=chart.timeScale().getVisibleLogicalRange();if(!range||!times.current.length)return null;
-        const interval=INTERVALS.find(t=>t.value===current.current.config.timeframe)!.seconds;
+        const interval=currentInterval();
         // Sync the observed window only. A daily projection on a minute chart
         // must not introduce months of empty minutes on the other panes.
         const real=observed.current, extra=times.current.length-real.length;
         const to=range.to>real.length-1 ? Math.max(real.length-1,range.to-extra) : range.to;
         return {from:timeAtIndex(range.from,real,interval),to:timeAtIndex(to,real,interval)};},
-      apply:range=>{if(!times.current.length)return;const interval=INTERVALS.find(t=>t.value===current.current.config.timeframe)!.seconds;
+      apply:range=>{if(!times.current.length)return;const interval=currentInterval();
         const real=observed.current, to=indexAtTime(range.to,real,interval);
         chart.timeScale().setVisibleLogicalRange({from:indexAtTime(range.from,real,interval),to:to+(to>=real.length-1?times.current.length-real.length:0)});}
     });
@@ -180,7 +187,7 @@ export function ChartPane({ session, config, active, maximized, tool, magnet, li
     });
     const handle=attachDrawingInput({
       element:host.current,chart,main,layer,state:()=>current.current,bars:()=>dataRef.current,times:()=>times.current,
-      interval:()=>INTERVALS.find(t=>t.value===current.current.config.timeframe)!.seconds,
+      interval:currentInterval,
       lead:()=>link.views.lead(config.id),select:setSelected,annotate:d=>{setAnchor(d);setNote('');}
     });
     input.current=handle;

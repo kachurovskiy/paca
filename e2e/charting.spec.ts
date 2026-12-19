@@ -24,6 +24,45 @@ async function chartFixture(page: Parameters<BrokerFixture['install']>[0]) {
 
 const paint = (page: Parameters<BrokerFixture['install']>[0]) => page.evaluate(() => new Promise<void>(resolve => requestAnimationFrame(() => requestAnimationFrame(() => resolve()))));
 
+test('the time axis shows year boundaries and keeps intraday times when switching intervals', async ({page}, info) => {
+  const broker = await chartFixture(page);
+  const bars = Array.from({length: 60}, (_, i) => ({
+    t: new Date(Date.UTC(2021, 9 + i, 1, 5)).toISOString(), o: 100 + i, h: 102 + i, l: 99 + i, c: 101 + i, v: 1000
+  }));
+  await page.route('**/v2/stocks/SPY/bars?*', route => route.fulfill({ json: { bars, next_page_token: null } }));
+  // Read labels painted by the real chart, including the crosshair on its separate canvas.
+  const labels = await page.evaluateHandle(() => {
+    const painted = new Set<string>();
+    const fillText = CanvasRenderingContext2D.prototype.fillText;
+    CanvasRenderingContext2D.prototype.fillText = function(text, ...args) {
+      if (this.canvas.closest('.chart-canvas')) painted.add(text);
+      fillText.call(this, text, ...args);
+    };
+    return painted;
+  });
+  const readLabels = () => labels.evaluate(set => [...set]);
+  const timeframe = page.getByLabel('Chart timeframe', {exact:true});
+  await timeframe.selectOption('1Month');
+  await expect(page.locator('.bar-count')).toHaveText('60 bars');
+  const fit = page.getByRole('button', {name:'Fit loaded history for SPY'});
+  await fit.click();
+  await expect.poll(readLabels).toEqual(expect.arrayContaining(['2022', '2023', '2024', '2025', '2026']));
+  const canvas = page.locator('.chart-canvas');
+  await canvas.hover();
+  await expect.poll(readLabels).toContainEqual(expect.stringMatching(/^[A-Z][a-z]+ 1, 2024$/));
+  await canvas.screenshot({path:info.outputPath('multi-year.png')});
+
+  await page.unroute('**/v2/stocks/SPY/bars?*');
+  await labels.evaluate(set => set.clear());
+  await timeframe.selectOption('5Min');
+  await expect(page.locator('.bar-count')).toHaveText('601 bars');
+  await fit.click();
+  await expect.poll(readLabels).toContainEqual(expect.stringMatching(/^\d{2}:\d{2}$/));
+  await canvas.hover();
+  await expect.poll(readLabels).toContainEqual(expect.stringMatching(/^Sep \d+, 2026, \d{2}:\d{2}/));
+  expect(broker.errors).toEqual([]);
+});
+
 test('all 100 indicator definitions render and accept live updates without browser errors', async ({ page }) => {
   test.setTimeout(180_000);
   const broker = await chartFixture(page);
