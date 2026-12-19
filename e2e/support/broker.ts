@@ -130,7 +130,14 @@ export class BrokerFixture {
         const order = !this.hideOrders && this.brokerOrders().find(order => path.endsWith(`/${order.id}`) || query.get('client_order_id') === order.client_order_id);
         return order ? json(order) : json({ message: 'Order not found' }, 404);
       }
-      if (path.startsWith('/v2/account/activities')) return this.badHistory ? json([{ activity_type: 'FILL', id: 'broken' }]) : json(path.endsWith('/FILL') ? this.activities : []);
+      if (path.startsWith('/v2/account/activities')) {
+        if (this.badHistory) return json([{ activity_type: 'FILL', id: 'broken' }]);
+        if (!path.endsWith('/FILL')) return json([]);
+        const cursor = query.get('page_token');
+        const start = cursor ? this.activities.findIndex(fill => fill.id === cursor) + 1 : 0;
+        if (cursor && !start) return json({ message: 'Unknown activity cursor' }, 400);
+        return json(this.activities.slice(start, start + Number(query.get('page_size') ?? 100)));
+      }
       this.errors.push(`Unmocked endpoint: ${path}`); return route.abort();
     });
     await page.routeWebSocket('**/*', socket => {

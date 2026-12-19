@@ -3,6 +3,7 @@ import { openDatabase, type Database } from '../core/database';
 import type { Credentials } from '../core/types';
 import { isOvernightTime } from '../core/trading-session';
 import { Market } from '../market/service';
+import { HistoryStore } from '../portfolio/history-store';
 import { Portfolio } from '../portfolio/service';
 import { Trading } from '../trading/executor';
 import { AccountOwnership } from '../trading/ownership';
@@ -36,7 +37,7 @@ export class Session {
       const storage = new ExecutionStore(db);
       const market = new Market(broker.market, broker.stream, broker.routeFeed);
       const trading = new Trading(owner, broker.account, broker.mutations, market, storage, Date.now, () => vault.assertUnlocked());
-      const portfolio = new Portfolio(broker.account, broker.market, trading);
+      const portfolio = new Portfolio(broker.account, broker.market, trading, new HistoryStore(db, scope));
       session = new Session(credentials.environment, account.id, market, portfolio, trading, broker, db);
       await trading.initialize(); active();
       await broker.connect(symbols); active(); session.watch(symbols);

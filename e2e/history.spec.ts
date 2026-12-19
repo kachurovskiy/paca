@@ -69,16 +69,19 @@ for (const standalone of [false, true]) test((standalone ? 'standalone' : 'devel
   await expect(page.getByRole('region', {name:'Ticker results table'}).getByRole('row').filter({hasText:'SPY'})).toContainText('50%');
   const requests = () => broker.requests.filter(url => url.pathname.endsWith('/activities/FILL'));
   expect(requests()).toHaveLength(1);
-  broker.activities = [];
   await page.getByRole('button', { name: 'Refresh history' }).click();
-  await expect(chart).toHaveCount(0);
-  await expect(page.getByText(/Win rate and realized results will appear/)).toBeVisible();
+  await expect(page.locator('.history-sync')).toContainText('0 new · 1 page');
+  await expect(chart).toBeVisible();
+  await expect(detail).toContainText('3 closed · 1W / 1L / 1 flat');
   expect(requests()).toHaveLength(2);
+  expect(requests()[1].searchParams.get('direction')).toBe('asc');
+  expect(requests()[1].searchParams.get('page_token')).toBe('partial-cover');
   broker.badHistory = true;
   await page.getByRole('button', { name: 'Refresh history' }).click();
   await expect(page.getByRole('alert')).toContainText('incomplete');
-  await expect(chart).toHaveCount(0);
-  await expect(total).toHaveCount(0);
+  await expect(chart).toBeVisible();
+  await expect(total).toHaveText(['33.33%', '3', '+$16.00', '+$2.00', '2.50', '+$20.00', '-$10.00']);
+  await expect(page.locator('.history-sync')).toContainText('9 fills saved');
   expect(broker.errors).toEqual([]);
   expect(broker.writes).toEqual([]);
 });
@@ -141,4 +144,14 @@ test('a partial import shows matched exits without inventing closed outcomes or 
   await expect(page.locator('.outcome-plot')).toContainText('No losing trades');
   expect(broker.errors).toEqual([]);
   expect(broker.writes).toEqual([]);
+});
+
+test('a completed empty History waits for the first matched exit', async ({ page }) => {
+  const broker = new BrokerFixture();
+  await broker.install(page);
+  await broker.connected(page);
+  await page.getByRole('link', { name: 'history', exact: true }).click();
+  await expect(page.locator('.history-sync')).toContainText('0 fills saved');
+  await expect(page.getByText(/Win rate and realized results will appear/)).toBeVisible();
+  await expect(page.getByRole('slider', { name: 'Inspect period' })).toHaveCount(0);
 });

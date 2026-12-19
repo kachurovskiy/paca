@@ -1,6 +1,18 @@
 .history-page .page-heading {margin-bottom:8px}
 .history-page .history-note {margin-bottom:14px}
-.history-page .history-note p {margin:0 0 4px;font-size:.875rem}
+.history-sync {
+  display:flex;align-items:center;flex-wrap:wrap;gap:4px 18px;font-size:.8125rem;
+  font-variant-numeric:tabular-nums;color:var(--muted);margin:12px 0 4px
+}
+.history-sync strong {display:flex;align-items:center;gap:7px;color:var(--accent-text)}
+.history-sync.complete strong {color:var(--positive)}
+.history-sync.paused strong,.history-sync.failed strong {color:var(--warning)}
+.history-sync strong::before {content:'';width:7px;height:7px;border-radius:50%;background:currentColor}
+.history-sync progress {flex:1 0 100%;height:6px;accent-color:var(--accent)}
+.history-sync + .notice {margin:8px 0}
+.history-hint {display:block;margin:4px 0 10px}
+.history-page .more-trades {display:flex;align-items:center;gap:12px}
+.history-page .more-trades button {font-size:.8125rem}
 .history-page .history-grid {grid-template-columns:repeat(2,minmax(0,1fr))}
 .history-page .table-panel {min-width:0}
 .history-page .table-scroll {max-height:460px}
