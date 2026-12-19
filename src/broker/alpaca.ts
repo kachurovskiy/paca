@@ -52,16 +52,27 @@ function mapOrder(value: unknown, parentOrderId?: string): Order {
   };
 }
 
-function mapTradeActivity(value: unknown): TradeActivity {
+function mapTradeActivity(value: unknown, index: number): TradeActivity {
   const data = object(value);
-  const id = identifier(data.id), orderId = identifier(data.order_id), ticker = identifier(data.symbol);
-  const transactionTime = timestamp(data.transaction_time);
-  const qty = positiveNumeric(data.qty), price = positiveNumeric(data.price);
-  if (data.activity_type !== 'FILL' || !id || !orderId || !ticker || !transactionTime || qty === null || price === null ||
-    (data.side !== 'buy' && data.side !== 'sell') || (data.type !== 'fill' && data.type !== 'partial_fill')) {
-    throw new Error('Alpaca returned incomplete trade activity data. Trade history import is incomplete.');
+  function invalid(field: string): never {
+    // Identify the failing field without echoing account data or broker payloads.
+    throw new Error(`Alpaca returned incomplete trade activity data. Row ${index + 1} on this page has a missing or invalid ${field} field.`);
   }
-  return { id, orderId, symbol: ticker, side: data.side, qty, price, transactionTime, type: data.type };
+  if (data.activity_type !== 'FILL') invalid('activity_type');
+  // Activity sides include short sales. FIFO uses buys and sells to determine
+  // which shares open a short and which cover it. Order validation is separate.
+  const side = data.side === 'sell_short' || data.side === 'sell_short_exempt' ? 'sell' : data.side;
+  if (side !== 'buy' && side !== 'sell') invalid('side');
+  if (data.type !== 'fill' && data.type !== 'partial_fill') invalid('type');
+  return {
+    id: identifier(data.id) ?? invalid('id'),
+    orderId: identifier(data.order_id) ?? invalid('order_id'),
+    symbol: identifier(data.symbol) ?? invalid('symbol'),
+    transactionTime: timestamp(data.transaction_time) ?? invalid('transaction_time'),
+    qty: positiveNumeric(data.qty) ?? invalid('qty'),
+    price: positiveNumeric(data.price) ?? invalid('price'),
+    side, type: data.type,
+  };
 }
 
 function mapBar(value: unknown): Bar | null {

@@ -412,6 +412,20 @@ describe('AlpacaApi', () => {
     expect(Object.fromEntries(url.searchParams)).toEqual({ page_size: '100', direction: 'desc' });
   });
 
+  it('imports short sales as sells for FIFO and keeps a final short fill as the next cursor', async () => {
+    const rows = Array.from({ length: 100 }, (_, i) => ({
+      ...fill, id: 'fill-' + (1701 + i), side: i === 0 ? 'sell_short_exempt' : 'sell_short',
+      type: i === 99 ? 'fill' : 'partial_fill',
+    }));
+    fetchMock.mockResolvedValueOnce(response(rows));
+    const page = await new AlpacaApi(credentials).getTradeActivities({ direction: 'asc', pageToken: 'fill-1700' });
+    expect(page.activities).toHaveLength(100);
+    expect(page.activities.every(item => item.side === 'sell')).toBe(true);
+    expect(page.activities[0]).toMatchObject({ qty: 0.5, price: 602.25, type: 'partial_fill' });
+    expect(page.activities.at(-1)).toMatchObject({ id: 'fill-1800', type: 'fill' });
+    expect(page.nextPageToken).toBe('fill-1800');
+  });
+
   it('uses the final activity ID to page beyond the first hundred fills and preserves incremental filters', async () => {
     const fills = Array.from({ length: 100 }, (_, index) => ({ ...fill, id: `20260917140000000::fill-${index}` }));
     fetchMock.mockResolvedValueOnce(response(fills)).mockResolvedValueOnce(response([{ ...fill, id: '20260916140000000::older', side: 'sell' }])).mockResolvedValueOnce(response([]));
@@ -441,9 +455,10 @@ describe('AlpacaApi', () => {
 
   it('rejects malformed fill data rather than substituting quantities, prices, times, or sides', async () => {
     const api = new AlpacaApi(credentials);
-    for (const change of [{ price: null }, { qty: 0 }, { price: -1 }, { transaction_time: 'not-a-time' }, { order_id: null }, { symbol: '' }, { side: 'short' }, { activity_type: 'DIV' }, { type: undefined }]) {
-      fetchMock.mockResolvedValueOnce(response([{ ...fill, ...change }]));
-      await expect(api.getTradeActivities()).rejects.toThrow('incomplete trade activity');
+    for (const change of [{ price: null }, { qty: 0 }, { price: -1 }, { transaction_time: 'not-a-time' }, { order_id: null }, { id: '' }, { symbol: '' }, { side: 'short' }, { activity_type: 'DIV' }, { type: undefined }]) {
+      fetchMock.mockResolvedValueOnce(response([fill, { ...fill, id: 'second', ...change }]));
+      const field = Object.keys(change)[0];
+      await expect(api.getTradeActivities()).rejects.toThrow(`Row 2 on this page has a missing or invalid ${field} field.`);
     }
     fetchMock.mockResolvedValueOnce(response({ activities: [fill] }));
     await expect(api.getTradeActivities()).rejects.toThrow('invalid trade history page');

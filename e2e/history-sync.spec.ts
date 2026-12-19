@@ -93,3 +93,46 @@ test('Pause, a failed continuation and Resume keep exactly the last saved page',
   expect(broker.errors).toEqual([]);
   expect(broker.writes).toEqual([]);
 });
+
+test('Resume after 1,700 fills accepts a short sale at a page boundary and its cover on the next page', async ({ page }) => {
+  const broker = new BrokerFixture();
+  const rows = fills(1802);
+  rows[1799] = { ...rows[1799], symbol: 'AMD', side: 'sell_short', qty: '2', price: '' };
+  rows[1800] = { ...rows[1800], symbol: 'AMD', qty: '2' };
+  broker.activities = rows;
+  await broker.install(page, true);
+  await broker.connected(page);
+  await page.getByRole('link', { name: 'history', exact: true }).click();
+
+  const status = page.locator('.history-sync');
+  const alert = page.getByRole('alert');
+  const cursors = () => broker.requests.filter(url => url.pathname.endsWith('/activities/FILL'))
+    .map(url => url.searchParams.get('page_token'));
+  await expect(alert).toContainText('Row 100 on this page has a missing or invalid price field.');
+  await expect(status).toContainText('1,700 fills saved');
+  expect(cursors()).toHaveLength(18);
+  expect(cursors().at(-1)).toBe('fill-1700');
+
+  rows[1799].price = '102';
+  await page.getByRole('button', { name: 'Resume import' }).click();
+  await expect(status).toContainText('1,802 fills saved');
+  await expect(status).toContainText('102 new · 2 pages');
+  await expect(alert).toHaveCount(0);
+  expect(cursors().slice(18)).toEqual(['fill-1700', 'fill-1800']);
+  const totals = page.locator('.outcome-stats dd');
+  await expect(totals.nth(1)).toHaveText('901');
+  await expect(totals.nth(2)).toHaveText('+$1,804.00');
+  const short = page.getByRole('region', { name: 'Trades table', exact: true })
+    .getByRole('row').filter({ hasText: 'AMD' });
+  await expect(short).toContainText('short');
+  await expect(short).toContainText('+$4.00');
+
+  await page.reload();
+  await unlock(page);
+  await broker.ready(page);
+  await expect(status).toContainText('0 new · 1 page');
+  await expect(short).toContainText('+$4.00');
+  expect(cursors().slice(20)).toEqual(['fill-1802']);
+  expect(broker.errors).toEqual([]);
+  expect(broker.writes).toEqual([]);
+});
