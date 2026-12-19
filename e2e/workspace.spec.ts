@@ -12,7 +12,10 @@ async function setup(page:Parameters<BrokerFixture['install']>[0]) {
 }
 
 test('drawing rail, object tree, focus mode and responsive workspace remain usable',async({page},info)=>{
+  await page.emulateMedia({colorScheme:'dark'});
   await page.setViewportSize({width:1440,height:900});const broker=await setup(page);
+  await expect(page.locator('html')).toHaveCSS('color-scheme','light');
+  await expect(page.locator('.workspace-sidebar')).toHaveCSS('background-color','rgb(255, 255, 255)');
   await page.getByLabel('Add ticker').fill('NVDA, AAPL, TSLA, AMD, MSFT, META, AMZN, GOOGL');await page.getByRole('button',{name:'Add symbol',exact:true}).click();
   await page.getByLabel('Dismiss notification').click();
   await page.screenshot({path:info.outputPath('workspace-desktop.png'),fullPage:true});
@@ -22,6 +25,7 @@ test('drawing rail, object tree, focus mode and responsive workspace remain usab
   await expect(page.locator('[data-chart-id="chart-1"]').getByRole('button',{name:'Load older history for SPY',exact:true})).toBeInViewport();
   await page.getByRole('button',{name:'1 chart',exact:true}).click();
   await page.getByRole('button',{name:'Trend tools',exact:true}).click();
+  await expect(page.getByRole('menu')).toHaveCSS('background-color','rgb(255, 255, 255)');
   await page.getByRole('menuitemcheckbox',{name:'Horizontal line',exact:true}).click();
   const box=(await page.locator('.chart-canvas').boundingBox())!;
   await page.mouse.click(box.x+box.width*.55,box.y+box.height*.35);

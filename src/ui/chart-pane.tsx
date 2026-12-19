@@ -91,10 +91,18 @@ export function ChartPane({ session, config, active, maximized, tool, magnet, li
   },[playing,replay===null,speed,replayLength]);
   useEffect(()=>{
     if(!host.current)return;
-    const chart=createChart(host.current,{autoSize:true,layout:{background:{type:ColorType.Solid,color:'#131722'},textColor:'#9598a1',fontFamily:'DM Sans Variable, system-ui',fontSize:12,
-      panes:{separatorColor:'#2a2e39',separatorHoverColor:'#434651',enableResize:true}},
-      grid:{vertLines:{color:'#1e222d'},horzLines:{color:'#1e222d'}},crosshair:{mode:CrosshairMode.Normal},
-      rightPriceScale:{borderColor:'#2a2e39',minimumWidth:62},timeScale:{borderColor:'#2a2e39',timeVisible:true,secondsVisible:false,rightOffset:5,minBarSpacing:.01,lockVisibleTimeRangeOnResize:true,
+    // Resolve the workspace palette once for the canvas and its PNG exports.
+    const style=getComputedStyle(host.current);
+    const color=(name:string)=>style.getPropertyValue(name).trim();
+    const borderColor=color('--line'), gridColor=color('--grid');
+    const crosshairLine={color:color('--muted'),labelBackgroundColor:color('--text')};
+    const chart=createChart(host.current,{autoSize:true,
+      layout:{background:{type:ColorType.Solid,color:color('--surface')},textColor:color('--secondary'),fontFamily:'DM Sans Variable, system-ui',fontSize:12,
+        panes:{separatorColor:borderColor,separatorHoverColor:color('--border'),enableResize:true}},
+      grid:{vertLines:{color:gridColor},horzLines:{color:gridColor}},
+      crosshair:{mode:CrosshairMode.Normal,vertLine:crosshairLine,horzLine:crosshairLine},
+      leftPriceScale:{borderColor},rightPriceScale:{borderColor,minimumWidth:62},
+      timeScale:{borderColor,timeVisible:true,secondsVisible:false,rightOffset:5,minBarSpacing:.01,lockVisibleTimeRangeOnResize:true,
         tickMarkFormatter:(time:Time,type:number)=>(type>=3?timeLabel:dateLabel).format(Number(time)*1000)},
       localization:{locale:'en-US',timeFormatter:(time:Time)=>crosshairLabel.format(Number(time)*1000)}});
     let main: ISeriesApi<SeriesType>;
