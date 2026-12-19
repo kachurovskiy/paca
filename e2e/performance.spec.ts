@@ -40,10 +40,14 @@ for (const standalone of [false, true]) test(`${standalone ? 'standalone' : 'dev
   const broker = new BrokerFixture(); await broker.install(page, standalone);
   const requests: URL[] = [];
   await page.route('**/v2/account/portfolio/history?*', route => {
-    requests.push(new URL(route.request().url()));
+    const url = new URL(route.request().url());
+    requests.push(url);
+    // Each period needs its own result so a stale chart cannot satisfy the next assertion.
+    const period = url.searchParams.get('period');
+    const loss = url.searchParams.has('start') ? 400 : period === '1W' ? 200 : period === '1D' ? 100 : 250;
     return route.fulfill({ json: {
       timestamp: [4, 3, 2, 1, 0].map(hours => Math.floor(broker.now / 1000) - hours * 3600),
-      equity: [100000, 150000, 150500, 130500, 129750], profit_loss: [0, 50000, 50500, 30500, 29750],
+      equity: [100000, 150000, 150500, 130500, 130000 - loss], profit_loss: [0, 50000, 50500, 30500, 30000 - loss],
       base_value: 100000, base_value_asof: '2026-09-16',
       cashflow: { CSD: [0, 50000, 0, 0, 0], CSW: [0, 0, 0, -20000, 0] },
     } });
@@ -63,19 +67,20 @@ for (const standalone of [false, true]) test(`${standalone ? 'standalone' : 'dev
   expect(plottedY[4]).toBeGreaterThan(zero);
   await expect(pnl.locator('.performance-series')).toHaveAttribute('stroke', 'var(--negative)');
   if (standalone) await page.screenshot({ path: testInfo.outputPath('pnl-desktop.png') });
-  const initialRequests = requests.length;
+  expect(requests).toHaveLength(1);
   await metrics.getByRole('button', { name: 'Equity', exact: true }).click();
   await expect(page.getByRole('img', { name: 'Portfolio equity', exact: true })).toBeVisible();
   await expect(page.locator('.performance-heading h2')).toHaveText('$129,750.00');
-  expect(requests).toHaveLength(initialRequests);
+  expect(requests).toHaveLength(1);
   await metrics.getByRole('button', { name: 'P/L', exact: true }).click();
-  await expect(pnl).toBeVisible(); expect(requests).toHaveLength(initialRequests);
-  for (const label of ['1D', '1W', 'All time']) {
+  await expect(pnl).toBeVisible(); expect(requests).toHaveLength(1);
+  for (const [label, expected] of [['1D', '-$100.00'], ['1W', '-$200.00'], ['All time', '-$400.00']]) {
     await page.getByRole('group', { name: 'Performance period' }).getByRole('button', { name: label, exact: true }).click();
+    await expect(page.locator('.performance-heading h2')).toHaveText(expected);
     await expect(page.locator('.performance-panel')).toHaveAttribute('aria-busy', 'false');
-    await expect(pnl).toBeVisible(); await expect(page.locator('.performance-heading h2')).toHaveText('-$250.00');
+    await expect(pnl).toBeVisible();
   }
-  expect(requests).toHaveLength(4);
+  expect(requests.map(url => url.searchParams.get('period'))).toEqual(['30D', '1D', '1W', null]);
   expect(requests.every(url => url.searchParams.get('cashflow_types') === 'CSD,CSW,JNLC,ACATC' && url.searchParams.get('pnl_reset') === 'no_reset')).toBe(true);
   expect(requests.at(-1)!.searchParams.has('start')).toBe(true);
   await page.setViewportSize({ width: 390, height: 844 });

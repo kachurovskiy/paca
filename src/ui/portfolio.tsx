@@ -9,12 +9,16 @@ const periods: { value: Period; label: string }[] = [{ value: '1D', label: '1D' 
 const shares = (qty: number) => qty.toLocaleString('en-US', { maximumFractionDigits: 9 });
 
 export function PortfolioView({ session, history = false }: { session: Session; history?: boolean }) {
-  const model = useFeature(session.portfolio), [period, setPeriod] = useState<Period>('1M'), [loading, setLoading] = useState(true);
+  const model = useFeature(session.portfolio), [period, setPeriod] = useState<Period>('1M');
+  // A new selection must hide the previous period's data even before its effect runs.
+  const [loadedPeriod, setLoadedPeriod] = useState<Period>();
+  const loading = loadedPeriod !== period;
   const [metric, setMetric] = useState<PerformanceMetric>('pnl');
   useEffect(() => {
-    let active = true; setLoading(true);
-    const work = history ? session.portfolio.history() : session.portfolio.performance(period);
-    void work.finally(() => { if (active) setLoading(false); });
+    let active = true;
+    setLoadedPeriod(undefined);
+    if (history) void session.portfolio.history();
+    else void session.portfolio.performance(period).then(() => { if (active) setLoadedPeriod(period); });
     return () => { active = false; };
   }, [session, period, history]);
   const projection = session.portfolio.projection(Intl.DateTimeFormat().resolvedOptions().timeZone);
