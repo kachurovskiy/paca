@@ -53,6 +53,10 @@ This rebuild focuses on Alpaca day trading. Wickline's international feeds, news
 
 Performance charts show equity or cumulative P/L excluding deposits, withdrawals, cash journals, and ACAT cash transfers. Dividends, interest, and fees remain in performance. The 1D, 1W, 1M, and all-time views retain actual observations; incomplete cash-transfer data is reported as unavailable.
 
+**History** charts win rate by day, week, month, quarter, or year. The initial grouping is daily for up to 31 active days, weekly for up to 26 active weeks, and monthly for longer histories. Weeks start on Monday in your local time zone. Only periods with matched exits appear. Hover, tap, or focus the chart and use the arrow keys to inspect a period. Use **Compare with** to plot realized P/L, closed trades, average trade, or profit factor alongside win rate. Switching views uses the imported fills.
+
+A win is a fully closed trade with positive P/L before fees. Win rate includes breakeven trades in the denominator. The overall rate uses all closed trades. A gap means there were no closed trades that period. Realized P/L counts each partial exit on its own date. Win rate, average trade, and profit factor use the entire trade on its final exit date. Profit factor is gross gains divided by absolute gross losses and is unavailable without losing trades.
+
 Trade history combines partial fills and matches entries/exits FIFO. Complete imports reconstruct both long trades and short covers, including realized P/L before fees. Incomplete imports and unmatched fills remain explicit; incomplete imports retain the conservative matched-long-only reconstruction. JSON exports are available from history and performance.
 
 The footer's API activity view shows actual Trading API and Market Data API HTTP attempts over the past 60 seconds, with endpoint totals, retries, statuses, and failures. It excludes WebSocket messages and never records credentials or request bodies.

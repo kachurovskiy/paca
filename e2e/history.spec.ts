@@ -1,0 +1,144 @@
+import { expect, test } from '@playwright/test';
+import { BrokerFixture } from './support/broker';
+
+test.use({ timezoneId: 'America/New_York' });
+
+function fill(id: string, date: string, side: 'buy' | 'sell', price: number, qty = 1, symbol = 'SPY', time = '14:00') {
+  return { activity_type: 'FILL', type: 'fill', id, order_id: id, symbol, side, qty: String(qty),
+    price: String(price), transaction_time: date + 'T' + time + ':00Z' };
+}
+
+for (const standalone of [false, true]) test((standalone ? 'standalone' : 'development') +
+  ' History groups closed trades and partial exits locally without refetching fills', async ({ page }) => {
+  const broker = new BrokerFixture();
+  broker.activities = [
+    fill('open', '2026-03-27', 'buy', 100, 2),
+    fill('partial', '2026-03-30', 'sell', 120),
+    fill('close', '2026-03-31', 'sell', 90),
+    fill('short', '2026-03-31', 'sell', 100, 1, 'AMD'),
+    fill('cover', '2026-04-01', 'buy', 104, 1, 'AMD'),
+    fill('flat-open', '2026-04-01', 'buy', 110),
+    fill('flat-close', '2026-04-01', 'sell', 110, 1, 'SPY', '15:00'),
+    fill('second-short', '2026-04-02', 'sell', 105, 2, 'AMD'),
+    fill('partial-cover', '2026-04-06', 'buy', 95, 1, 'AMD'),
+  ];
+  await broker.install(page, standalone);
+  await broker.connected(page);
+  await page.getByRole('link', { name: 'history', exact: true }).click();
+  const total = page.locator('.outcome-stats dd');
+  await expect(total).toHaveText(['33.33%', '3', '+$16.00', '+$2.00', '2.50', '+$20.00', '-$10.00']);
+  const chart = page.getByRole('slider', { name: 'Inspect period' });
+  const detail = page.getByRole('group', { name: 'Period details' });
+  const period = (name: string) => page.getByRole('group', { name: 'History aggregation' }).getByRole('button', { name });
+  const bars = page.locator('.outcome-bar');
+  await expect(period('Daily')).toHaveAttribute('aria-pressed', 'true');
+  await expect(bars).toHaveCount(4);
+  await expect(chart).toHaveAttribute('aria-valuetext', /Apr 6, 2026, win rate —, 0 closed/);
+  await chart.press('ArrowLeft');
+  await expect(detail).toContainText('Win rate 0%');
+  await expect(detail).toContainText('2 closed · 0W / 1L / 1 flat');
+  await expect(detail).toContainText('Realized -$4.00');
+  await chart.press('Home');
+  await expect(detail).toContainText('Mar 30, 2026');
+  await expect(detail).toContainText('Win rate —');
+  await page.getByRole('button', { name: 'Next period' }).click();
+  await expect(detail).toContainText('Win rate 100%');
+  await expect(detail).toContainText('Realized -$10.00');
+  await expect(detail).toContainText('Avg. trade +$10.00');
+  await period('Weekly').click();
+  await expect(bars).toHaveCount(2);
+  await page.getByRole('button', { name: 'Previous period' }).click();
+  await expect(detail).toContainText('Week of Mar 30, 2026');
+  await expect(detail).toContainText('Win rate 33.33%');
+  await expect(detail).toContainText('Realized +$6.00');
+  const metric = page.getByLabel('Comparison statistic');
+  await metric.selectOption('profitFactor');
+  await expect(bars).toHaveCount(1);
+  await expect(detail).toContainText('Profit factor 2.50');
+  await period('Monthly').click();
+  await expect(detail).toContainText('Apr 2026');
+  await expect(detail).toContainText('Profit factor 0.00');
+  await metric.selectOption('averageTrade');
+  await expect(bars).toHaveCount(2);
+  await period('Quarterly').click();
+  await expect(detail).toContainText('Q2 2026');
+  await metric.selectOption('closedTrades');
+  await period('Yearly').click();
+  await expect(bars).toHaveCount(1);
+  await expect(detail).toContainText('3 closed · 1W / 1L / 1 flat');
+  await expect(page.getByRole('region', {name:'Ticker results table'}).getByRole('row').filter({hasText:'SPY'})).toContainText('50%');
+  const requests = () => broker.requests.filter(url => url.pathname.endsWith('/activities/FILL'));
+  expect(requests()).toHaveLength(1);
+  broker.activities = [];
+  await page.getByRole('button', { name: 'Refresh history' }).click();
+  await expect(chart).toHaveCount(0);
+  await expect(page.getByText(/Win rate and realized results will appear/)).toBeVisible();
+  expect(requests()).toHaveLength(2);
+  broker.badHistory = true;
+  await page.getByRole('button', { name: 'Refresh history' }).click();
+  await expect(page.getByRole('alert')).toContainText('incomplete');
+  await expect(chart).toHaveCount(0);
+  await expect(total).toHaveCount(0);
+  expect(broker.errors).toEqual([]);
+  expect(broker.writes).toEqual([]);
+});
+
+test('History plots and period inspection fit a phone and desktop', async ({ page }, info) => {
+  const broker = new BrokerFixture();
+  const results = [[12,-7],[6,9,-2],[18,-9,-11],[-3,14,9],[22,14],[1,8,-17],[-12,-7],
+    [-13,12],[23,14,-4],[11,4,0],[22,5],[-5,6,-3],[9,-4,5],[21,12],[10,-3],[13,15,-9]];
+  let day = Date.UTC(2026, 7, 17);
+  for (const trades of results) {
+    const date = new Date(day).toISOString().slice(0, 10);
+    for (const [i, pl] of trades.entries()) {
+      const symbol = ['SPY', 'AMD', 'MSFT'][i];
+      broker.activities.push(fill(date+symbol+'entry', date, 'buy', 100, 10, symbol),
+        fill(date+symbol+'exit', date, 'sell', 100+pl, 10, symbol, '18:30'));
+    }
+    day += (new Date(day).getUTCDay() === 5 ? 3 : 1) * 86_400_000;
+  }
+  await broker.install(page, true);
+  await broker.connected(page);
+  await page.getByRole('link', {name:'history',exact:true}).click();
+  const chart = page.getByRole('slider', {name:'Inspect period'});
+  await expect(chart).toHaveAttribute('aria-valuemax', '16');
+  const box = (await chart.boundingBox())!;
+  await page.mouse.move(box.x + 80, box.y + 55);
+  await expect(chart).toHaveAttribute('aria-valuenow','1');
+  await page.screenshot({path:info.outputPath('history-desktop.png')});
+  await page.setViewportSize({width:390,height:900});
+  await chart.press('End');
+  await expect(chart).toHaveAttribute('aria-valuenow','16');
+  expect(await page.evaluate(() => document.documentElement.scrollWidth)).toBe(390);
+  await page.screenshot({path:info.outputPath('history-mobile.png')});
+  expect(broker.errors).toEqual([]);
+});
+
+test('a partial import shows matched exits without inventing closed outcomes or shorts', async ({page}) => {
+  const broker = new BrokerFixture();
+  await broker.install(page);
+  const firstPage = [
+    fill('open', '2026-03-27', 'buy', 100, 2),
+    fill('partial', '2026-03-30', 'sell', 120),
+    fill('unmatched', '2026-03-27', 'sell', 100, 2, 'AMD'),
+    fill('cover', '2026-03-30', 'buy', 50, 2, 'AMD'),
+    ...Array.from({ length: 96 }, (_, i) => fill('opt' + i, '2026-03-27', 'buy', 1, 1, 'SPY260918C00600000')),
+  ];
+  await page.route('**/v2/account/activities/FILL?*', route => {
+    const next = new URL(route.request().url()).searchParams.has('page_token');
+    return route.fulfill({ json: next ? [{ id: 'invalid' }] : firstPage });
+  });
+  await broker.connected(page);
+  await page.getByRole('link', {name:'history',exact:true}).click();
+  await expect(page.getByRole('alert')).toContainText('incomplete');
+  await expect(page.locator('.history-note')).toContainText('Matched long fills only');
+  await expect(page.locator('.history-note')).toContainText('1 unmatched sell and 96 option fills');
+  await expect(page.locator('.outcome-stats dd')).toHaveText(['—', '0', '+$20.00', '—', '—', '+$20.00', '+$20.00']);
+  await expect(page.locator('.win-rate-series')).toHaveAttribute('d','');
+  await expect(page.locator('.outcome-bar')).toHaveCount(1);
+  await page.getByLabel('Comparison statistic').selectOption('profitFactor');
+  await expect(page.locator('.outcome-bar')).toHaveCount(0);
+  await expect(page.locator('.outcome-plot')).toContainText('No losing trades');
+  expect(broker.errors).toEqual([]);
+  expect(broker.writes).toEqual([]);
+});
