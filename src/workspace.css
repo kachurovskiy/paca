@@ -150,6 +150,7 @@ svg{flex-shrink:0}
   .workspace-sidebar,.without-dock .workspace-sidebar{grid-column:1/-1;grid-row:5;width:auto;display:block;max-height:650px;overflow:auto;border-top:1px solid var(--line)}.workspace-watchlist{border-right:0}.watchlist-items{max-height:252px}.watchlist-items button:first-child{grid-template-columns:1.25fr 1fr 1fr}.watchlist-items button:first-child span:last-child{display:block}.watchlist-items button:last-child{opacity:1}.watchlist-columns{grid-template-columns:1.25fr 1fr 1fr}.watchlist-columns span:last-child{display:inline}
   .trading-dock{grid-column:1/-1;grid-row:4;height:190px;width:auto;max-height:none;order:unset}.trading-dock.collapsed{height:39px}.dock-tabs{overflow-x:auto;gap:0}.dock-tabs button{font-size:.8125rem}.dock-broker{display:none}.section-heading>span{display:inline}.quick-sides{grid-template-columns:1fr 1fr}.quote-spread>span{display:inline}.session-footer{font-size:.6875rem;gap:8px}.chart-attribution{margin-left:0}.chart-heading{gap:4px}.chart-source{display:none}.chart-ohlc{gap:5px}.chart-actions button{min-width:22px}.indicator-legend button{font-size:.6875rem}
 }
+.cached-candles{position:absolute;z-index:5;bottom:62px;left:8px;pointer-events:none;padding:4px 8px;border:1px solid var(--border);border-radius:4px;background:var(--surface);color:var(--secondary);font-size:.75rem}
 .chart-canvas{position:relative}
 .chart-canvas[data-position-grip="price"] canvas{cursor:ns-resize!important}
 .chart-canvas[data-position-grip="time"] canvas{cursor:ew-resize!important}

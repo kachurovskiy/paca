@@ -27,6 +27,7 @@ interface Options {
   notice: (message: string) => void;
   indicators: () => void;
   exportImage: () => void;
+  clearCache: () => void;
   drawingAt: (x:number,y:number) => Drawing | undefined;
   edit: (id:string) => void;
   lastTime?: number;
@@ -120,6 +121,7 @@ export function chartMenu(host: HTMLElement, clientX: number, clientY: number, o
     {label:'Indicators', icon:'indicators', run:options.indicators},
     {label:'Save chart as PNG', icon:'camera', run:options.exportImage}
   ], [
+    {label:'Clear candle cache for '+config.symbol, icon:'reset', run:options.clearCache},
     {label:'Remove drawings', icon:'trash', danger:true, disabled:!config.drawings.some(d=>d.symbol===config.symbol),
       run:() => change({drawings:config.drawings.filter(d=>d.symbol!==config.symbol)})}
   ]);

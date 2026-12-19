@@ -26,6 +26,7 @@ export function TerminalView({session,vault,symbols,changeWatchlist}:{session:Se
   const [workspace,setWorkspace]=useState(()=>readWorkspace(vault,symbols)),[maximized,setMaximized]=useState<string>(),[tool,setTool]=useState<DrawingTool>('Cursor'),[controls,setControls]=useState(initialControls);
   const [dialog,setDialog]=useState<string>(),[alertDialog,setAlertDialog]=useState(false),[alertPrice,setAlertPrice]=useState(''),[direction,setDirection]=useState<PriceAlert['direction']>('crossing');
   const [ticker,setTicker]=useState(''),[compare,setCompare]=useState(''),[notice,setNotice]=useState(''),[tab,setTab]=useState<'positions'|'orders'|'alerts'>('positions');
+  useEffect(()=>{if(market.cacheWarning)setNotice(market.cacheWarning);},[market.cacheWarning]);
   const [replays,setReplays]=useState<Record<string,boolean>>({}),[sidebar,setSidebar]=useState(true),[dock,setDock]=useState(true),[objects,setObjects]=useState(false);
   const [activeBars, setActiveBars] = useState<readonly Candle[] | null>(null);
   const tickerInput=useRef<HTMLInputElement>(null);
