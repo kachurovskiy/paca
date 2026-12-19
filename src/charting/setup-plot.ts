@@ -1,4 +1,5 @@
 import type { IPrimitivePaneView, ISeriesPrimitive, Logical, SeriesAttachedParameter, UTCTimestamp } from 'lightweight-charts';
+import type { SetupMatch } from './similar-setups';
 import type { CanvasRenderingTarget2D } from 'fancy-canvas';
 
 export interface SetupPlot {
@@ -22,17 +23,71 @@ export function labelPositions(entry: number, stop: number, height: number) {
   return entry <= stop ? [top, bottom] : [bottom, top];
 }
 
+export function matchReturn({ percent }: SetupMatch) {
+  return `${percent > 0 ? '+' : ''}${percent.toFixed(2)}%`;
+}
+
+// A vertical mark identifies the signal. The segment starts at the next
+// open and finishes at the simulated exit, independent of the live levels.
+function drawMatches(api: SeriesAttachedParameter, ctx: CanvasRenderingContext2D, width: number, height: number,
+  matches: readonly SetupMatch[], reserved: number[]) {
+  const scale = api.chart.timeScale();
+  const labels: { left: number; right: number; y: number }[] = [];
+  ctx.save();
+  ctx.font = '600 11px "DM Sans Variable", system-ui';
+  ctx.textBaseline = 'middle';
+  ctx.setLineDash([]);
+  for (const [i, match] of matches.entries()) {
+    const x = scale.timeToCoordinate(match.time as UTCTimestamp);
+    const start = scale.timeToCoordinate(match.entryTime as UTCTimestamp);
+    const end = scale.timeToCoordinate(match.exitTime as UTCTimestamp);
+    if (x == null || start == null || end == null || x > width || end < 0) continue;
+    const entry = api.series.priceToCoordinate(match.entry), exit = api.series.priceToCoordinate(match.exit);
+    if (entry == null || exit == null) continue;
+    const color = match.percent > 0 ? '#087662' : match.percent < 0 ? '#b62143' : '#59647a';
+    ctx.fillStyle = color + '0d';
+    ctx.fillRect(x, 0, end - x, height);
+    ctx.fillStyle = color + '38';
+    ctx.fillRect(x - 1.5, 0, 3, height);
+    ctx.strokeStyle = ctx.fillStyle = color;
+    ctx.lineWidth = 2;
+    ctx.beginPath(); ctx.moveTo(start, entry); ctx.lineTo(end, exit); ctx.stroke();
+    ctx.beginPath(); ctx.arc(end, exit, 3.5, 0, 2 * Math.PI); ctx.fill();
+    ctx.fillStyle = '#fff';
+    ctx.beginPath(); ctx.arc(start, entry, 3, 0, 2 * Math.PI); ctx.fill(); ctx.stroke();
+
+    if (x < 0 || height < 90 || width < 100) continue;
+    const label = `${i + 1}  ${matchReturn(match)}`;
+    const w = Math.ceil(ctx.measureText(label).width) + 14;
+    const left = Math.max(4, Math.min(width - w - 4, x - w / 2));
+    const rows = [42, height - 46];
+    if (entry < height / 2) rows.reverse();
+    if (height > 152) rows.push(68, height - 72);
+    const y = rows.find(row => reserved.every(level => Math.abs(level - row) > 23) &&
+      labels.every(b => Math.abs(b.y - row) > 23 || left > b.right || left + w < b.left));
+    if (y === undefined) continue;
+    labels.push({ left, right: left + w, y });
+    ctx.lineWidth = 1;
+    ctx.beginPath(); ctx.roundRect(left, y - 10, w, 20, 4); ctx.fill(); ctx.stroke();
+    ctx.fillStyle = color;
+    ctx.fillText(label, left + 7, y);
+  }
+  ctx.restore();
+}
+
 /** A temporary annotation on the primary price series, independent of broker orders and saved drawings. */
 export class SetupLayer implements ISeriesPrimitive {
   private api?: SeriesAttachedParameter;
   private plot: SetupPlot | null = null;
+  private matches?: readonly SetupMatch[];
   private readonly views: IPrimitivePaneView[] = [{ zOrder: () => 'top', renderer: () => ({ draw: target => this.draw(target) }) }];
   attached(api: SeriesAttachedParameter) { this.api = api; }
   detached() { this.api = undefined; }
   paneViews() { return this.views; }
 
-  update(plot: SetupPlot | null) {
-    if (this.plot === plot) return;
+  update(plot: SetupPlot | null, matches?: readonly SetupMatch[]) {
+    if (this.plot === plot && this.matches === matches) return;
+    this.matches = matches;
     this.plot = plot;
     this.api?.requestUpdate();
   }
@@ -49,13 +104,17 @@ export class SetupLayer implements ISeriesPrimitive {
 
   private draw(target: CanvasRenderingTarget2D) {
     const { api, plot } = this;
-    if (!api || !plot) return;
-    const x = api.chart.timeScale().timeToCoordinate(plot.time as UTCTimestamp);
-    const entry = api.series.priceToCoordinate(plot.entry), stop = api.series.priceToCoordinate(plot.stop);
-    if (x === null || entry === null || stop === null) return;
+    if (!api) return;
+    const x = plot && api.chart.timeScale().timeToCoordinate(plot.time as UTCTimestamp);
+    const entry = plot && api.series.priceToCoordinate(plot.entry);
+    const stop = plot && api.series.priceToCoordinate(plot.stop);
     target.useMediaCoordinateSpace(({ context: ctx, mediaSize: { width, height } }) => {
-      if (x < 0 || x > width || width < 40 || height < 20) return;
-      const [entryY, stopY] = labelPositions(entry, stop, height);
+      if (width < 40 || height < 20) return;
+      const visible = plot && x !== null && x >= 0 && x <= width && entry !== null && stop !== null;
+      const levels = visible ? labelPositions(entry, stop, height) : [];
+      if (this.matches?.length) drawMatches(api, ctx, width, height, this.matches, levels);
+      if (!visible) return;
+      const [entryY, stopY] = levels;
       const left = Math.max(0, Math.min(x, width - 32));
       const right = Math.min(width, x + 96);
       ctx.save();

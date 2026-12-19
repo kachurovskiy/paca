@@ -1,6 +1,7 @@
-import { useEffect, useMemo, useState } from 'preact/hooks';
+import { useEffect, useMemo, useRef, useState } from 'preact/hooks';
 import type { Session } from '../app/session';
 import { analyzeTrend, sizeTrade, validRiskPercent, type TradePlan } from '../charting/trade-plan';
+import { similarSetups } from '../charting/similar-setups';
 import type { Candle } from '../charting/types';
 import { INTERVALS, type ChartConfig } from '../charting/workspace';
 import { isWorkingOrder } from '../core/orders';
@@ -30,6 +31,9 @@ export function useTradeSetup(session: Session, chart: ChartConfig, bars: readon
   const risk = Number(input);
   const interval = INTERVALS.find(item => item.value === chart.timeframe)!;
   const trend = useMemo(() => side && bars && !replaying ? analyzeTrend(bars, side) : null, [side, bars, replaying]);
+
+  const navigate = useRef<(time: number | null) => void>();
+  const matches = useMemo(() => side && bars && !replaying ? similarSetups(bars, side) : [], [side, bars, replaying]);
 
   // Read the same account, reservations and execution quotes as the manual
   // ticket. Recheck them at click time as quotes can change between renders.
@@ -81,7 +85,7 @@ export function useTradeSetup(session: Session, chart: ChartConfig, bars: readon
     setInput(value);
     if (validRiskPercent(Number(value))) changeRisk(Number(value));
   }
-  return { now, open, toggle, side, chooseSide, input, editRisk, interval, trend, result, proposal, plot, bars };
+  return { now, open, toggle, side, chooseSide, input, editRisk, interval, trend, result, proposal, plot, bars, matches, navigate };
 }
 
 export type TradeSetup = ReturnType<typeof useTradeSetup>;

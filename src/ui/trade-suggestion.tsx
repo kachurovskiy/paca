@@ -1,3 +1,5 @@
+import { holdingPeriod, minimumBars } from '../charting/similar-setups';
+import { matchReturn } from '../charting/setup-plot';
 import type { TradePlan } from '../charting/trade-plan';
 import { dollars, type TradeSetup } from './trade-setup';
 import { Icon } from './icons';
@@ -74,5 +76,42 @@ export function TradeSuggestion({ setup, busy, applied, apply, reset, notice }: 
       <p>{result.reason}</p>
       {applied && <button class="text-button" type="button" disabled={busy} onClick={reset}>Reset ticket</button>}
     </>}
+    {setup.side && setup.bars && <SimilarSetups setup={setup} notice={notice}/>}
+  </section>;
+}
+
+const signalDate = new Intl.DateTimeFormat('en-US', { timeZone: 'America/New_York', year: 'numeric', month: 'short', day: 'numeric' });
+const signalTime = new Intl.DateTimeFormat('en-US', { timeZone: 'America/New_York', hour: '2-digit', minute: '2-digit', hourCycle: 'h23' });
+
+function SimilarSetups({ setup, notice }: Pick<Props, 'setup' | 'notice'>) {
+  const { interval, matches, navigate, bars } = setup;
+  function show(time: number | null) {
+    if (navigate.current) navigate.current(time);
+    else notice('Turn off “Hide trade setup” in Hide options to view examples.');
+  }
+  return <section class="setup-matches" aria-label="Similar setups">
+    <div class="setup-heading">
+      <strong>Similar setups</strong>
+      {matches.length > 0 && <button class="text-button" type="button" aria-label="Return to latest candle" onClick={() => show(null)}>Latest</button>}
+    </div>
+    {!matches.length ? <p>{bars && bars.length < minimumBars ? `At least ${minimumBars} bars needed.` : 'No close matches in the loaded bars.'} Use Earlier on the chart to search further back.</p> : <>
+      <p>Simulated {setup.side === 'buy' ? 'longs' : 'shorts'} before costs, from the next open to the stop or {holdingPeriod}th close. Select a row to view it on the chart.</p>
+      <ol>
+        {matches.map((m, i) => <li key={m.time}>
+          <button type="button" onClick={() => show(m.time)} title="Show on chart">
+            <span class="match-index">{i + 1}</span>
+            <strong>{signalDate.format(m.time * 1000)}{interval.seconds < 86400 && ' · ' + signalTime.format(m.time * 1000)}</strong>
+            <strong class={m.percent > 0 ? 'positive' : m.percent < 0 ? 'negative' : ''}>{matchReturn(m)}</strong>
+            <span class="match-prices">{dollars(m.entry)} → {dollars(m.exit)} · Stop {dollars(m.stop)}</span>
+            <span class="match-exit">{m.reason === 'close' ? 'Time exit' : m.reason === 'gap' ? 'Gap through stop' : 'Stopped'} · {m.held} {m.held === 1 ? 'bar' : 'bars'}</span>
+          </button>
+        </li>)}
+      </ol>
+    </>}
+    <details>
+      <summary>How matches work</summary>
+      <p>Up to five separate examples, closest first. Paca compares 21 bars of price movement, recent highs and lows, and volatility on this chart. The latest bar can still change. Times are in New York.</p>
+      <p>Each simulation uses the same stop rules as Setup. A gap through the stop exits at the open. Otherwise it exits at the stop price or the tenth close. No fees, spread or slippage are included.</p>
+    </details>
   </section>;
 }

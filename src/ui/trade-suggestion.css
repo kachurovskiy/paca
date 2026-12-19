@@ -28,3 +28,18 @@
 .setup-actions button {flex:1;min-height:29px;padding:4px 8px}
 .setup-actions button:first-child {color:var(--accent-text);background:var(--selected);border-color:#b9ccff}
 .ticket-risk {display:flex;align-items:center;justify-content:space-between;font-size:.75rem;margin-bottom:8px}
+.setup-matches {margin-top:16px;border-top:1px solid var(--line)}
+.setup-matches .setup-heading {min-height:36px;margin-top:3px}
+.setup-matches .setup-heading+p {margin-top:0}
+.setup-matches .text-button {font-size:inherit}
+.setup-matches ol {list-style:none;padding:0;margin:10px 0}
+.setup-matches li {border-top:1px solid var(--line)}
+.setup-matches li:last-child {border-bottom:1px solid var(--line)}
+.setup-matches li button {
+  display:grid;width:100%;grid-template-columns:20px 1fr auto;align-items:center;gap:3px 6px;
+  padding:9px 3px;text-align:left;background:transparent;border:0;border-radius:0;font:inherit
+}
+.setup-matches li button:hover:not(:disabled),.setup-matches li button:focus-visible {background:var(--selected)}
+.setup-matches .match-index {text-align:center;background:var(--selected);color:var(--accent-text);line-height:20px;border-radius:4px;font-weight:650}
+.match-prices,.match-exit {grid-column:2/-1}
+.match-exit {font-size:.6875rem}

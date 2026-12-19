@@ -1,7 +1,7 @@
 import { expect, test, type Page } from '@playwright/test';
 import { BrokerFixture, MINUTE, OPEN, unlock } from './support/broker';
 
-async function setupTrade(page: Page, standalone = false) {
+async function setupTrade(page: Page, standalone = false, count = 30) {
   const broker = new BrokerFixture();
   broker.equity = 10_000;
   broker.bid = 99.98;
@@ -13,9 +13,9 @@ async function setupTrade(page: Page, standalone = false) {
     const minutes = url.searchParams.get('timeframe') === '1Min' ? 1 : 5;
     const falling = minutes === 1 || url.pathname.includes('/QQQ/');
     const width = minutes === 1 ? 2 : 1;
-    const bars = Array.from({ length: 30 }, (_, i) => {
-      const close = 100 + (i - 29) * (falling ? -0.25 : 0.25);
-      const time = OPEN + (60 + (i - 29) * minutes) * MINUTE;
+    const bars = Array.from({ length: count }, (_, i) => {
+      const close = 100 + (i - count + 1) * (falling ? -0.25 : 0.25);
+      const time = OPEN + (60 + (i - count + 1) * minutes) * MINUTE;
       return { t: new Date(time).toISOString(), o: close, h: close + width, l: close - width, c: close, v: 500 };
     });
     return route.fulfill({ json: { bars, next_page_token: null } });
@@ -41,6 +41,7 @@ async function setupTrade(page: Page, standalone = false) {
 test('the active pane and timeframe drive an editable setup without sending orders', async ({ page }, info) => {
   const { broker, setup, fill, risk, qty, limit, stop } = await setupTrade(page, true);
   await expect(risk).toHaveValue('1');
+  await expect(setup).toContainText('At least 52 bars needed');
   const chart1 = page.locator('[data-chart-id="chart-1"]');
   const chart2 = page.locator('[data-chart-id="chart-2"]');
   const plot = chart1.getByRole('img', { name: /Proposed trade/ });
@@ -221,6 +222,66 @@ test('plotting the proposed risk area survives focus mode, chart changes and PNG
   await expect(plot).toHaveAccessibleName(/Long setup/);
   await expect.poll(ink).toEqual([true, true]);
   await chart.screenshot({path: info.outputPath('setup-line.png')});
+  expect(broker.errors).toEqual([]);
+  expect(broker.writes).toEqual([]);
+});
+
+test('historical simulations mark the active chart and navigate without touching the order ticket', async ({page}, info) => {
+  const { setup, broker, qty, stop } = await setupTrade(page, true, 150);
+  const chart = page.locator('[data-chart-id="chart-1"]');
+  const matches = setup.getByRole('region', {name:'Similar setups'});
+  const examples = matches.getByTitle('Show on chart');
+  const pins = page.getByRole('img', {name:/Similar setup/});
+  await expect(examples).toHaveCount(4);
+  await expect(pins).toHaveCount(4);
+  await expect(pins.first()).toHaveAccessibleName('Similar setup 1 for SPY. Simulated +2.43% over 10 bars.');
+  await expect(examples.first()).toContainText('$92.50 → $94.75 · Stop $89.50');
+  await expect(examples.first()).toContainText('+2.43%');
+  const ink = () => chart.locator('.chart-canvas canvas').evaluateAll(elements => {
+    let win = 0, loss = 0, live = 0;
+    for (const canvas of elements as HTMLCanvasElement[]) {
+      if (!canvas.width || !canvas.height) continue;
+      const { data } = canvas.getContext('2d')!.getImageData(0, 0, canvas.width, canvas.height);
+      for (let i = 0; i < data.length; i += 4) {
+        if (data[i] === 8 && data[i + 1] === 118 && data[i + 2] === 98) win++;
+        if (data[i] === 182 && data[i + 1] === 33 && data[i + 2] === 67) loss++;
+        if (data[i] === 30 && data[i + 1] === 84 && data[i + 2] === 204) live++;
+      }
+    }
+    return [win > 20, loss > 20, live > 50];
+  });
+  await expect.poll(ink).toEqual([true, false, true]);
+  await page.screenshot({path: info.outputPath('matches-overview.png')});
+  await examples.last().click();
+  await expect.poll(ink).toEqual([true, false, false]);
+  await chart.screenshot({path: info.outputPath('matches-detail.png')});
+  broker.tradePrice = 100.01;
+  await broker.advance(page, 1000);
+  await expect(chart.locator('.chart-live-price')).toContainText('100.01');
+  await expect.poll(ink).toEqual([true, false, false]);
+  await setup.getByRole('button', {name:'Short', exact:true}).click();
+  await expect(examples.first()).toContainText('Stopped · 9 bars');
+  await expect(pins.first()).toHaveAccessibleName('Similar setup 1 for SPY. Simulated -3.24% over 9 bars.');
+  await expect.poll(ink).toEqual([false, true, false]);
+  await matches.getByRole('button', {name:'Return to latest candle'}).click();
+  await expect.poll(ink).toEqual([false, true, true]);
+  await chart.screenshot({path: info.outputPath('matches-return.png')});
+  await page.getByRole('button', {name:'Hide options'}).click();
+  await page.getByText('Hide trade setup', {exact:true}).click();
+  await expect(pins).toHaveCount(0);
+  await expect.poll(ink).toEqual([false, false, false]);
+  await page.getByRole('button', {name:'Hide options'}).click();
+  await page.getByText('Hide trade setup', {exact:true}).click();
+  await expect(pins).toHaveCount(4);
+  await page.setViewportSize({width:390, height:844});
+  await examples.last().click();
+  await expect(chart.locator('.chart-canvas')).toBeInViewport();
+  await expect.poll(ink).toEqual([false, true, false]);
+  await chart.screenshot({path: info.outputPath('matches-mobile.png')});
+  await setup.getByRole('button', {name:'Close setup'}).click();
+  await expect(pins).toHaveCount(0);
+  await expect(qty).toHaveValue('1');
+  await expect(stop).toHaveCount(0);
   expect(broker.errors).toEqual([]);
   expect(broker.writes).toEqual([]);
 });
