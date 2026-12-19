@@ -1,5 +1,6 @@
+import { lowerBound } from '../core/bar-history';
 import type { Timeframe } from '../core/types';
-import { calendarTimeToUtc, nextDate } from '../core/exchange-session';
+import { calendarTimeToUtc, nextDate, tradingDate } from '../core/exchange-session';
 import type { Candle } from './types';
 
 export const horizons = { '5D': '5 days', '1M': '1 month', '3M': '3 months', '6M': '6 months' };
@@ -46,6 +47,49 @@ export interface Projection {
   estimated: boolean;
   points: ProjectionPoint[];
   samples: number[];
+  comparison?: ReturnType<typeof compareProjection>;
+}
+
+/** Stop at the selected candle. Subsequent prices are only for scoring the forecast. */
+export function projectionWindow(bars: Candle[], anchor: number | undefined, steps: number, intraday: boolean) {
+  const index = anchor === undefined ? bars.length - 1 : lowerBound(bars, anchor, b => b.time);
+  const last = bars[index];
+  if (!last || (anchor !== undefined && last.time !== anchor)) return;
+  const history = intraday ? [last] : index === bars.length - 1 ? bars : bars.slice(0, index + 1);
+  if (!intraday) return {history, actual: bars.slice(index + 1, index + 1 + steps)};
+
+  // Intraday projections advance one trading day at a time. Find each day's
+  // final displayed close without walking every minute in a long history.
+  const actual: Candle[] = [];
+  const nextDay = (bar: Candle) => {
+    const boundary = calendarTimeToUtc(tradingDate(bar.time * 1000), '20:00') / 1000;
+    return lowerBound(bars, boundary, b => b.time);
+  };
+  if (index < bars.length - 1) {
+    let i = nextDay(last);
+    while (i < bars.length && actual.length < steps) {
+      i = nextDay(bars[i]);
+      actual.push(bars[i - 1]);
+    }
+  }
+  return {history, actual};
+}
+
+/** The anchor replaces its entire daily candle, whose later close was still unknown. */
+export function historyThroughCandle(daily: Candle[], anchor: Candle): Candle[] {
+  const cutoff = Date.parse(tradingDate(anchor.time * 1000)) / 1000;
+  return [...daily.slice(0, lowerBound(daily, cutoff, b => b.time)), anchor];
+}
+
+export function compareProjection(points: ProjectionPoint[], actual: Candle[]) {
+  const start = points[0].median;
+  let inside = 0, total = 0;
+  for (const [i, bar] of actual.entries()) {
+    const point = points[i + 1];
+    if (bar.close >= point.low && bar.close <= point.high) inside++;
+    total += Math.abs(bar.close - point.median) / start * 100;
+  }
+  return {actual, inside, meanError: actual.length ? total / actual.length : null};
 }
 
 // Match the shape at every scale from one to twenty bars. Divide by the

@@ -1,5 +1,5 @@
 import { expect, it } from 'vitest';
-import { patternEnds, projectionDates, projectionSpec, projectPrices, requiredBars } from './projection';
+import { compareProjection, historyThroughCandle, projectionWindow, patternEnds, projectionDates, projectionSpec, projectPrices, requiredBars } from './projection';
 
 function repeats(multipliers: number[]) {
   const closes: number[] = [];
@@ -60,4 +60,41 @@ it('uses exchange sessions, falls back to estimated weekdays and handles dayligh
   expect(approx.times[0]).toBe(Date.parse('2026-11-02T05:00Z') / 1000);
   const monthly = projectionDates('2026-12-01', 'monthly', 3, []);
   expect(monthly.times[1]).toBe(Date.parse('2027-02-01T05:00Z') / 1000);
+});
+
+it('forecasts from a historical cutoff without reading the realized closes or reusing their returns', () => {
+  const training = repeats([.8, 1.1, 1.4]);
+  const last = training.at(-1)!;
+  const unseen = [{...last, time:101, close:last.close * 1.2}, {...last, time:105, close:last.close * .7}];
+  const full = [...training, ...unseen, {...last, time:110}];
+  const {history, actual} = projectionWindow(full, last.time, 2, false)!;
+  expect(history).toEqual(training);
+  expect(actual).toEqual(unseen);
+  const projection = projectPrices(history, actual.map(b => b.time))!;
+  const changed = projectionWindow([...training, ...unseen.map(b => ({...b, close:1}))], last.time, 2, false)!;
+  expect(projectPrices(changed.history, changed.actual.map(b => b.time))).toEqual(projection);
+  const score = compareProjection(projection.points, actual);
+  expect(score.inside).toBe(1);
+  expect(score.meanError).toBeCloseTo(25);
+  expect(compareProjection(projection.points, [])).toMatchObject({inside:0, meanError:null});
+  expect(projectionWindow(full, 102, 2, false)).toBeUndefined();
+  expect(projectionWindow(full, 105, 2, false)?.actual).toEqual(full.slice(-1));
+  expect(projectionWindow(full, undefined, 2, false)?.history).toBe(full);
+});
+
+it('excludes the chosen intraday session from training and compares one close per subsequent trading day', () => {
+  const at = (date: string, close: number) => ({time:Date.parse(date)/1000, open:close, high:close, low:close, close, volume:1});
+  const bars = [
+    at('2026-03-06T15:00Z',100), at('2026-03-06T20:55Z',200),
+    at('2026-03-09T00:00Z',101), at('2026-03-09T13:30Z',102), at('2026-03-09T19:55Z',103),
+    at('2026-03-10T00:00Z',104), at('2026-03-10T13:30Z',105), at('2026-03-11T13:30Z',106),
+  ];
+  const daily = [at('2026-03-05T05:00Z',90), at('2026-03-06T05:00Z',200), at('2026-03-09T04:00Z',103)];
+  const window = projectionWindow(bars, bars[0].time, 2, true)!;
+  expect(historyThroughCandle(daily, window.history[0])).toEqual([daily[0], bars[0]]);
+  expect(window.actual).toEqual([bars[4], bars[6]]);
+  expect(historyThroughCandle(daily, bars[2])).toEqual([daily[0], daily[1], bars[2]]);
+  expect(projectionWindow(bars, bars[3].time, 5, true)?.actual).toEqual([bars[6], bars[7]]);
+  expect(projectionWindow(bars, bars[6].time, 5, true)?.actual).toEqual([bars[7]]);
+  expect(projectionWindow(bars.slice(0, 2), bars[0].time, 5, true)?.actual).toEqual([]);
 });
