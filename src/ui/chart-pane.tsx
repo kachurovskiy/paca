@@ -3,8 +3,9 @@ import { createChart, CandlestickSeries, BarSeries, LineSeries, AreaSeries, Base
   type IChartApi, type ISeriesApi, type SeriesType, type UTCTimestamp, type Time, type IPriceLine } from 'lightweight-charts';
 import type { Session } from '../app/session';
 import { candles, liveCandle, regularBar, exchangeCalendarBars } from '../charting/data';
-import { INDICATORS, PALETTE, heikinAshi, indicatorLabel } from '../charting/indicators';
+import { INDICATORS, UP as up, DOWN as down, heikinAshi, indicatorLabel, plotColor } from '../charting/indicators';
 import type { Candle, IndicatorInstance } from '../charting/types';
+import { drawingColor } from '../charting/drawing-colors';
 import { BandFill, DrawingLayer } from '../charting/primitives';
 import { INTERVALS, type ChartConfig, type Drawing, type DrawingTool } from '../charting/workspace';
 import { ViewRangeLink, indexAtTime, timeAtIndex } from '../charting/view-range';
@@ -22,7 +23,6 @@ export class ChartLink {
   subscribe(listener: CrosshairListener) { this.listeners.add(listener); return () => this.listeners.delete(listener); }
   move(source: string, time: number | null) { if(this.publishing) return; this.publishing=true; try { this.listeners.forEach(l=>l(source,time)); } finally {this.publishing=false;} }
 }
-const up='#089981',down='#f23645',blue='#2962ff';
 type ChartRuntime = { chart: IChartApi; main: ISeriesApi<SeriesType>; data: SeriesData; baseline?: number; indicators: ISeriesApi<SeriesType>[]; studyKey?: string; studies: Map<string,{series:ISeriesApi<SeriesType>[];fills:BandFill[]}>; lines: IPriceLine[]; layer: DrawingLayer; compare?: ISeriesApi<'Line'>; compareSymbol?: string };
 const timestamp=(time:number)=>time as UTCTimestamp;
 const timeLabel=new Intl.DateTimeFormat('en-US',{timeZone:'America/New_York',hour:'2-digit',minute:'2-digit',hour12:false});
@@ -94,7 +94,7 @@ export function ChartPane({ session, config, active, maximized, tool, magnet, li
     // Resolve the workspace palette once for the canvas and its PNG exports.
     const style=getComputedStyle(host.current);
     const color=(name:string)=>style.getPropertyValue(name).trim();
-    const borderColor=color('--line'), gridColor=color('--grid');
+    const borderColor=color('--line'), gridColor=color('--grid'), blue=color('--accent');
     const crosshairLine={color:color('--muted'),labelBackgroundColor:color('--text')};
     const chart=createChart(host.current,{autoSize:true,
       layout:{background:{type:ColorType.Solid,color:color('--surface')},textColor:color('--secondary'),fontFamily:'DM Sans Variable, system-ui',fontSize:12,
@@ -167,7 +167,8 @@ export function ChartPane({ session, config, active, maximized, tool, magnet, li
       if(rebuild){for(const s of r.indicators)r.chart.removeSeries(s);r.indicators=[];r.studies.clear();r.studyKey=studyKey;}
       // Keep series and pane sizes stable between quote updates.
       let pane=1;
-      for(const instance of config.indicators.filter(i=>!hideStudies&&!i.hidden)){
+      for(const [index,instance] of config.indicators.entries()){
+        if(hideStudies||instance.hidden)continue;
         const def=INDICATORS[instance.type];if(!def)continue;
         const calculationBars=['vwap','vwapbands','pivots'].includes(instance.type)?exchangeCalendarBars(bars):bars;
         const output=def.calc(calculationBars,instance.params,{tfSec:INTERVALS.find(t=>t.value===config.timeframe)!.seconds});
@@ -175,7 +176,7 @@ export function ChartPane({ session, config, active, maximized, tool, magnet, li
         let first:ISeriesApi<SeriesType>|undefined;
         const study=r.studies.get(instance.id)??{series:[],fills:[]};r.studies.set(instance.id,study);
         for(const [plotIndex,plot] of def.plots.entries()){
-          const opts={color:instance.colors?.[plot.key]??(plot.color==='auto'?PALETTE[config.indicators.indexOf(instance)%PALETTE.length]:plot.color)??blue,title:'',priceLineVisible:false,lastValueVisible:false,
+          const opts={color:plotColor(plot,instance,index),title:'',priceLineVisible:false,lastValueVisible:false,
             priceScaleId:def.scale==='volume'?`volume-${instance.id}`:'right',priceFormat:{type:def.format==='volume'?'volume' as const:'price' as const,precision:def.precision??2,minMove:10**-(def.precision??2)}};
           const s:ISeriesApi<SeriesType>=study.series[plotIndex]??(plot.type==='histogram'?r.chart.addSeries(HistogramSeries,opts,paneIndex):r.chart.addSeries(LineSeries,{...opts,
             lineWidth:(plot.width===1?1:2),lineType:plot.type==='step'?LineType.WithSteps:LineType.Simple,lineVisible:plot.type!=='dots',pointMarkersVisible:plot.type==='dots',pointMarkersRadius:2},paneIndex));
@@ -193,7 +194,7 @@ export function ChartPane({ session, config, active, maximized, tool, magnet, li
         r.chart.panes().forEach((p,i)=>p.setStretchFactor(i===0?4:1));}
       if(r.compare && (!config.compare||config.compare!==r.compareSymbol)){r.chart.removeSeries(r.compare);r.compare=undefined;r.chart.applyOptions({leftPriceScale:{visible:false}});}
       let comparisonBars:Candle[]=[];
-      if(config.compare && comparison.length){if(!r.compare){r.compare=r.chart.addSeries(LineSeries,{color:'#e7b763',lineWidth:2,title:config.compare,priceScaleId:'left',priceLineVisible:false});r.chart.applyOptions({leftPriceScale:{mode:PriceScaleMode.Percentage,visible:true}});}r.compareSymbol=config.compare;
+      if(config.compare && comparison.length){if(!r.compare){r.compare=r.chart.addSeries(LineSeries,{color:'#d65a00',lineWidth:2,title:config.compare,priceScaleId:'left',priceLineVisible:false});r.chart.applyOptions({leftPriceScale:{mode:PriceScaleMode.Percentage,visible:true}});}r.compareSymbol=config.compare;
         comparisonBars=liveCandle(comparison,comparisonQuote,config.timeframe).filter(b=>(config.extended||INTERVALS.find(t=>t.value===config.timeframe)!.seconds>=86400||regularBar(b.time))&&(!bars.length||b.time<=bars.at(-1)!.time));
         r.data.write(r.compare,comparisonBars.map(b=>({time:timestamp(b.time),value:b.close})));
       }else if(r.compare)r.data.write(r.compare,[]);
@@ -218,8 +219,9 @@ export function ChartPane({ session, config, active, maximized, tool, magnet, li
     if(replay!==null||hideOrders)return;
     const position=portfolio.positions.find(p=>p.symbol===config.symbol);
     if(position)r.lines.push(r.main.createPriceLine({price:position.avgEntryPrice,color:position.side==='long'?up:down,lineStyle:LineStyle.Dashed,lineWidth:1,axisLabelVisible:true,title:`${position.side.toUpperCase()} ${Math.abs(position.qty)}`}));
-    for(const order of portfolio.orders.filter(o=>o.symbol===config.symbol&&!['filled','canceled','expired','rejected','replaced'].includes(o.status))){const price=order.limitPrice??order.stopPrice;if(price)r.lines.push(r.main.createPriceLine({price,color:'#e7b763',lineStyle:LineStyle.Dotted,lineWidth:1,axisLabelVisible:true,title:`${order.side.toUpperCase()} ${order.qty??''}`}));}
+    for(const order of portfolio.orders.filter(o=>o.symbol===config.symbol&&!['filled','canceled','expired','rejected','replaced'].includes(o.status))){const price=order.limitPrice??order.stopPrice;if(price)r.lines.push(r.main.createPriceLine({price,color:'#ac5800',lineStyle:LineStyle.Dotted,lineWidth:1,axisLabelVisible:true,title:`${order.side.toUpperCase()} ${order.qty??''}`}));}
   },[portfolio.positions,portfolio.orders,replay,hideOrders,config.symbol,config.type]);
+  const selectedDrawing=selected&&config.drawings.find(d=>d.id===selected&&d.symbol===config.symbol);
   const last=hover??bars.at(-1), seconds=INTERVALS.find(t=>t.value===config.timeframe)!.seconds;
   const remaining=last?Math.ceil(last.time+seconds-now/1000):0;
   const saveImage=()=>{try{const canvas=runtime.current?.chart.takeScreenshot(true);if(!canvas)return;const link=document.createElement('a');link.download=`paca-${config.symbol}-${config.timeframe}.png`;link.href=canvas.toDataURL('image/png');link.click();}catch(e){setError(`PNG export: ${e instanceof Error?e.message:'unavailable'}`);}};
@@ -244,7 +246,7 @@ export function ChartPane({ session, config, active, maximized, tool, magnet, li
     {loading&&<div class="chart-overlay" role="status">Loading {config.symbol}…</div>}
     {error&&<div class="chart-error" role="alert">{error}</div>}
     {anchor&&<form class="chart-note" onSubmit={e=>{e.preventDefault();change({drawings:[...config.drawings,{...anchor,text:note.slice(0,200)}]});setAnchor(undefined);done();}}><input autoFocus aria-label="Chart note" placeholder={anchor.tool==='Table'?'A,B | C,D':'Add text'} value={note} maxLength={200} onInput={e=>setNote(e.currentTarget.value)}/><button>Add note</button><button type="button" onClick={()=>setAnchor(undefined)}>Cancel</button></form>}
-    {selected&&config.drawings.some(d=>d.id===selected&&d.symbol===config.symbol)&&<div class="drawing-edit"><span>Drawing selected</span><input type="color" aria-label="Drawing color" value={config.drawings.find(d=>d.id===selected)?.color} onChange={e=>change({drawings:config.drawings.map(d=>d.id===selected?{...d,color:e.currentTarget.value}:d)})}/><button onClick={()=>{change({drawings:config.drawings.filter(d=>d.id!==selected)});setSelected(undefined);}}>Delete</button></div>}
+    {selectedDrawing&&<div class="drawing-edit"><span>Drawing selected</span><input type="color" aria-label="Drawing color" value={drawingColor(selectedDrawing)} onChange={e=>change({drawings:config.drawings.map(d=>d.id===selected?{...d,color:e.currentTarget.value}:d)})}/><button onClick={()=>{change({drawings:config.drawings.filter(d=>d.id!==selected)});setSelected(undefined);}}>Delete</button></div>}
     <div class="chart-bottom"><button aria-pressed={replay!==null} onClick={()=>{const next=replay===null?Math.max(1,Math.floor(replayLength*.7)):null;setReplay(next);setPlaying(false);replayChanged(next!==null);}} disabled={!replayLength||loadingOlder}>{replay===null?'Replay':'Exit replay'}</button>
       {replay!==null?<><button onClick={()=>setPlaying(!playing)}>{playing?'Pause':'Play'}</button><button aria-label="Next candle" onClick={()=>setReplay(Math.min(replayLength,replay+1))}>Step</button><input aria-label="Replay position" type="range" min="1" max={replayLength} value={replay} onInput={e=>setReplay(Number(e.currentTarget.value))}/><select aria-label="Replay speed" value={speed} onChange={e=>setSpeed(Number(e.currentTarget.value))}>{[.5,1,2,5,10].map(s=><option value={s}>{s}×</option>)}</select><span>{replay}/{replayLength}</span></>
         :<><span class="chart-live-price">{config.type==='Heikin Ashi'?'Synthetic OHLC · ':''}{money(market.quotes[config.symbol]?.price)}{remaining>0&&remaining<=seconds&&seconds<86400?` · ${Math.floor(remaining/60)}:${String(remaining%60).padStart(2,'0')}`:''}</span><button onClick={()=>{link.views.lead(config.id);runtime.current?.chart.timeScale().scrollToRealTime();}}>Latest</button></>}

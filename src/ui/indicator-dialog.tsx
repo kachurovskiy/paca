@@ -1,5 +1,5 @@
 import { useState } from 'preact/hooks';
-import { CATEGORIES, INDICATORS, indicatorLabel } from '../charting/indicators';
+import { CATEGORIES, INDICATORS, indicatorLabel, plotColor } from '../charting/indicators';
 import { newIndicator } from '../charting/workspace';
 import type { IndicatorInstance } from '../charting/types';
 
@@ -12,7 +12,7 @@ export function IndicatorDialog({symbol,instances,change,close}:{symbol:string;i
     {instance&&def?<div class="indicator-settings"><p>{def.description}</p><form onSubmit={e=>{e.preventDefault();setEditing(undefined);}}>
       <div class="settings-fields">{def.params.map(p=><label key={p.key}>{p.label}{p.type==='select'?<select value={instance.params[p.key]} onChange={e=>update({params:{...instance.params,[p.key]:e.currentTarget.value}})}>{p.options?.map(o=><option value={o}>{p.optionLabels?.[o]??o}</option>)}</select>
         :<input type="number" required min={p.min} max={p.max} step={p.step??1} value={instance.params[p.key]} onChange={e=>{if(e.currentTarget.checkValidity())update({params:{...instance.params,[p.key]:Number(e.currentTarget.value)}});}}/>}</label>)}</div>
-      <div class="plot-colors">{def.plots.map(p=><label>{p.title}<input type="color" value={instance.colors?.[p.key]??(p.color?.startsWith('#')?p.color:'#73a5ff')} onInput={e=>update({colors:{...instance.colors,[p.key]:e.currentTarget.value}})}/></label>)}</div>
+      <div class="plot-colors">{def.plots.map(p=><label>{p.title}<input type="color" value={plotColor(p,instance,instances.indexOf(instance))} onInput={e=>update({colors:{...instance.colors,[p.key]:e.currentTarget.value}})}/></label>)}</div>
       <div class="dialog-actions"><button class="primary">Done</button><button type="button" onClick={()=>{change(instances.filter(i=>i.id!==instance.id));setEditing(undefined);}}>Remove study</button></div></form></div>
       :<><input autoFocus class="indicator-search" aria-label="Search indicators" placeholder={`Search ${Object.keys(INDICATORS).length} indicators…`} value={search} onInput={e=>setSearch(e.currentTarget.value)}/>
         {!!instances.length&&<div class="active-studies"><h3>On this chart</h3>{instances.map(i=><div><button onClick={()=>setEditing(i.id)}>{indicatorLabel(INDICATORS[i.type],i)} <small>Edit</small></button><button aria-label={`${i.hidden?'Show':'Hide'} ${INDICATORS[i.type].short}`} onClick={()=>change(instances.map(v=>v.id===i.id?{...v,hidden:!v.hidden}:v))}>{i.hidden?'Show':'Hide'}</button><button aria-label={`Remove ${INDICATORS[i.type].short} study`} onClick={()=>change(instances.filter(v=>v.id!==i.id))}>×</button></div>)}</div>}

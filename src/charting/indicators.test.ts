@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest';
-import { INDICATORS, defaultParams, sma, ema, rsi, bb, macd, vwap, heikinAshi, highest, lowest } from './indicators';
+import { INDICATORS, PALETTE, plotColor, defaultParams, sma, ema, rsi, bb, macd, vwap, heikinAshi, highest, lowest } from './indicators';
 import type { Candle } from './types';
 
 const bars:Candle[]=Array.from({length:600},(_,i)=>{const open=100+i*.03+Math.sin(i*.19)*2,close=open+Math.sin(i*.8)*.8;
@@ -11,6 +11,13 @@ describe('Wickline TypeScript indicator port',()=>{
       const values=def.calc(input,defaultParams(key),{tfSec:300});
       for(const plot of def.plots){expect(values[plot.key],plot.key).toHaveLength(input.length);expect(values[plot.key].every(n=>typeof n==='number')).toBe(true);}
     }
+  });
+  it('uses the study palette until a plot has a saved custom color',()=>{
+    const instance={id:'a',type:'sma',params:defaultParams('sma')};
+    const plot=INDICATORS.sma.plots[0];
+    expect(plotColor(plot,instance,PALETTE.length+1)).toBe(PALETTE[1]);
+    expect(plotColor({...plot,color:'#123456'},instance,1)).toBe('#123456');
+    expect(plotColor(plot,{...instance,colors:{[plot.key]:'#abcdef'}},1)).toBe('#abcdef');
   });
   it('matches independent SMA, EMA, RSI and Bollinger values',()=>{
     expect(sma([1,2,3,4,5],3)).toEqual([NaN,NaN,2,3,4]);

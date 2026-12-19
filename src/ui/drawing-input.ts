@@ -1,6 +1,7 @@
 import type { IChartApi, ISeriesApi, Logical, SeriesType } from 'lightweight-charts';
 import type { Candle } from '../charting/types';
 import type { ChartConfig, ChartPoint, Drawing, DrawingTool } from '../charting/workspace';
+import { defaultDrawingColor } from '../charting/drawing-colors';
 import { cursorTool, freehand, pathTool, pointsNeeded, textTool } from '../charting/tools';
 import { measurement } from '../charting/measurement';
 import { indexAtTime, timeAtIndex } from '../charting/view-range';
@@ -74,9 +75,10 @@ export function attachDrawingInput({element, chart, main, layer, state, bars, ti
     ruler?.readout.remove();ruler=undefined;
     pointer=undefined;start=undefined;zoom?.box.remove();zoom=undefined;drag=undefined;points=[];layer.preview();
   };
-  const make=(points:ChartPoint[]):Drawing=>({
-    id:'preview',symbol:state().config.symbol,tool:activeTool(),points,color:'#e7b763'
-  });
+  const make=(points:ChartPoint[]):Drawing=>{
+    const tool=activeTool();
+    return {id:'preview',symbol:state().config.symbol,tool,points,color:defaultDrawingColor(tool)};
+  };
   const show=(drawing:Drawing)=>{
     layer.preview(drawing);
     if(ruler){

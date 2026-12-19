@@ -1,7 +1,18 @@
 import { volumeProfile } from './volume-profile';
 import { expect, test } from 'vitest';
+import { defaultDrawingColor, drawingColor } from './drawing-colors';
 import { DRAWING_TOOLS, pointsNeeded } from './tools';
 import { initialWorkspace, readWorkspace, shareDrawings, workspaceForStorage } from './workspace';
+
+test('rulers retain automatic gain/loss colors without recoloring saved drawings',()=>{
+  const points=[{time:100,price:50},{time:200,price:45}];
+  const saved={id:'a',symbol:'SPY',tool:'Measure' as const,points,color:'#e7b763'};
+  expect(drawingColor(saved)).toBe('#d82d43');
+  expect(drawingColor({...saved,points:[...points].reverse()})).toBe('#2962ff');
+  expect(drawingColor({...saved,color:defaultDrawingColor('Measure')})).toBe(drawingColor(saved));
+  expect(drawingColor({...saved,color:'#2962ff'})).toBe('#2962ff');
+  expect(drawingColor({...saved,tool:'Trend line'})).toBe(saved.color);
+});
 
 test('drawing tools round-trip their anchors and reject unfinished gestures',()=>{
   const workspace=initialWorkspace(['SPY']);

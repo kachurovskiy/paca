@@ -2,6 +2,7 @@ import { measurement, priceChange } from './measurement';
 import { volumeProfile } from './volume-profile';
 import type { Candle } from './types';
 import type { Drawing } from './workspace';
+import { drawingColor } from './drawing-colors';
 import { freehand, patterns, pitchfork, stamps } from './tools';
 
 interface XY { x: number; y: number }
@@ -95,7 +96,7 @@ export function drawObject(ctx:CanvasRenderingContext2D, d:Drawing, p:XY[], spac
     case 'Measure': {
       if(right<0||left>w||Math.max(y,y2)<0||top>h)break;
       const {price,span}=measurement(start,end,space.times,space.interval);
-      const color=d.color!=='#e7b763'?d.color:delta<0?'#d82d43':'#2962ff';
+      const color=drawingColor(d);
       const midX=x+dx/2, midY=y+dy/2;
       ctx.fillStyle=color+'30';ctx.fillRect(x,y,dx,dy);
       ctx.strokeStyle=color;ctx.lineWidth=1.5;
@@ -114,6 +115,7 @@ export function drawObject(ctx:CanvasRenderingContext2D, d:Drawing, p:XY[], spac
       ctx.fillStyle='#fff';ctx.textAlign='center';
       ctx.fillText(price,bx+width/2,by+17,width-10);
       ctx.fillText(span,bx+width/2,by+33,width-10);
+      ctx.fillStyle=color;
       textHit.rect(bx,by,width,height);
       break;
     }

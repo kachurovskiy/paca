@@ -4,18 +4,24 @@
 // The math helpers are also exported as `ta` for user scripts (see script-worker.js).
 
 import { withAlpha, t } from './labels';
-import type { Candle, IndicatorDefinition, IndicatorInstance, IndicatorParameter, ParameterValues, IndicatorFill } from './types';
+import type { Candle, IndicatorDefinition, IndicatorInstance, IndicatorParameter, ParameterValues, IndicatorFill, IndicatorPlot } from './types';
 
 
 const isNum = Number.isFinite;
 const DAY = 86400;
 
 // Candle colors of the current theme (live bindings: importers see updates).
-export let UP = '#2EBD85';
-export let DOWN = '#F6465D';
+export let UP = '#089981';
+export let DOWN = '#F23645';
 export function setTrendColors(up: string, down: string) { UP = up; DOWN = down; }
 const alpha = withAlpha;
-export const PALETTE = ['#4FA3F7', '#FF9800', '#E040FB', '#00BCD4', '#FFEB3B', '#4CAF50', '#F06292', '#8D6E63'];
+const studyBlue = '#1976D2';
+export const PALETTE = [studyBlue, '#D65A00', '#9334CB', '#00838F', '#AF7900', '#34853B', '#D62F6C', '#795548'];
+
+export function plotColor(plot: IndicatorPlot, instance: IndicatorInstance, index: number) {
+  const initial = plot.color === 'auto' ? PALETTE[index % PALETTE.length] : plot.color;
+  return instance.colors?.[plot.key] ?? initial ?? studyBlue;
+}
 
 // ---------------------------------------------------------------------------
 // Math helpers (all take/return plain arrays)
@@ -894,7 +900,7 @@ export const INDICATORS: Record<string, IndicatorDefinition> = {
   macross: {
     name: t('ind.macross.name'), short: 'MA Cross', description: t('ind.macross.desc'), category: 'Moving averages', overlay: true,
     params: [P('fast', t('ind.p.fastLength'), 9), P('slow', t('ind.p.slowLength'), 21), { key: 'kind', label: t('ind.p.type'), def: 'EMA', type: 'select', options: ['EMA', 'SMA'] }],
-    plots: [{ key: 'fast', title: t('ind.plot.fast'), color: '#00BCD4' }, { key: 'slow', title: t('ind.plot.slow'), color: '#FF9800' }],
+    plots: [{ key: 'fast', title: t('ind.plot.fast'), color: '#008C9C' }, { key: 'slow', title: t('ind.plot.slow'), color: '#D76A00' }],
     calc: (bars, p) => {
       const c = source(bars), f = p.kind === 'SMA' ? sma : ema;
       return { fast: f(c, p.fast), slow: f(c, p.slow) };
@@ -929,9 +935,9 @@ export const INDICATORS: Record<string, IndicatorDefinition> = {
       P('len3', t('ind.p.lengthOf', { name: 'MA #3' }), 100), P('len4', t('ind.p.lengthOf', { name: 'MA #4' }), 200), SRC(),
     ],
     plots: [
-      { key: 'ma1', title: 'MA #1', color: '#F6C309', width: 1 },
-      { key: 'ma2', title: 'MA #2', color: '#FB9800', width: 1 },
-      { key: 'ma3', title: 'MA #3', color: '#FB6500', width: 1 },
+      { key: 'ma1', title: 'MA #1', color: '#AD8A00', width: 1 },
+      { key: 'ma2', title: 'MA #2', color: '#DF7900', width: 1 },
+      { key: 'ma3', title: 'MA #3', color: '#ED5000', width: 1 },
       { key: 'ma4', title: 'MA #4', color: '#F60C0C', width: 1 },
     ],
     calc: (bars, p) => {
@@ -955,9 +961,9 @@ export const INDICATORS: Record<string, IndicatorDefinition> = {
     name: t('ind.bb.name'), short: 'BB', description: t('ind.bb.desc'), category: 'Bands & channels', overlay: true,
     params: [P('length', t('ind.p.length'), 20), P('mult', t('ind.p.stdDev'), 2, 0.1, 10, 0.1), SRC()],
     plots: [
-      { key: 'upper', title: t('ind.plot.upper'), color: '#4FA3F7', width: 1 },
+      { key: 'upper', title: t('ind.plot.upper'), color: studyBlue, width: 1 },
       { key: 'basis', title: t('ind.plot.basis'), color: '#FF6D00', width: 1 },
-      { key: 'lower', title: t('ind.plot.lower'), color: '#4FA3F7', width: 1 },
+      { key: 'lower', title: t('ind.plot.lower'), color: studyBlue, width: 1 },
     ],
     fills: [{ from: 'upper', to: 'lower', color: 'rgba(33, 150, 243, 0.07)' }],
     calc: (bars, p) => bb(source(bars, p.source), p.length, p.mult),
@@ -966,9 +972,9 @@ export const INDICATORS: Record<string, IndicatorDefinition> = {
     name: t('ind.keltner.name'), short: 'KC', description: t('ind.keltner.desc'), category: 'Bands & channels', overlay: true,
     params: [P('length', t('ind.p.length'), 20), P('mult', t('ind.p.mult'), 2, 0.1, 10, 0.1), P('atrLength', t('ind.p.lengthOf', { name: 'ATR' }), 10)],
     plots: [
-      { key: 'upper', title: t('ind.plot.upper'), color: '#4FA3F7', width: 1 },
-      { key: 'basis', title: t('ind.plot.basis'), color: '#4FA3F7', width: 1 },
-      { key: 'lower', title: t('ind.plot.lower'), color: '#4FA3F7', width: 1 },
+      { key: 'upper', title: t('ind.plot.upper'), color: studyBlue, width: 1 },
+      { key: 'basis', title: t('ind.plot.basis'), color: studyBlue, width: 1 },
+      { key: 'lower', title: t('ind.plot.lower'), color: studyBlue, width: 1 },
     ],
     fills: [{ from: 'upper', to: 'lower', color: 'rgba(33, 150, 243, 0.07)' }],
     calc: (bars, p) => {
@@ -980,9 +986,9 @@ export const INDICATORS: Record<string, IndicatorDefinition> = {
     name: t('ind.donchian.name'), short: 'DC', description: t('ind.donchian.desc'), category: 'Bands & channels', overlay: true,
     params: [P('length', t('ind.p.length'), 20)],
     plots: [
-      { key: 'upper', title: t('ind.plot.upper'), color: '#4FA3F7', width: 1 },
+      { key: 'upper', title: t('ind.plot.upper'), color: studyBlue, width: 1 },
       { key: 'basis', title: t('ind.plot.basis'), color: '#FF6D00', width: 1 },
-      { key: 'lower', title: t('ind.plot.lower'), color: '#4FA3F7', width: 1 },
+      { key: 'lower', title: t('ind.plot.lower'), color: studyBlue, width: 1 },
     ],
     fills: [{ from: 'upper', to: 'lower', color: 'rgba(33, 150, 243, 0.07)' }],
     calc: (bars, p) => {
@@ -994,9 +1000,9 @@ export const INDICATORS: Record<string, IndicatorDefinition> = {
     name: t('ind.envelopes.name'), short: 'Env', description: t('ind.envelopes.desc'), category: 'Bands & channels', overlay: true,
     params: [P('length', t('ind.p.length'), 20), P('percent', t('ind.p.percent'), 10, 0.1, 100, 0.1)],
     plots: [
-      { key: 'upper', title: t('ind.plot.upper'), color: '#4FA3F7', width: 1 },
+      { key: 'upper', title: t('ind.plot.upper'), color: studyBlue, width: 1 },
       { key: 'basis', title: t('ind.plot.basis'), color: '#FF6D00', width: 1 },
-      { key: 'lower', title: t('ind.plot.lower'), color: '#4FA3F7', width: 1 },
+      { key: 'lower', title: t('ind.plot.lower'), color: studyBlue, width: 1 },
     ],
     fills: [{ from: 'upper', to: 'lower', color: 'rgba(33, 150, 243, 0.07)' }],
     calc: (bars, p) => {
@@ -1008,9 +1014,9 @@ export const INDICATORS: Record<string, IndicatorDefinition> = {
     name: t('ind.starc.name'), short: 'STARC', description: t('ind.starc.desc'), category: 'Bands & channels', overlay: true,
     params: [P('length', t('ind.p.lengthOf', { name: 'SMA' }), 6), P('atrLength', t('ind.p.lengthOf', { name: 'ATR' }), 15), P('mult', t('ind.p.mult'), 2, 0.1, 10, 0.1)],
     plots: [
-      { key: 'upper', title: t('ind.plot.upper'), color: '#4FA3F7', width: 1 },
+      { key: 'upper', title: t('ind.plot.upper'), color: studyBlue, width: 1 },
       { key: 'basis', title: t('ind.plot.basis'), color: '#FF6D00', width: 1 },
-      { key: 'lower', title: t('ind.plot.lower'), color: '#4FA3F7', width: 1 },
+      { key: 'lower', title: t('ind.plot.lower'), color: studyBlue, width: 1 },
     ],
     fills: [{ from: 'upper', to: 'lower', color: 'rgba(33, 150, 243, 0.07)' }],
     calc: (bars, p) => starc(bars, p.length, p.atrLength, p.mult),
@@ -1019,9 +1025,9 @@ export const INDICATORS: Record<string, IndicatorDefinition> = {
     name: t('ind.sebands.name'), short: 'SE Bands', description: t('ind.sebands.desc'), category: 'Bands & channels', overlay: true,
     params: [P('length', t('ind.p.length'), 21, 3), P('mult', t('ind.p.stdErrors'), 2, 0.1, 10, 0.1), P('smooth', t('ind.p.smoothing'), 3), SRC()], // a standard error needs 3 points
     plots: [
-      { key: 'upper', title: t('ind.plot.upper'), color: '#4FA3F7', width: 1 },
+      { key: 'upper', title: t('ind.plot.upper'), color: studyBlue, width: 1 },
       { key: 'basis', title: t('ind.plot.basis'), color: '#FF6D00', width: 1 },
-      { key: 'lower', title: t('ind.plot.lower'), color: '#4FA3F7', width: 1 },
+      { key: 'lower', title: t('ind.plot.lower'), color: studyBlue, width: 1 },
     ],
     fills: [{ from: 'upper', to: 'lower', color: 'rgba(33, 150, 243, 0.07)' }],
     calc: (bars, p) => stderrBands(source(bars, p.source), p.length, p.mult, p.smooth),
@@ -1031,9 +1037,9 @@ export const INDICATORS: Record<string, IndicatorDefinition> = {
     params: [P('mult1', t('ind.p.bandMult', { n: 1 }), 1, 0.1, 10, 0.1), P('mult2', t('ind.p.bandMult', { n: 2 }), 2, 0.1, 10, 0.1)],
     plots: [
       { key: 'upper2', title: t('ind.plot.upperN', { n: 2 }), color: '#43A047', width: 1 },
-      { key: 'upper1', title: t('ind.plot.upperN', { n: 1 }), color: '#4FA3F7', width: 1 },
+      { key: 'upper1', title: t('ind.plot.upperN', { n: 1 }), color: studyBlue, width: 1 },
       { key: 'vwap', title: 'VWAP', color: '#E040FB' },
-      { key: 'lower1', title: t('ind.plot.lowerN', { n: 1 }), color: '#4FA3F7', width: 1 },
+      { key: 'lower1', title: t('ind.plot.lowerN', { n: 1 }), color: studyBlue, width: 1 },
       { key: 'lower2', title: t('ind.plot.lowerN', { n: 2 }), color: '#43A047', width: 1 },
     ],
     fills: [{ from: 'upper1', to: 'lower1', color: 'rgba(33, 150, 243, 0.07)' }],
@@ -1064,11 +1070,11 @@ export const INDICATORS: Record<string, IndicatorDefinition> = {
     name: t('ind.ichimoku.name'), short: 'Ichimoku', description: t('ind.ichimoku.desc'), category: 'Trend', overlay: true, hideLastValue: true,
     params: [P('conversion', t('ind.p.conversionLength'), 9), P('base', t('ind.p.baseLength'), 26), P('spanB', t('ind.p.spanBLength'), 52), P('displacement', t('ind.p.displacement'), 26)],
     plots: [
-      { key: 'conversion', title: t('ind.plot.conversion'), color: '#4FA3F7', width: 1 },
+      { key: 'conversion', title: t('ind.plot.conversion'), color: studyBlue, width: 1 },
       { key: 'base', title: t('ind.plot.base'), color: '#B71C1C', width: 1 },
       { key: 'lagging', title: t('ind.plot.lagging'), color: '#43A047', width: 1 },
-      { key: 'spanA', title: t('ind.plot.leadingA'), color: '#A5D6A7', width: 1 },
-      { key: 'spanB', title: t('ind.plot.leadingB'), color: '#EF9A9A', width: 1 },
+      { key: 'spanA', title: t('ind.plot.leadingA'), color: '#54A66C', width: 1 },
+      { key: 'spanB', title: t('ind.plot.leadingB'), color: '#E86A75', width: 1 },
     ],
     fills: [{ from: 'spanA', to: 'spanB', colors: ['rgba(67, 160, 71, 0.12)', 'rgba(244, 67, 54, 0.12)'] }],
     calc: (bars, p) => {
@@ -1093,7 +1099,7 @@ export const INDICATORS: Record<string, IndicatorDefinition> = {
   vwap: {
     name: t('ind.vwap.name'), short: 'VWAP', description: t('ind.vwap.desc'), category: 'Trend', overlay: true,
     params: [],
-    plots: [{ key: 'vwap', title: 'VWAP', color: '#4FA3F7' }],
+    plots: [{ key: 'vwap', title: 'VWAP', color: studyBlue }],
     calc: (bars) => ({ vwap: vwap(bars) }),
   },
   pivots: {
@@ -1106,7 +1112,7 @@ export const INDICATORS: Record<string, IndicatorDefinition> = {
       { key: 'r3', title: 'R3', color: '#EC5246', width: 1, type: 'step' },
       { key: 'r2', title: 'R2', color: '#EC5246', width: 1, type: 'step' },
       { key: 'r1', title: 'R1', color: '#EC5246', width: 1, type: 'step' },
-      { key: 'p', title: 'P', color: '#FF9800', width: 1, type: 'step' },
+      { key: 'p', title: 'P', color: '#D76A00', width: 1, type: 'step' },
       { key: 's1', title: 'S1', color: '#34B886', width: 1, type: 'step' },
       { key: 's2', title: 'S2', color: '#34B886', width: 1, type: 'step' },
       { key: 's3', title: 'S3', color: '#34B886', width: 1, type: 'step' },
@@ -1192,7 +1198,7 @@ export const INDICATORS: Record<string, IndicatorDefinition> = {
     params: [P('k', 'K', 3), P('d', 'D', 3), P('rsiLength', t('ind.p.lengthOf', { name: 'RSI' }), 14), P('stochLength', t('ind.p.stochLength'), 14)],
     levels: [80, 20],
     fills: [levelsFill(80, 20, 'rgba(33, 150, 243, 0.07)')],
-    plots: [{ key: 'k', title: 'K', color: '#4FA3F7' }, { key: 'd', title: 'D', color: '#FF6D00' }],
+    plots: [{ key: 'k', title: 'K', color: studyBlue }, { key: 'd', title: 'D', color: '#FF6D00' }],
     calc: (bars, p) => {
       const r = rsi(source(bars), p.rsiLength);
       const k = sma(stoch(r, r, r, p.stochLength), p.k);
@@ -1204,7 +1210,7 @@ export const INDICATORS: Record<string, IndicatorDefinition> = {
     params: [P('length', t('ind.p.lengthOf', { name: '%K' }), 14), P('smooth', t('ind.p.smoothingOf', { name: '%K' }), 3), P('d', t('ind.p.smoothingOf', { name: '%D' }), 3)],
     levels: [80, 20],
     fills: [levelsFill(80, 20, 'rgba(33, 150, 243, 0.07)')],
-    plots: [{ key: 'k', title: '%K', color: '#4FA3F7' }, { key: 'd', title: '%D', color: '#FF6D00' }],
+    plots: [{ key: 'k', title: '%K', color: studyBlue }, { key: 'd', title: '%D', color: '#FF6D00' }],
     calc: (bars, p) => {
       const k = sma(stoch(source(bars), pick(bars, 'high'), pick(bars, 'low'), p.length), p.smooth);
       return { k, d: sma(k, p.d) };
@@ -1215,7 +1221,7 @@ export const INDICATORS: Record<string, IndicatorDefinition> = {
     params: [P('length', t('ind.p.length'), 20), SRC('hlc3')],
     levels: [100, -100],
     fills: [levelsFill(100, -100, 'rgba(33, 150, 243, 0.07)')],
-    plots: [{ key: 'cci', title: 'CCI', color: '#4FA3F7' }],
+    plots: [{ key: 'cci', title: 'CCI', color: studyBlue }],
     calc: (bars, p) => ({ cci: cci(source(bars, p.source), p.length) }),
   },
   willr: {
@@ -1250,7 +1256,7 @@ export const INDICATORS: Record<string, IndicatorDefinition> = {
     name: t('ind.cmo.name'), short: 'CMO', description: t('ind.cmo.desc'), category: 'Oscillators', overlay: false, precision: 2,
     params: [P('length', t('ind.p.length'), 9)],
     levels: [50, -50],
-    plots: [{ key: 'cmo', title: 'CMO', color: '#4FA3F7' }],
+    plots: [{ key: 'cmo', title: 'CMO', color: studyBlue }],
     calc: (bars, p) => {
       const ch = change(source(bars));
       const su = sum(ch.map((v) => (v > 0 ? v : 0)), p.length), sd = sum(ch.map((v) => (v < 0 ? -v : 0)), p.length);
@@ -1261,7 +1267,7 @@ export const INDICATORS: Record<string, IndicatorDefinition> = {
     name: t('ind.fisher.name'), short: 'Fisher', description: t('ind.fisher.desc'), category: 'Oscillators', overlay: false, precision: 2,
     params: [P('length', t('ind.p.length'), 9)],
     levels: [1.5, 0, -1.5],
-    plots: [{ key: 'fisher', title: 'Fisher', color: '#4FA3F7' }, { key: 'trigger', title: t('ind.plot.trigger'), color: '#FF6D00' }],
+    plots: [{ key: 'fisher', title: 'Fisher', color: studyBlue }, { key: 'trigger', title: t('ind.plot.trigger'), color: '#FF6D00' }],
     calc: (bars, p) => {
       const h = source(bars, 'hl2'), hh = highest(h, p.length), ll = lowest(h, p.length);
       const fisher = nanArray(bars.length), trigger = nanArray(bars.length);
@@ -1282,7 +1288,7 @@ export const INDICATORS: Record<string, IndicatorDefinition> = {
     name: t('ind.tsi.name'), short: 'TSI', description: t('ind.tsi.desc'), category: 'Oscillators', overlay: false, precision: 2,
     params: [P('long', t('ind.p.longLength'), 25), P('short', t('ind.p.shortLength'), 13), P('signal', t('ind.p.signalLength'), 13)],
     levels: [0],
-    plots: [{ key: 'tsi', title: 'TSI', color: '#4FA3F7' }, { key: 'signal', title: t('ind.plot.signal'), color: '#EC5246' }],
+    plots: [{ key: 'tsi', title: 'TSI', color: studyBlue }, { key: 'signal', title: t('ind.plot.signal'), color: '#EC5246' }],
     calc: (bars, p) => {
       const pc = change(source(bars));
       const ds = ema(ema(pc, p.long), p.short), dsa = ema(ema(pc.map(Math.abs), p.long), p.short);
@@ -1314,7 +1320,7 @@ export const INDICATORS: Record<string, IndicatorDefinition> = {
     name: t('ind.coppock.name'), short: 'Coppock', description: t('ind.coppock.desc'), category: 'Oscillators', overlay: false, precision: 2,
     params: [P('wma', t('ind.p.lengthOf', { name: 'WMA' }), 10), P('longRoc', t('ind.p.longRoc'), 14), P('shortRoc', t('ind.p.shortRoc'), 11)],
     levels: [0],
-    plots: [{ key: 'c', title: 'Coppock', color: '#4FA3F7' }],
+    plots: [{ key: 'c', title: 'Coppock', color: studyBlue }],
     calc: (bars, p) => {
       const c = source(bars), a = roc(c, p.longRoc), b = roc(c, p.shortRoc);
       return { c: wma(a.map((v, i) => v + b[i]), p.wma) };
@@ -1357,7 +1363,7 @@ export const INDICATORS: Record<string, IndicatorDefinition> = {
     ],
     levels: [40, -40],
     fills: [levelsFill(40, -40, 'rgba(33, 150, 243, 0.07)')],
-    plots: [{ key: 'smi', title: 'SMI', color: '#4FA3F7' }, { key: 'signal', title: t('ind.plot.signal'), color: '#FF6D00' }],
+    plots: [{ key: 'smi', title: 'SMI', color: studyBlue }, { key: 'signal', title: t('ind.plot.signal'), color: '#FF6D00' }],
     calc: (bars, p) => smi(bars, p.length, p.smoothK, p.smoothD, p.signal),
   },
   crsi: {
@@ -1404,7 +1410,7 @@ export const INDICATORS: Record<string, IndicatorDefinition> = {
     params: [P('length', t('ind.p.length'), 20), SRC()],
     levels: [2, 0, -2],
     fills: [levelsFill(2, -2, 'rgba(33, 150, 243, 0.07)')],
-    plots: [{ key: 'z', title: 'Z', color: '#4FA3F7' }],
+    plots: [{ key: 'z', title: 'Z', color: studyBlue }],
     calc: (bars, p) => ({ z: zscore(source(bars, p.source), p.length) }),
   },
 
@@ -1414,7 +1420,7 @@ export const INDICATORS: Record<string, IndicatorDefinition> = {
     params: [P('fast', t('ind.p.fastLength'), 12), P('slow', t('ind.p.slowLength'), 26), P('signal', t('ind.p.signalLength'), 9), SRC()],
     plots: [
       { key: 'hist', title: t('ind.plot.histogram'), type: 'histogram', colorFn: (i, out) => macdHistColor(out.hist, i) },
-      { key: 'macd', title: 'MACD', color: '#4FA3F7' },
+      { key: 'macd', title: 'MACD', color: studyBlue },
       { key: 'signal', title: t('ind.plot.signal'), color: '#FF6D00' },
     ],
     calc: (bars, p) => macd(source(bars, p.source), p.fast, p.slow, p.signal),
@@ -1429,14 +1435,14 @@ export const INDICATORS: Record<string, IndicatorDefinition> = {
     name: t('ind.mom.name'), short: 'Mom', description: t('ind.mom.desc'), category: 'Momentum', overlay: false,
     params: [P('length', t('ind.p.length'), 10), SRC()],
     levels: [0],
-    plots: [{ key: 'mom', title: 'Mom', color: '#4FA3F7' }],
+    plots: [{ key: 'mom', title: 'Mom', color: studyBlue }],
     calc: (bars, p) => ({ mom: change(source(bars, p.source), p.length) }),
   },
   roc: {
     name: t('ind.roc.name'), short: 'ROC', description: t('ind.roc.desc'), category: 'Momentum', overlay: false, precision: 2,
     params: [P('length', t('ind.p.length'), 9), SRC()],
     levels: [0],
-    plots: [{ key: 'roc', title: 'ROC', color: '#4FA3F7' }],
+    plots: [{ key: 'roc', title: 'ROC', color: studyBlue }],
     calc: (bars, p) => ({ roc: roc(source(bars, p.source), p.length) }),
   },
   bop: {
@@ -1458,7 +1464,7 @@ export const INDICATORS: Record<string, IndicatorDefinition> = {
     params: [P('fast', t('ind.p.fastLength'), 12), P('slow', t('ind.p.slowLength'), 26), P('signal', t('ind.p.signalLength'), 9), SRC()],
     plots: [
       { key: 'hist', title: t('ind.plot.histogram'), type: 'histogram', colorFn: (i, out) => macdHistColor(out.hist, i) },
-      { key: 'ppo', title: 'PPO', color: '#4FA3F7' },
+      { key: 'ppo', title: 'PPO', color: studyBlue },
       { key: 'signal', title: t('ind.plot.signal'), color: '#FF6D00' },
     ],
     calc: (bars, p) => ppo(source(bars, p.source), p.fast, p.slow, p.signal),
@@ -1483,7 +1489,7 @@ export const INDICATORS: Record<string, IndicatorDefinition> = {
     name: t('ind.qstick.name'), short: 'Qstick', description: t('ind.qstick.desc'), category: 'Momentum', overlay: false,
     params: [P('length', t('ind.p.length'), 8)],
     levels: [0],
-    plots: [{ key: 'q', title: 'Qstick', color: '#4FA3F7' }],
+    plots: [{ key: 'q', title: 'Qstick', color: studyBlue }],
     calc: (bars, p) => ({ q: qstick(bars, p.length) }),
   },
   ac: {
@@ -1504,7 +1510,7 @@ export const INDICATORS: Record<string, IndicatorDefinition> = {
     plots: [
       { key: 'value', title: t('ind.plot.momentum'), type: 'histogram', colorFn: (i, out) => macdHistColor(out.value, i) },
       // dots on the zero line: red = squeeze on, green = released, blue = neither
-      { key: 'sqz', title: 'Squeeze', type: 'dots', colorFn: (i, out) => (out.state[i] === 1 ? '#F23645' : out.state[i] === -1 ? '#089981' : '#4FA3F7') },
+      { key: 'sqz', title: 'Squeeze', type: 'dots', colorFn: (i, out) => (out.state[i] === 1 ? '#F23645' : out.state[i] === -1 ? '#089981' : studyBlue) },
     ],
     calc: (bars, p) => {
       const { value, state } = squeeze(bars, p.length, p.mult, p.kcLength, p.kcMult);
@@ -1518,7 +1524,7 @@ export const INDICATORS: Record<string, IndicatorDefinition> = {
     params: [P('diLength', t('ind.p.lengthOf', { name: 'DI' }), 14), P('adxLength', t('ind.p.smoothingOf', { name: 'ADX' }), 14)],
     plots: [
       { key: 'adx', title: 'ADX', color: '#F50057' },
-      { key: 'plus', title: '+DI', color: '#4FA3F7' },
+      { key: 'plus', title: '+DI', color: studyBlue },
       { key: 'minus', title: '−DI', color: '#FF6D00' },
     ],
     calc: (bars, p) => dmi(bars, p.diLength, p.adxLength),
@@ -1526,7 +1532,7 @@ export const INDICATORS: Record<string, IndicatorDefinition> = {
   aroon: {
     name: t('ind.aroon.name'), short: 'Aroon', description: t('ind.aroon.desc'), category: 'Trend strength', overlay: false, precision: 2,
     params: [P('length', t('ind.p.length'), 14)],
-    plots: [{ key: 'up', title: t('ind.plot.up'), color: '#FB8C00' }, { key: 'down', title: t('ind.plot.down'), color: '#4FA3F7' }],
+    plots: [{ key: 'up', title: t('ind.plot.up'), color: '#FB8C00' }, { key: 'down', title: t('ind.plot.down'), color: studyBlue }],
     calc: (bars, p) => {
       const hs = barsSinceExtreme(pick(bars, 'high'), p.length, (a, b) => a > b);
       const ls = barsSinceExtreme(pick(bars, 'low'), p.length, (a, b) => a < b);
@@ -1536,7 +1542,7 @@ export const INDICATORS: Record<string, IndicatorDefinition> = {
   vortex: {
     name: t('ind.vortex.name'), short: 'VI', description: t('ind.vortex.desc'), category: 'Trend strength', overlay: false, precision: 3,
     params: [P('length', t('ind.p.length'), 14)],
-    plots: [{ key: 'plus', title: 'VI+', color: '#4FA3F7' }, { key: 'minus', title: 'VI−', color: '#E91E63' }],
+    plots: [{ key: 'plus', title: 'VI+', color: studyBlue }, { key: 'minus', title: 'VI−', color: '#E91E63' }],
     calc: (bars, p) => {
       const vp = bars.map((b, i) => (i ? Math.abs(b.high - bars[i - 1].low) : NaN));
       const vm = bars.map((b, i) => (i ? Math.abs(b.low - bars[i - 1].high) : NaN));
@@ -1549,7 +1555,7 @@ export const INDICATORS: Record<string, IndicatorDefinition> = {
     params: [P('length', t('ind.p.length'), 14)],
     levels: [61.8, 38.2],
     fills: [levelsFill(61.8, 38.2, 'rgba(33, 150, 243, 0.07)')],
-    plots: [{ key: 'chop', title: 'CHOP', color: '#4FA3F7' }],
+    plots: [{ key: 'chop', title: 'CHOP', color: studyBlue }],
     calc: (bars, p) => {
       const s = sum(tr(bars), p.length);
       const hh = highest(pick(bars, 'high'), p.length), ll = lowest(pick(bars, 'low'), p.length);
@@ -1560,7 +1566,7 @@ export const INDICATORS: Record<string, IndicatorDefinition> = {
     name: t('ind.lrslope.name'), short: 'LR Slope', description: t('ind.lrslope.desc'), category: 'Trend strength', overlay: false,
     params: [P('length', t('ind.p.length'), 20, 2), SRC()],
     levels: [0],
-    plots: [{ key: 'slope', title: t('ind.plot.slope'), color: '#4FA3F7' }],
+    plots: [{ key: 'slope', title: t('ind.plot.slope'), color: studyBlue }],
     calc: (bars, p) => ({ slope: linregSlope(source(bars, p.source), p.length) }),
   },
   rwi: {
@@ -1573,20 +1579,20 @@ export const INDICATORS: Record<string, IndicatorDefinition> = {
   vhf: {
     name: t('ind.vhf.name'), short: 'VHF', description: t('ind.vhf.desc'), category: 'Trend strength', overlay: false, precision: 3,
     params: [P('length', t('ind.p.length'), 28), SRC()],
-    plots: [{ key: 'vhf', title: 'VHF', color: '#4FA3F7' }],
+    plots: [{ key: 'vhf', title: 'VHF', color: studyBlue }],
     calc: (bars, p) => ({ vhf: vhf(source(bars, p.source), p.length) }),
   },
   er: {
     name: t('ind.er.name'), short: 'ER', description: t('ind.er.desc'), category: 'Trend strength', overlay: false, precision: 3,
     params: [P('length', t('ind.p.length'), 10), SRC()],
-    plots: [{ key: 'er', title: 'ER', color: '#FF9800' }],
+    plots: [{ key: 'er', title: 'ER', color: '#D76A00' }],
     calc: (bars, p) => ({ er: er(source(bars, p.source), p.length) }),
   },
   pfe: {
     name: t('ind.pfe.name'), short: 'PFE', description: t('ind.pfe.desc'), category: 'Trend strength', overlay: false, precision: 2,
     params: [P('length', t('ind.p.length'), 10), P('smooth', t('ind.p.smoothing'), 5), SRC()],
     levels: [0],
-    plots: [{ key: 'pfe', title: 'PFE', color: '#4FA3F7' }],
+    plots: [{ key: 'pfe', title: 'PFE', color: studyBlue }],
     calc: (bars, p) => ({ pfe: pfe(source(bars, p.source), p.length, p.smooth) }),
   },
 
@@ -1603,7 +1609,7 @@ export const INDICATORS: Record<string, IndicatorDefinition> = {
   obv: {
     name: t('ind.obv.name'), short: 'OBV', description: t('ind.obv.desc'), category: 'Volume', overlay: false, format: 'volume',
     params: [],
-    plots: [{ key: 'obv', title: 'OBV', color: '#4FA3F7' }],
+    plots: [{ key: 'obv', title: 'OBV', color: studyBlue }],
     calc: (bars) => ({ obv: obv(bars) }),
   },
   ad: {
@@ -1637,14 +1643,14 @@ export const INDICATORS: Record<string, IndicatorDefinition> = {
   pvt: {
     name: t('ind.pvt.name'), short: 'PVT', description: t('ind.pvt.desc'), category: 'Volume', overlay: false, format: 'volume',
     params: [],
-    plots: [{ key: 'pvt', title: 'PVT', color: '#4FA3F7' }],
+    plots: [{ key: 'pvt', title: 'PVT', color: studyBlue }],
     calc: (bars) => ({ pvt: cum(bars.map((b, i) => (i ? ((b.close - bars[i - 1].close) / bars[i - 1].close) * b.volume : 0))) }),
   },
   volosc: {
     name: t('ind.volosc.name'), short: 'Vol Osc', description: t('ind.volosc.desc'), category: 'Volume', overlay: false, precision: 2,
     params: [P('fast', t('ind.p.shortLength'), 5), P('slow', t('ind.p.longLength'), 10)],
     levels: [0],
-    plots: [{ key: 'osc', title: 'Vol Osc', color: '#4FA3F7' }],
+    plots: [{ key: 'osc', title: 'Vol Osc', color: studyBlue }],
     calc: (bars, p) => {
       const v = pick(bars, 'volume'), f = ema(v, p.fast), s = ema(v, p.slow);
       return { osc: f.map((x, i) => (s[i] ? (100 * (x - s[i])) / s[i] : 0)) };
@@ -1654,7 +1660,7 @@ export const INDICATORS: Record<string, IndicatorDefinition> = {
     name: t('ind.klinger.name'), short: 'KVO', description: t('ind.klinger.desc'), category: 'Volume', overlay: false, format: 'volume',
     params: [P('fast', t('ind.p.fastLength'), 34), P('slow', t('ind.p.slowLength'), 55), P('signal', t('ind.p.signalLength'), 13)],
     levels: [0],
-    plots: [{ key: 'kvo', title: 'KVO', color: '#4FA3F7' }, { key: 'signal', title: t('ind.plot.signal'), color: '#43A047' }],
+    plots: [{ key: 'kvo', title: 'KVO', color: studyBlue }, { key: 'signal', title: t('ind.plot.signal'), color: '#43A047' }],
     calc: (bars, p) => klinger(bars, p.fast, p.slow, p.signal),
   },
   eom: {
@@ -1667,13 +1673,13 @@ export const INDICATORS: Record<string, IndicatorDefinition> = {
   nvi: {
     name: t('ind.nvi.name'), short: 'NVI', description: t('ind.nvi.desc'), category: 'Volume', overlay: false, precision: 2,
     params: [P('signal', t('ind.p.lengthOf', { name: 'EMA' }), 255)],
-    plots: [{ key: 'nvi', title: 'NVI', color: '#4FA3F7' }, { key: 'signal', title: 'EMA', color: '#FF6D00', width: 1 }],
+    plots: [{ key: 'nvi', title: 'NVI', color: studyBlue }, { key: 'signal', title: 'EMA', color: '#FF6D00', width: 1 }],
     calc: (bars, p) => { const v = nvi(bars); return { nvi: v, signal: ema(v, p.signal) }; },
   },
   pvi: {
     name: t('ind.pvi.name'), short: 'PVI', description: t('ind.pvi.desc'), category: 'Volume', overlay: false, precision: 2,
     params: [P('signal', t('ind.p.lengthOf', { name: 'EMA' }), 255)],
-    plots: [{ key: 'pvi', title: 'PVI', color: '#4FA3F7' }, { key: 'signal', title: 'EMA', color: '#FF6D00', width: 1 }],
+    plots: [{ key: 'pvi', title: 'PVI', color: studyBlue }, { key: 'signal', title: 'EMA', color: '#FF6D00', width: 1 }],
     calc: (bars, p) => { const v = pvi(bars); return { pvi: v, signal: ema(v, p.signal) }; },
   },
   pvo: {
@@ -1681,7 +1687,7 @@ export const INDICATORS: Record<string, IndicatorDefinition> = {
     params: [P('fast', t('ind.p.fastLength'), 12), P('slow', t('ind.p.slowLength'), 26), P('signal', t('ind.p.signalLength'), 9)],
     plots: [
       { key: 'hist', title: t('ind.plot.histogram'), type: 'histogram', colorFn: (i, out) => macdHistColor(out.hist, i) },
-      { key: 'ppo', title: 'PVO', color: '#4FA3F7' },
+      { key: 'ppo', title: 'PVO', color: studyBlue },
       { key: 'signal', title: t('ind.plot.signal'), color: '#FF6D00' },
     ],
     calc: (bars, p) => ppo(pick(bars, 'volume'), p.fast, p.slow, p.signal),
@@ -1691,7 +1697,7 @@ export const INDICATORS: Record<string, IndicatorDefinition> = {
     params: [P('fast', t('ind.p.fastLength'), 12), P('slow', t('ind.p.slowLength'), 26), P('signal', t('ind.p.signalLength'), 9)],
     plots: [
       { key: 'hist', title: t('ind.plot.histogram'), type: 'histogram', colorFn: (i, out) => macdHistColor(out.hist, i) },
-      { key: 'macd', title: 'VW-MACD', color: '#4FA3F7' },
+      { key: 'macd', title: 'VW-MACD', color: studyBlue },
       { key: 'signal', title: t('ind.plot.signal'), color: '#FF6D00' },
     ],
     calc: (bars, p) => vwmacd(bars, p.fast, p.slow, p.signal),
@@ -1707,7 +1713,7 @@ export const INDICATORS: Record<string, IndicatorDefinition> = {
   hv: {
     name: t('ind.hv.name'), short: 'HV', description: t('ind.hv.desc'), category: 'Volatility', overlay: false, precision: 2,
     params: [P('length', t('ind.p.length'), 10)],
-    plots: [{ key: 'hv', title: 'HV', color: '#4FA3F7' }],
+    plots: [{ key: 'hv', title: 'HV', color: studyBlue }],
     calc: (bars, p, ctx = {}) => {
       const r = bars.map((b, i) => (i ? Math.log(b.close / bars[i - 1].close) : NaN));
       const per = (ctx.tfSec || DAY) > DAY ? 7 : 1;
@@ -1717,7 +1723,7 @@ export const INDICATORS: Record<string, IndicatorDefinition> = {
   bbw: {
     name: t('ind.bbw.name'), short: 'BBW', description: t('ind.bbw.desc'), category: 'Volatility', overlay: false, precision: 4,
     params: [P('length', t('ind.p.length'), 20), P('mult', t('ind.p.stdDev'), 2, 0.1, 10, 0.1)],
-    plots: [{ key: 'w', title: 'BBW', color: '#4FA3F7' }],
+    plots: [{ key: 'w', title: 'BBW', color: studyBlue }],
     calc: (bars, p) => {
       const { upper, lower, basis } = bb(source(bars), p.length, p.mult);
       return { w: upper.map((u, i) => (u - lower[i]) / basis[i]) };
@@ -1726,7 +1732,7 @@ export const INDICATORS: Record<string, IndicatorDefinition> = {
   stdevind: {
     name: t('ind.stdevind.name'), short: 'StdDev', description: t('ind.stdevind.desc'), category: 'Volatility', overlay: false,
     params: [P('length', t('ind.p.length'), 20), SRC()],
-    plots: [{ key: 'sd', title: 'StdDev', color: '#4FA3F7' }],
+    plots: [{ key: 'sd', title: 'StdDev', color: studyBlue }],
     calc: (bars, p) => ({ sd: stdev(source(bars, p.source), p.length) }),
   },
   atrp: {
@@ -1739,7 +1745,7 @@ export const INDICATORS: Record<string, IndicatorDefinition> = {
     name: t('ind.chaikinvol.name'), short: 'Chaikin Vol', description: t('ind.chaikinvol.desc'), category: 'Volatility', overlay: false, precision: 2,
     params: [P('length', t('ind.p.lengthOf', { name: 'EMA' }), 10), P('roc', t('ind.p.lengthOf', { name: 'ROC' }), 10)],
     levels: [0],
-    plots: [{ key: 'cv', title: 'CV', color: '#4FA3F7' }],
+    plots: [{ key: 'cv', title: 'CV', color: studyBlue }],
     calc: (bars, p) => ({ cv: chaikinVolatility(bars, p.length, p.roc) }),
   },
   ulcer: {
@@ -1752,7 +1758,7 @@ export const INDICATORS: Record<string, IndicatorDefinition> = {
     name: t('ind.massindex.name'), short: 'Mass', description: t('ind.massindex.desc'), category: 'Volatility', overlay: false, precision: 2,
     params: [P('length', t('ind.p.lengthOf', { name: 'EMA' }), 9), P('sum', t('ind.p.sumLength'), 25)],
     levels: [27, 26.5],
-    plots: [{ key: 'mi', title: 'Mass', color: '#4FA3F7' }],
+    plots: [{ key: 'mi', title: 'Mass', color: studyBlue }],
     calc: (bars, p) => ({ mi: massIndex(bars, p.length, p.sum) }),
   },
   rvi: {
