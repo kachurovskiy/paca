@@ -1602,7 +1602,7 @@ export const INDICATORS: Record<string, IndicatorDefinition> = {
     params: [],
     plots: [{
       key: 'vol', title: t('common.volume'), type: 'histogram',
-      colorFn: (i, out, bars) => alpha(bars[i].close >= bars[i].open ? UP : DOWN, 0.45),
+      colorFn: (i, _out, bars) => alpha(bars[i].close >= bars[i].open ? UP : DOWN, 0.45),
     }],
     calc: (bars) => ({ vol: bars.map((b) => b.volume) }),
   },

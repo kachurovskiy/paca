@@ -1,6 +1,6 @@
 import { describe, expect, it } from 'vitest';
 import { crossed, initialWorkspace, readWorkspace, newIndicator } from './workspace';
-import { candles, liveCandle, exchangeCalendarBars, regularBar } from './data';
+import { candles, liveCandle, exchangeCalendarBars, regularCandle } from './data';
 import type { Quote } from '../core/types';
 
 describe('chart workspace',()=>{
@@ -49,6 +49,16 @@ describe('chart workspace',()=>{
     expect(liveCandle(data,{...quote,timestamp:'2026-09-17T14:00:00Z'},'5Min')).toBe(data);
     const retrace=liveCandle(updated,{...quote,price:101,timestamp:'2026-09-17T14:46:00Z'},'5Min');expect(retrace[1]).toMatchObject({high:103,low:101,close:101});
   });
+  it('reuses unchanged candles and recalculates exchange bars for corrections at the same time',()=>{
+    const first={t:'2026-09-17T14:30:00Z',o:100,h:102,l:99,c:101,v:100};
+    const last={...first,t:'2026-09-17T14:35:00Z'};
+    const original=candles([first,last]), local=exchangeCalendarBars(original);
+    const updated=candles([first,{...last,c:102,v:215}]), next=exchangeCalendarBars(updated);
+    expect(updated[0]).toBe(original[0]);
+    expect(next[0]).toBe(local[0]);
+    expect(next[1]).toMatchObject({time:local[1].time,close:102,volume:215});
+    expect(local[1]).toMatchObject({close:101,volume:100});
+  });
   it('daily study boundaries follow New York through UTC midnight and DST',()=>{
     const dates=['2026-09-17T23:55:00Z','2026-09-18T00:05:00Z','2026-09-18T04:05:00Z','2026-12-18T04:05:00Z'];
     const bars=dates.map(t=>({time:Date.parse(t)/1000,open:1,high:1,low:1,close:1,volume:1}));const local=exchangeCalendarBars(bars);
@@ -63,10 +73,14 @@ describe('chart workspace',()=>{
     expect(next).toHaveLength(2);expect(next[1]).toMatchObject({open:101,high:101,low:101,close:101,volume:0});
   });
   it('cached regular-session filtering respects open, close and daylight savings',()=>{
-    for(let repeat=0;repeat<2;repeat++)for(const [date,expected] of [
+    for(const [date,expected] of [
       ['2026-09-17T13:29:00Z',false],['2026-09-17T13:30:00Z',true],['2026-09-17T19:59:00Z',true],['2026-09-17T20:00:00Z',false],
       ['2026-12-17T14:29:00Z',false],['2026-12-17T14:30:00Z',true],['2026-12-17T20:59:00Z',true],['2026-12-17T21:00:00Z',false],
-    ] as const)expect(regularBar(Date.parse(date)/1000)).toBe(expected);
+    ] as const){
+      const bar={time:Date.parse(date)/1000,open:1,high:1,low:1,close:1,volume:1};
+      expect(regularCandle(bar)).toBe(expected);
+      expect(regularCandle(bar)).toBe(expected);
+    }
   });
   it('live multi-hour bars retain their broker aggregation origin',()=>{
     const time=Date.parse('2026-12-17T13:00:00Z')/1000;

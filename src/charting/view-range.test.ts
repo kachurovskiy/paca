@@ -1,7 +1,14 @@
 import { describe, expect, it, vi } from 'vitest';
-import { ViewRangeLink, indexAtTime, timeAtIndex, type ViewRange } from './view-range';
+import { ViewRangeLink, candleAt, candleIndex, indexAtTime, timeAtIndex, type ViewRange } from './view-range';
 
 describe('linked time windows',()=>{
+  it('clamps drawing anchors but only shows the crosshair on exact candle times',()=>{
+    const bars=[100,120,190].map(time=>({time,open:1,high:1,low:1,close:1,volume:1}));
+    expect([70,100,120,121,190,250].map(time=>candleIndex(bars,time))).toEqual([0,0,1,2,2,2]);
+    for(const bar of bars)expect(candleAt(bars,bar.time)).toBe(bar);
+    for(const time of [70,121,250])expect(candleAt(bars,time)).toBeUndefined();
+    expect(candleAt([],100)).toBeUndefined();
+  });
   it('matches timestamps across different histories and candle intervals, retaining whitespace',()=>{
     const five=Array.from({length:100},(_,i)=>10000+i*300),one=Array.from({length:600},(_,i)=>4000+i*60);
     for(const index of [-3.5,0,12.25,99,104.5]){

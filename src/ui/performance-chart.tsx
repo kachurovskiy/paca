@@ -15,7 +15,11 @@ export function PerformanceChart({ history, metric }: { history: PortfolioHistor
     .filter(point => Number.isFinite(point.value) && Number.isFinite(point.time));
   if (!points.length) return <div ref={container} class="empty-state">Performance unavailable.</div>;
   const height = width < 500 ? 300 : 380, left = 112, right = width - 18, top = 36, bottom = height - 48;
-  const minimum = Math.min(...points.map(point => point.value), profit ? 0 : Infinity), maximum = Math.max(...points.map(point => point.value), profit ? 0 : -Infinity);
+  let minimum = profit ? 0 : Infinity, maximum = profit ? 0 : -Infinity;
+  for (const {value} of points) {
+    minimum = Math.min(minimum, value);
+    maximum = Math.max(maximum, value);
+  }
   const padding = Math.max(maximum - minimum, Math.abs(maximum) * .001, 1) * .15, low = minimum - padding, high = maximum + padding;
   const first = points[0].time, last = points.at(-1)!.time;
   const x = (time: number) => first === last ? (left + right) / 2 : left + (time - first) / (last - first) * (right - left);

@@ -3,7 +3,7 @@ import type { CanvasRenderingTarget2D } from 'fancy-canvas';
 import type { Candle, IndicatorFill } from './types';
 import type { PositionHandle } from './position-drawing';
 import { drawObject, type DrawingHit } from './draw-object';
-import { indexAtTime } from './view-range';
+import { candleIndex, indexAtTime } from './view-range';
 import { freehand } from './tools';
 import type { Drawing } from './workspace';
 
@@ -83,7 +83,7 @@ export class DrawingLayer implements ISeriesPrimitive {
     this.hits=[];this.positionHits=[];
     const api=this.api; if (!api || !this.bars.length) return;
     const ts=api.chart.timeScale();
-    const index=(time: number) => { let lo=0,hi=this.bars.length-1; while(lo<hi) { const mid=(lo+hi)>>1; if (this.bars[mid].time<time) lo=mid+1; else hi=mid; } return lo; };
+    const index=(time: number) => candleIndex(this.bars, time);
     target.useMediaCoordinateSpace(({ context: ctx, mediaSize }) => {
       const priceY=(price:number)=>api.series.priceToCoordinate(price);
       const timeX=(time:number)=>ts.timeToCoordinate(time as UTCTimestamp);

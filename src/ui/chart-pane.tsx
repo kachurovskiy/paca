@@ -2,7 +2,8 @@ import { useEffect, useLayoutEffect, useMemo, useRef, useState } from 'preact/ho
 import { createChart, CandlestickSeries, BarSeries, LineSeries, AreaSeries, BaselineSeries, HistogramSeries, ColorType, CrosshairMode, PriceScaleMode, LineStyle, LineType,
   type IChartApi, type ISeriesApi, type SeriesType, type UTCTimestamp, type Time, type IPriceLine } from 'lightweight-charts';
 import type { Session } from '../app/session';
-import { candles, liveCandle, regularBar, exchangeCalendarBars } from '../charting/data';
+import { isWorkingOrder } from '../core/orders';
+import { candles, liveCandle, regularCandle, exchangeCalendarBars } from '../charting/data';
 import { INDICATORS, UP as up, DOWN as down, heikinAshi, indicatorLabel, plotColor } from '../charting/indicators';
 import type { Candle, IndicatorInstance } from '../charting/types';
 import { drawingColor } from '../charting/drawing-colors';
@@ -12,7 +13,7 @@ import { matchReturn, SetupLayer } from '../charting/setup-plot';
 import type { TradeSetup } from './trade-setup';
 import { BandFill, DrawingLayer } from '../charting/primitives';
 import { INTERVALS, type ChartConfig, type Drawing, type DrawingTool } from '../charting/workspace';
-import { ViewRangeLink, indexAtTime, timeAtIndex } from '../charting/view-range';
+import { ViewRangeLink, candleAt, indexAtTime, timeAtIndex } from '../charting/view-range';
 import { SeriesData } from '../charting/series-data';
 import { money, useFeature } from './hooks';
 import { positionLevels } from '../charting/position-drawing';
@@ -112,7 +113,7 @@ export function ChartPane({ session, config, active, maximized, tool, magnet, li
     if(!quote)return;
     setHistory(previous=>liveCandle(previous,quote,config.timeframe));
   },[quote?.price,quote?.timestamp,config.symbol,config.timeframe]);
-  const visibleHistory=useMemo(()=>config.extended||INTERVALS.find(t=>t.value===config.timeframe)!.seconds>=86400?history:history.filter(b=>regularBar(b.time)),[history,config.timeframe,config.extended]);
+  const visibleHistory=useMemo(()=>config.extended||INTERVALS.find(t=>t.value===config.timeframe)!.seconds>=86400?history:history.filter(regularCandle),[history,config.timeframe,config.extended]);
   const replayLength=visibleHistory.length;
   const bars=useMemo(()=>replay===null?visibleHistory:visibleHistory.slice(0,replay),[visibleHistory,replay]);
   const projected = useProjection(session, config, bars, loadedSource.current === source && !loading && !error, replay !== null);
@@ -174,11 +175,11 @@ export function ChartPane({ session, config, active, maximized, tool, magnet, li
     chart.timeScale().subscribeVisibleLogicalRangeChange(rangeChanged);
     chart.subscribeCrosshairMove(param=>{
       setHoverTime(projectionLayer.value && typeof param.time==='number' ? param.time : undefined);
-      const b=typeof param.time==='number'?dataRef.current.find(b=>b.time===param.time):undefined;setHover(b);
+      const b=typeof param.time==='number'?candleAt(dataRef.current,param.time):undefined;setHover(b);
       if(current.current.syncCrosshair && param.sourceEvent)link.move(config.id,typeof param.time==='number'?param.time:null);
     });
     const unwatch=link.subscribe((id,time)=>{if(id===config.id||!current.current.syncCrosshair)return;if(time===null){chart.clearCrosshairPosition();return;}
-      const b=dataRef.current.find(b=>b.time===time);if(b)chart.setCrosshairPosition(b.close,timestamp(b.time),main);else chart.clearCrosshairPosition();
+      const b=candleAt(dataRef.current,time);if(b)chart.setCrosshairPosition(b.close,timestamp(b.time),main);else chart.clearCrosshairPosition();
     });
     const handle=attachDrawingInput({
       element:host.current,chart,main,layer,state:()=>current.current,bars:()=>dataRef.current,times:()=>times.current,
@@ -213,12 +214,13 @@ export function ChartPane({ session, config, active, maximized, tool, magnet, li
       const studyKey=JSON.stringify(hideStudies?[]:config.indicators),rebuild=r.studyKey!==studyKey;
       if(rebuild){for(const s of r.indicators)r.chart.removeSeries(s);r.indicators=[];r.studies.clear();r.studyKey=studyKey;}
       // Keep series and pane sizes stable between quote updates.
-      let pane=1;
+      const barTimes=bars.map(b=>b.time);
+      let pane=1, calendarBars:Candle[]|undefined;
       for(const [index,instance] of config.indicators.entries()){
         if(hideStudies||instance.hidden)continue;
         const def=INDICATORS[instance.type];if(!def)continue;
-        const calculationBars=['vwap','vwapbands','pivots'].includes(instance.type)?exchangeCalendarBars(bars):bars;
-        const output=def.calc(calculationBars,instance.params,{tfSec:INTERVALS.find(t=>t.value===config.timeframe)!.seconds});
+        const calculationBars=['vwap','vwapbands','pivots'].includes(instance.type)?(calendarBars??=exchangeCalendarBars(bars)):bars;
+        const output=def.calc(calculationBars,instance.params,{tfSec:interval});
         const paneIndex=def.overlay||def.scale==='volume'?0:pane++;
         let first:ISeriesApi<SeriesType>|undefined;
         const study=r.studies.get(instance.id)??{series:[],fills:[]};r.studies.set(instance.id,study);
@@ -233,7 +235,7 @@ export function ChartPane({ session, config, active, maximized, tool, magnet, li
         if(first){
           if(rebuild)for(const level of def.levels??[])first.createPriceLine({price:level,color:'#71809688',lineStyle:LineStyle.Dashed,lineWidth:1,axisLabelVisible:false});
           for(const [fillIndex,fill] of (def.fills??[]).entries()){const array=(key:string)=>fill.consts?.[key]!==undefined?bars.map(()=>fill.consts![key]):output[key];
-            const arrays={a:array(fill.from),b:array(fill.to),times:bars.map(b=>b.time)};
+            const arrays={a:array(fill.from),b:array(fill.to),times:barTimes};
             if(rebuild){const primitive=new BandFill(arrays,fill);first.attachPrimitive(primitive);study.fills.push(primitive);}else study.fills[fillIndex].update(arrays);}
         }
       }
@@ -242,11 +244,11 @@ export function ChartPane({ session, config, active, maximized, tool, magnet, li
       if(r.compare && (!config.compare||config.compare!==r.compareSymbol)){r.chart.removeSeries(r.compare);r.compare=undefined;r.chart.applyOptions({leftPriceScale:{visible:false}});}
       let comparisonBars:Candle[]=[];
       if(config.compare && comparison.length){if(!r.compare){r.compare=r.chart.addSeries(LineSeries,{color:'#d65a00',lineWidth:2,title:config.compare,priceScaleId:'left',priceLineVisible:false});r.chart.applyOptions({leftPriceScale:{mode:PriceScaleMode.Percentage,visible:true}});}r.compareSymbol=config.compare;
-        comparisonBars=liveCandle(comparison,comparisonQuote,config.timeframe).filter(b=>(config.extended||INTERVALS.find(t=>t.value===config.timeframe)!.seconds>=86400||regularBar(b.time))&&(!bars.length||b.time<=bars.at(-1)!.time));
+        comparisonBars=liveCandle(comparison,comparisonQuote,config.timeframe).filter(b=>(config.extended||INTERVALS.find(t=>t.value===config.timeframe)!.seconds>=86400||regularCandle(b))&&(!bars.length||b.time<=bars.at(-1)!.time));
         r.data.write(r.compare,comparisonBars.map(b=>({time:timestamp(b.time),value:b.close})));
       }else if(r.compare)r.data.write(r.compare,[]);
       const previousSteps=times.current.length-observed.current.length;
-      const real=observed.current=comparisonBars.length?[...new Set([...bars,...comparisonBars].map(b=>b.time))].sort((a,b)=>a-b):bars.map(b=>b.time);
+      const real=observed.current=comparisonBars.length?[...new Set([...barTimes,...comparisonBars.map(b=>b.time)])].sort((a,b)=>a-b):barTimes;
       const future=projection?.points.slice(1).map(p=>p.time)??[];
       if(future.length&&!r.calendar)r.calendar=r.chart.addSeries(LineSeries,{priceLineVisible:false,lastValueVisible:false,crosshairMarkerVisible:false});
       if(r.calendar)r.data.write(r.calendar,future.map(time=>({time:timestamp(time)})));
@@ -276,7 +278,7 @@ export function ChartPane({ session, config, active, maximized, tool, magnet, li
     if(replay!==null||hideOrders)return;
     const position=portfolio.positions.find(p=>p.symbol===config.symbol);
     if(position)r.lines.push(r.main.createPriceLine({price:position.avgEntryPrice,color:position.side==='long'?up:down,lineStyle:LineStyle.Dashed,lineWidth:1,axisLabelVisible:true,title:`${position.side.toUpperCase()} ${Math.abs(position.qty)}`}));
-    for(const order of portfolio.orders.filter(o=>o.symbol===config.symbol&&!['filled','canceled','expired','rejected','replaced'].includes(o.status))){const price=order.limitPrice??order.stopPrice;if(price)r.lines.push(r.main.createPriceLine({price,color:'#ac5800',lineStyle:LineStyle.Dotted,lineWidth:1,axisLabelVisible:true,title:`${order.side.toUpperCase()} ${order.qty??''}`}));}
+    for(const order of portfolio.orders.filter(o=>o.symbol===config.symbol&&isWorkingOrder(o.status))){const price=order.limitPrice??order.stopPrice;if(price)r.lines.push(r.main.createPriceLine({price,color:'#ac5800',lineStyle:LineStyle.Dotted,lineWidth:1,axisLabelVisible:true,title:`${order.side.toUpperCase()} ${order.qty??''}`}));}
   },[portfolio.positions,portfolio.orders,replay,hideOrders,config.symbol,config.type]);
   // Match the exact candle set that the panel analyzed. Pane activation and
   // timeframe changes can otherwise briefly show the previous chart's levels.

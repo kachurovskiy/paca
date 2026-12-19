@@ -1,7 +1,6 @@
 import { afterEach, describe, expect, it, vi } from 'vitest';
 import { ApiActivity } from '../core/api-activity';
 import { BrokerTransport } from './http';
-import { AlpacaApi } from './alpaca';
 
 const credentials = { keyId: 'test-key', secretKey: 'test-secret', environment: 'paper' as const };
 afterEach(() => { vi.useRealTimers(); vi.unstubAllGlobals(); });

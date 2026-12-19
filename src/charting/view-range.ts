@@ -1,3 +1,21 @@
+import type { Candle } from './types';
+
+/** First candle at or after a timestamp, clamped to the last available bar for drawing anchors. */
+export function candleIndex(bars: readonly Candle[], time: number): number {
+  let lo = 0, hi = bars.length - 1;
+  while (lo < hi) {
+    const mid = (lo + hi) >> 1;
+    if (bars[mid].time < time) lo = mid + 1;
+    else hi = mid;
+  }
+  return lo;
+}
+
+export function candleAt(bars: readonly Candle[], time: number) {
+  const bar = bars[candleIndex(bars, time)];
+  return bar?.time === time ? bar : undefined;
+}
+
 export interface ViewRange { from: number; to: number }
 
 /** Fractional bar positions mapped to UTC, including whitespace beyond the loaded candles. */

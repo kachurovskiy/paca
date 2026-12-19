@@ -5,7 +5,7 @@ import { defaultDrawingColor } from '../charting/drawing-colors';
 import { cursorTool, freehand, pathTool, pointsNeeded, positionTool, textTool } from '../charting/tools';
 import { dragPosition, positionLevels, positionPoints, type PositionHandle } from '../charting/position-drawing';
 import { measurement } from '../charting/measurement';
-import { indexAtTime, timeAtIndex } from '../charting/view-range';
+import { candleIndex, indexAtTime, timeAtIndex } from '../charting/view-range';
 import type { DrawingLayer } from '../charting/primitives';
 import { zoomTime } from './chart-menu';
 
@@ -59,8 +59,7 @@ export function attachDrawingInput({element, chart, main, layer, state, bars, ti
     const tool=activeTool(),{magnet}=state();
     const time=timeAtIndex(freehand(tool)&&!magnet?position:Math.round(position),ts,interval());
     if(!magnet)return {time,price};
-    let lo=0, hi=data.length-1;
-    while(lo<hi){const mid=(lo+hi)>>1;if(data[mid].time<time)lo=mid+1;else hi=mid;}
+    const lo=candleIndex(data,time);
     const bar=lo&&time-data[lo-1].time<data[lo].time-time?data[lo-1]:data[lo];
     const value=[bar.open,bar.high,bar.low,bar.close].sort((a,b)=>Math.abs(a-price)-Math.abs(b-price))[0];
     return {time:bar.time,price:value};

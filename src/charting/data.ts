@@ -4,32 +4,50 @@ import { INTERVALS } from './workspace';
 
 const ny = new Intl.DateTimeFormat('en-US', { timeZone: 'America/New_York', hour: '2-digit', minute: '2-digit', hourCycle: 'h23' });
 const exchangeDate = new Intl.DateTimeFormat('en-CA', { timeZone: 'America/New_York', year:'numeric', month:'2-digit', day:'2-digit' });
-const dayCache = new Map<number,number>();
-const regularCache = new Map<number,boolean>();
+// Broker corrections and live updates replace individual bars. Cache by object
+// lifetime so long histories don't evict their own first bars on every tick.
+const converted = new WeakMap<Bar, Candle>();
+const calendar = new WeakMap<Candle, Candle>();
+const regular = new WeakMap<Candle, boolean>();
+
 /** Wickline's daily studies expect exchange-local calendar dates, while chart coordinates stay UTC. */
 export function exchangeCalendarBars(bars: Candle[]): Candle[] {
-  return bars.map(bar=>{
-    let time=dayCache.get(bar.time);
-    if(time===undefined){const parts=Object.fromEntries(exchangeDate.formatToParts(bar.time*1000).map(p=>[p.type,p.value]));
-      time=Date.UTC(Number(parts.year),Number(parts.month)-1,Number(parts.day))/1000;dayCache.set(bar.time,time);
-      if(dayCache.size>60000)dayCache.delete(dayCache.keys().next().value!);
+  return bars.map(bar => {
+    let local = calendar.get(bar);
+    if (!local) {
+      const parts = Object.fromEntries(exchangeDate.formatToParts(bar.time * 1000).map(p => [p.type, p.value]));
+      const time = Date.UTC(Number(parts.year), Number(parts.month) - 1, Number(parts.day)) / 1000;
+      local = {...bar, time};
+      calendar.set(bar, local);
     }
-    return {...bar,time};
+    return local;
   });
 }
-export function regularBar(time: number): boolean {
-  const cached=regularCache.get(time);if(cached!==undefined)return cached;
-  const parts=Object.fromEntries(ny.formatToParts(time*1000).map(p=>[p.type,p.value]));
-  const minute=Number(parts.hour)*60+Number(parts.minute),regular=minute>=570 && minute<960;
-  regularCache.set(time,regular);if(regularCache.size>60000)regularCache.delete(regularCache.keys().next().value!);
-  return regular;
+
+export function regularCandle(bar: Candle): boolean {
+  const prior = regular.get(bar);
+  if (prior !== undefined) return prior;
+  const parts = Object.fromEntries(ny.formatToParts(bar.time * 1000).map(p => [p.type, p.value]));
+  const minute = Number(parts.hour) * 60 + Number(parts.minute);
+  const inSession = minute >= 570 && minute < 960;
+  regular.set(bar, inSession);
+  return inSession;
 }
+
 export function candles(bars: Bar[]): Candle[] {
-  const unique=new Map<number,Candle>();
-  for (const b of bars) { const time=Date.parse(b.t)/1000;
-    if(!Number.isFinite(time) || ![b.o,b.h,b.l,b.c,b.v].every(Number.isFinite) || b.l<=0 || b.h<Math.max(b.o,b.c,b.l) || b.l>Math.min(b.o,b.c) || b.v<0) continue;
-    unique.set(time,{time,open:b.o,high:b.h,low:b.l,close:b.c,volume:b.v});
-  } return [...unique.values()].sort((a,b)=>a.time-b.time);
+  const unique = new Map<number, Candle>();
+  for (const b of bars) {
+    let candle = converted.get(b);
+    if (!candle) {
+      const time = Date.parse(b.t) / 1000;
+      if (!Number.isFinite(time) || ![b.o,b.h,b.l,b.c,b.v].every(Number.isFinite) || b.l <= 0 ||
+          b.h < Math.max(b.o,b.c,b.l) || b.l > Math.min(b.o,b.c) || b.v < 0) continue;
+      candle = {time, open:b.o, high:b.h, low:b.l, close:b.c, volume:b.v};
+      converted.set(b, candle);
+    }
+    unique.set(candle.time, candle);
+  }
+  return [...unique.values()].sort((a,b) => a.time - b.time);
 }
 /** Only a real trade can extend a live candle; missing historical bars remain missing. */
 export function liveCandle(bars: Candle[], quote: Quote | undefined, timeframe: Timeframe): Candle[] {
