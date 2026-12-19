@@ -1,3 +1,4 @@
+import { volumeProfile } from './volume-profile';
 import type { Candle } from './types';
 import type { Drawing } from './workspace';
 import { freehand, patterns, pitchfork, stamps } from './tools';
@@ -163,12 +164,57 @@ export function drawObject(ctx:CanvasRenderingContext2D, d:Drawing, p:XY[], spac
         path.moveTo(x+r*Math.cos(angle),y);path.arc(x,y,r,angle,tool==='Fib circles'?tau:angle+Math.PI);
       }
       break;
+    case 'Fib spiral': {
+      const r=Math.hypot(dx,dy),angle=Math.atan2(dy,dx);
+      // A quarter rotation scales the radius by the golden ratio.
+      for(let i=-240;i<=96;i++){
+        const theta=i*Math.PI/96, radius=r*Math.pow((1+Math.sqrt(5))/2,theta*2/Math.PI);
+        const px=x+radius*Math.cos(angle+theta),py=y+radius*Math.sin(angle+theta);
+        if(i===-240)path.moveTo(px,py);else path.lineTo(px,py);
+      }
+      break;
+    }
+    case 'Fib wedge': case 'Pitchfan': case 'Sector': {
+      const start=Math.atan2(dy,dx),end=Math.atan2(c.y-y,c.x-x);
+      const angle=Math.atan2(Math.sin(end-start),Math.cos(end-start)),length=Math.hypot(dx,dy);
+      if(tool==='Sector'){
+        path.moveTo(x,y);path.arc(x,y,length,start,start+angle,angle<0);path.closePath();fill=true;
+      }else if(tool==='Pitchfan'){
+        const mid={x:(x2+c.x)/2,y:(y2+c.y)/2};
+        line(x2,y2,c.x,c.y);
+        for(const slope of [-2,-1,-.5,0,.5,1,2])ray(a,{x:mid.x+slope*(x2-mid.x),y:mid.y+slope*(y2-mid.y)});
+      }else{
+        ray(a,b);ray(a,c);
+        for(const level of fib.slice(1)){
+          path.moveTo(x+level*dx,y+level*dy);path.arc(x,y,length*level,start,start+angle,angle<0);
+        }
+      }
+      break;
+    }
+    case 'Gann square': {
+      const side=Math.max(Math.abs(dx),Math.abs(dy)),sx=dx<0?-side:side,sy=dy<0?-side:side;
+      for(let n=0;n<=8;n++){
+        const px=x+sx*n/8,py=y+sy*n/8;
+        line(x,py,x+sx,py);line(px,y,px,y+sy);
+        if(n===4||n===8){line(x,y,px,y+sy);line(x,y,x+sx,py);}
+      }
+      line(x,y+sy,x+sx,y);
+      break;
+    }
     case 'Gann box':
       for(const t of [0,.25,.5,.75,1]){
         const px=mix(x,x2,t),py=mix(y,y2,t);
         line(px,y,px,y2);line(x,py,x2,py);
       }
       line(x,y,x2,y2);line(x,y2,x2,y);break;
+    case 'Sine line': {
+      if(Math.abs(dx)<1)break;
+      for(let i=0;i<=w;i++){
+        const py=(y+y2)/2-dy/2*Math.cos(Math.PI*(i-x)/dx);
+        if(i)path.lineTo(i,py);else path.moveTo(i,py);
+      }
+      break;
+    }
     case 'Cyclic lines':case 'Time cycles': {
       const step=Math.abs(dx);
       if(step<1)break;
@@ -189,6 +235,52 @@ export function drawObject(ctx:CanvasRenderingContext2D, d:Drawing, p:XY[], spac
       text('Target '+target.toFixed(2),left+4,ty-3);text('Stop '+stop.toFixed(2),left+4,sy-3);
       break;
     }
+    case 'Fixed range volume profile': case 'Anchored volume profile': {
+      const latest=bars.at(-1)!;
+      const to=tool==='Anchored volume profile'?latest.time:end.time;
+      const fromIndex=index(start.time),toIndex=index(to);
+      const bins=volumeProfile(bars,Math.min(fromIndex,toIndex),Math.max(fromIndex,toIndex));
+      const peak=Math.max(...bins.map(bin=>bin.up+bin.down));
+      const stopX=timeX(to)??x2,base=Math.min(x,stopX),span=Math.max(12,Math.abs(stopX-x)*.5);
+      if(!peak)break;
+      for(const row of bins){
+        const high=priceY(row.high),low=priceY(row.low);if(low===null||high===null)continue;
+        const upWidth=span*row.up/peak,downWidth=span*row.down/peak;
+        ctx.fillStyle='#22ab9488';ctx.fillRect(base,high,upWidth,low-high);
+        ctx.fillStyle='#f7525f88';ctx.fillRect(base+upWidth,high,downWidth,low-high);
+        if(row.up+row.down===peak)line(base,(low+high)/2,Math.max(x,stopX),(low+high)/2);
+      }
+      ctx.fillStyle=d.color;
+      const top=priceY(bins.at(-1)!.high),bottom=priceY(bins[0].low);
+      if(top!==null&&bottom!==null){
+        line(base,top,base,bottom);text('Est. volume',base+3,top-5);
+      }
+      break;
+    }
+    case 'Bars pattern': {
+      const lo=Math.min(index(start.time),index(end.time)),hi=Math.max(index(start.time),index(end.time));
+      const first=timeX(bars[lo].time);if(first===null)break;
+      const offset=third.price-bars[lo].open;
+      for(let i=lo;i<=hi;i++){
+        const bar=bars[i],px=timeX(bar.time);if(px===null)continue;
+        const high=priceY(bar.high+offset),low=priceY(bar.low+offset),open=priceY(bar.open+offset),close=priceY(bar.close+offset);
+        if(high===null||low===null||open===null||close===null)continue;
+        const at=c.x+px-first;
+        line(at,high,at,low);line(at-3,open,at,open);line(at,close,at+3,close);
+      }
+      break;
+    }
+    case 'Ghost feed':
+      ctx.globalAlpha=.7;
+      for(let i=1;i<p.length;i++){
+        const u=p[i-1],v=p[i],n=Math.max(1,Math.min(w,Math.abs(index(d.points[i-1].time)-index(d.points[i].time))));
+        const width=Math.max(1,Math.abs(v.x-u.x)/n*.65);
+        for(let j=1;j<=n;j++){
+          const px=mix(u.x,v.x,j/n),py=mix(u.y,v.y,(j-1)/n),close=mix(u.y,v.y,j/n);
+          path.rect(px-width/2,py,width,close-py);line(px,Math.min(py,close)-3,px,Math.max(py,close)+3);
+        }
+      }
+      break;
     case 'Anchored VWAP': {
       let sum=0,volume=0,started=false;
       for(let i=index(start.time);i<bars.length;i++){
@@ -198,6 +290,13 @@ export function drawObject(ctx:CanvasRenderingContext2D, d:Drawing, p:XY[], spac
         if(started)path.lineTo(px,py);else {path.moveTo(px,py);started=true;}
       }
       break;
+    }
+    case 'Arrow marker': {
+      const angle=Math.atan2(dy,dx);
+      const at=(u:number,v:number)=>({x:x2-u*Math.cos(angle)+v*Math.sin(angle),y:y2-u*Math.sin(angle)-v*Math.cos(angle)});
+      const size=Math.hypot(dx,dy);
+      chain([b,at(15,9),at(15,4),at(size,4),at(size,-4),at(15,-4),at(15,-9)],true);
+      ctx.fill(path);break;
     }
     case 'Forecast': case 'Arrow':
       arrow(a,b);
@@ -213,12 +312,39 @@ export function drawObject(ctx:CanvasRenderingContext2D, d:Drawing, p:XY[], spac
     case 'Triangle':chain(p,true);fill=true;break;
     case 'Circle':path.arc(x,y,Math.hypot(dx,dy),0,tau);fill=true;break;
     case 'Ellipse':path.ellipse(x+dx/2,y+dy/2,Math.abs(dx/2),Math.abs(dy/2),0,0,tau);fill=true;break;
+    case 'Arc': {
+      const cx=c.x-x,cy=c.y-y,det=2*(dx*cy-dy*cx);
+      if(Math.abs(det)<.01){chain(p);break;}
+      const u=((dx*dx+dy*dy)*cy-(cx*cx+cy*cy)*dy)/det;
+      const v=((cx*cx+cy*cy)*dx-(dx*dx+dy*dy)*cx)/det;
+      path.arc(x+u,y+v,Math.hypot(u,v),Math.atan2(-v,-u),Math.atan2(cy-v,cx-u),det<0);break;
+    }
     case 'Curve':path.moveTo(x,y);path.quadraticCurveTo(x2,y2,c.x,c.y);break;
     case 'Double curve':path.moveTo(x,y);path.bezierCurveTo(x2,y2,c.x,c.y,e.x,e.y);break;
     case 'Highlighter':ctx.globalAlpha=.35;ctx.lineWidth=16;radius=12;chain(p);break;
     case 'Brush':ctx.lineWidth=3;chain(p);break;
     case 'Polyline':chain(p,true);fill=true;break;
     case 'Path':chain(p);arrow(p[p.length-2],p[p.length-1]);break;
+    case 'Table': {
+      const rows=(d.text||'A,B | C,D').split('|').map(row=>row.split(',').map(cell=>cell.trim()));
+      const columns=Math.max(...rows.map(row=>row.length));
+      const widths=Array.from({length:columns},(_,i)=>Math.max(...rows.map(row=>ctx.measureText(row[i]??'').width))+18);
+      for(let r=0;r<rows.length;r++){
+        let at=x;
+        for(let col=0;col<columns;col++){
+          path.rect(at,y+r*22,widths[col],22);text(rows[r][col]??'',at+9,y+r*22+15);at+=widths[col];
+        }
+      }
+      fill=true;break;
+    }
+    case 'Pin':
+      path.moveTo(x,y);path.arc(x,y-18,9,Math.PI*.82,Math.PI*.18);path.closePath();fill=true;
+      path.moveTo(x+3,y-18);path.arc(x,y-18,3,0,tau);break;
+    case 'Comment': {
+      const value=d.text||'Comment';
+      path.roundRect(x+4,y-34,ctx.measureText(value).width+18,24,7);
+      line(x,y,x+11,y-10);text(value,x+13,y-18);fill=true;break;
+    }
     case 'Text':text(d.text||'Text',x+4,y-4);break;
     case 'Price label':case 'Note':case 'Callout':case 'Signpost':case 'Price note': {
       const value=tool.startsWith('Price')?start.price.toFixed(2):d.text||'Note';

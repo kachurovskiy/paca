@@ -4,6 +4,9 @@ import { Icon, type IconName } from './icons';
 import { PopupMenu, type MenuItem, type MenuSpec } from './popup-menu';
 
 const icons: Partial<Record<DrawingTool,IconName>> = {
+  'Fib spiral':'spiral','Fib wedge':'fan',Pitchfan:'fan','Gann square':'grid','Sine line':'wave',
+  'Bars pattern':'bars','Ghost feed':'bars',Sector:'angle','Anchored volume profile':'profile',
+  'Fixed range volume profile':'profile','Arrow marker':'arrow',Arc:'curve',Comment:'callout',Table:'grid',Pin:'pin',
   Cursor:'crosshair',Dot:'dot','Arrow cursor':'cursor',Eraser:'eraser',
   'Trend line':'segment',Ray:'ray','Info line':'trend','Extended line':'trend','Trend angle':'angle',
   Horizontal:'horizontal','Horizontal ray':'horizontal',Vertical:'vertical','Cross line':'crossline',

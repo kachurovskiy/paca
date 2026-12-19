@@ -1,3 +1,4 @@
+import { volumeProfile } from './volume-profile';
 import { expect, test } from 'vitest';
 import { DRAWING_TOOLS, pointsNeeded } from './tools';
 import { initialWorkspace, readWorkspace, shareDrawings, workspaceForStorage } from './workspace';
@@ -34,4 +35,16 @@ test('layout sync merges independent drawings by ID and restores one copy per sy
     expect(chart.drawings.map(d=>d.symbol)).toEqual(['SPY','QQQ']);
   }
   expect(shareDrawings(restored.charts)[0].drawings).toHaveLength(2);
+});
+
+test('a range profile distributes only selected candle volume, including flat bars at the high',()=>{
+  const bars=[
+    {time:0,open:12,close:12,low:12,high:12,volume:900},
+    {time:1,open:11,close:10,low:10,high:12,volume:200},
+    {time:2,open:12,close:12,low:12,high:12,volume:75}
+  ];
+  expect(volumeProfile(bars,1,2,2)).toEqual([
+    {low:10,high:11,up:0,down:100},{low:11,high:12,up:75,down:100}
+  ]);
+  expect(volumeProfile(bars,2,2).reduce((sum,b)=>sum+b.up+b.down,0)).toBe(75);
 });
