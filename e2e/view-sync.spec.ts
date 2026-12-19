@@ -9,7 +9,8 @@ async function setup(page:Page,historyCount?:number){
   // Observe actual library ranges without adding test hooks to the shipped application.
   // Interactions below still use real wheel/pointer events and the actual canvas renderer.
   await page.route('**/node_modules/.vite/deps/lightweight-charts.js*',async route=>{
-    const response=await route.fetch(),source=await response.text();
+    // The local dev server can reset an idle connection during a page reload.
+    const response=await route.fetch({maxRetries:1}),source=await response.text();
     expect(source).toContain('function createChart(container, options) {');
     await route.fulfill({response,body:source.replace('function createChart(container, options) {','function observedCreateChart(container, options) {')+`
       function createChart(container, options) {
@@ -149,4 +150,41 @@ test('standalone charts visibly follow a zoom with view sync enabled by default'
   await page.mouse.move(box.x+box.width*.5,box.y+box.height*.4);await page.mouse.wheel(0,-240);
   await expect.poll(async()=>(await follower.screenshot()).equals(before)).toBe(false);
   expect(broker.errors).toEqual([]);
+});
+
+test('a daily projection extends one pane without adding prices or stretching linked histories',async({page})=>{
+  const broker=await setup(page,800);
+  await aligned(page,.01);
+  const original=(await ranges(page))['chart-1']!;
+  await page.route('**/v2/stocks/SPY/bars?*',route=>{
+    if(new URL(route.request().url()).searchParams.get('timeframe')!=='1Day')return route.fallback();
+    return route.fulfill({json:{bars:Array.from({length:1100},(_,i)=>{
+      const c=101+Math.sin(i/7)*3+Math.sin(i/15);
+      return {t:new Date(broker.now-(1100-i)*86_400_000).toISOString(),o:c,c,h:c+1,l:c-1,v:100};
+    }),next_page_token:null}});
+  });
+  const control=page.getByRole('button',{name:'Projection',exact:true});
+  await control.click();
+  await page.getByLabel('Projection horizon').selectOption('6M');
+  const state=()=>page.evaluate(()=>{
+    const chart=(window as unknown as ChartWindow).__pacaChartTest['chart-1'];
+    const candles=chart.panes()[0].getSeries()[0].data();
+    const range=chart.timeScale().getVisibleLogicalRange()!;
+    return {real:candles.length, last:Number(candles.at(-1)?.time), margin:range.to-candles.length+1};
+  });
+  await expect.poll(state).toMatchObject({real:800, margin:expect.closeTo(131,2)});
+  const views=await ranges(page);
+  for(const [id,view] of Object.entries(views)){
+    expect(view!.from).toBeCloseTo(original.from,1);
+    if(id!=='chart-1')expect(view!.to).toBeCloseTo(original.to,1);
+  }
+  const last=(await state()).last;
+  broker.tradePrice=104;
+  await broker.advance(page,300_000);
+  await expect.poll(state).toMatchObject({real:801,last:last+300,margin:expect.closeTo(131,2)});
+  await control.click();
+  await aligned(page,.01);
+  await expect.poll(state).toMatchObject({real:801,margin:expect.closeTo(5,2)});
+  expect(broker.errors).toEqual([]);
+  expect(broker.writes).toEqual([]);
 });

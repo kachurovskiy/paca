@@ -33,6 +33,13 @@ it('preserves shape ranking across price scales and caps the sample', () => {
   for (const i of ends) expect(i + 2).toBeLessThan(bars.length - 21);
 });
 
+it('ranks a repeated path ahead of a reversed one even when the reversed path is more recent', () => {
+  const bars = repeats([.9, 1, 1.1, 1.2]);
+  const reversed = bars.slice(69, 90).reverse();
+  for (let i = 0; i < reversed.length; i++) bars[69 + i] = reversed[i];
+  expect(patternEnds(bars, 2).slice(0, 3)).toEqual([66, 43, 20]);
+});
+
 it('declines incomplete, flat or invalid inputs without making up a trajectory', () => {
   const bars = repeats([.9, 1, 1.1]);
   expect(projectPrices(bars.slice(1), [101,102])).toBeNull();
