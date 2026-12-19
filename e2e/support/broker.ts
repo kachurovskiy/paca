@@ -43,6 +43,7 @@ export class BrokerFixture {
   activities: Record<string, unknown>[] = [];
   requests: URL[] = [];
   socketUrls: string[] = [];
+  omitEmptyChannels = false;
   writes: { origin: string; method: string; path: string; body: Record<string, unknown> | null }[] = [];
   errors: string[] = [];
   loseNextResponse = false;
@@ -153,7 +154,8 @@ export class BrokerFixture {
         for (const key of Object.keys(subscriptions)) for (const symbol of frame[key] || []) {
           if (frame.action === 'subscribe') subscriptions[key].add(symbol); else subscriptions[key].delete(symbol);
         }
-        socket.send(JSON.stringify([{ T: 'subscription', ...Object.fromEntries(Object.entries(subscriptions).map(([key, values]) => [key, [...values]])) }]));
+        const channels = Object.entries(subscriptions).filter(([, values]) => !this.omitEmptyChannels || values.size);
+        socket.send(JSON.stringify([{ T: 'subscription', ...Object.fromEntries(channels.map(([key, values]) => [key, [...values]])) }]));
         this.quote(page);
       });
       socket.send(JSON.stringify([{ T: 'success', msg: 'connected' }]));

@@ -5,6 +5,7 @@ import type { Credentials } from '../core/types';
 import { updatesTradePrice } from './trade-conditions';
 type Channel = StreamChannel;
 type Subscription = Record<Channel, Set<string>>;
+type SubscriptionCommand = OwnerSubscriptions & { action: 'subscribe' | 'unsubscribe' };
 type Frame = Record<string, unknown>;
 const CHANNELS: Channel[] = ['trades', 'quotes', 'bars', 'updatedBars', 'statuses'];
 const TIMEOUT = 15_000;
@@ -12,6 +13,10 @@ const MAX_RECONNECTS = 5;
 const emptySubscription = (): Subscription => ({ trades: new Set(), quotes: new Set(), bars: new Set(), updatedBars: new Set(), statuses: new Set() });
 const isPrice = (value: unknown): value is number => typeof value === 'number' && Number.isFinite(value) && value > 0;
 const validFeed = (value: unknown): value is StockFeed => ['sip', 'boats'].includes(String(value));
+
+function sameSubscriptions(a: Subscription, b: Subscription): boolean {
+  return CHANNELS.every(channel => a[channel].size === b[channel].size && [...a[channel]].every(symbol => b[channel].has(symbol)));
+}
 
 function symbols(values: string[]): Set<string> {
   const result = new Set(values.map(value => value.trim().toUpperCase()));
@@ -33,8 +38,7 @@ export class AlpacaStream {
   private subscriptions = emptySubscription();
   private status: StreamStatus = 'disconnected';
   private authenticated = false;
-  private waitingForSubscription = false;
-  private pendingCommand: Frame | null = null;
+  private pendingCommand: SubscriptionCommand | null = null;
   private active = false;
   private disposed = false;
   private retryCount = 0;
@@ -90,7 +94,7 @@ export class AlpacaStream {
     this.desired = desired;
     if (this.authenticated) {
       this.report('subscribing', 'Updating real-time stock subscriptions…');
-      if (!this.waitingForSubscription) this.reconcileSubscriptions();
+      this.reconcileSubscriptions();
     }
   }
 
@@ -102,7 +106,7 @@ export class AlpacaStream {
     for (const channel of CHANNELS) next[channel] = values[channel]?.length ? symbols(values[channel]!) : new Set();
     if (!this.overnight && this.statusCapabilities.get(owner) === 'unsupported') next.statuses.clear();
     const previous = this.owners.get(owner);
-    if (previous && CHANNELS.every(channel => next[channel].size === previous[channel].size && [...next[channel]].every(value => previous[channel].has(value)))) return;
+    if (previous && sameSubscriptions(next, previous)) return;
     this.ownerErrors.delete(owner);
     this.owners.set(owner, next);
     if (this.overnight) {
@@ -110,14 +114,14 @@ export class AlpacaStream {
     } else if (this.statusCapabilities.get(owner) !== 'unsupported') {
       this.reportStatusCapability(owner, next.statuses.size === 0 ? 'disabled' : [...next.statuses].every(symbol => this.subscriptions.statuses.has(symbol)) ? 'supported' : 'pending');
     }
-    if (this.authenticated && !this.waitingForSubscription) this.reconcileSubscriptions();
+    this.reconcileSubscriptions();
   }
 
   removeOwner(owner: string): void {
     this.owners.delete(owner);
     this.ownerErrors.delete(owner);
     this.statusCapabilities.delete(owner);
-    if (this.authenticated && !this.waitingForSubscription) this.reconcileSubscriptions();
+    this.reconcileSubscriptions();
   }
 
   ownerSubscriptionError(owner: string): string | null { return this.ownerErrors.get(owner) ?? null; }
@@ -192,7 +196,6 @@ export class AlpacaStream {
     const socket = this.socket;
     this.socket = null;
     this.authenticated = false;
-    this.waitingForSubscription = false;
     this.pendingCommand = null;
     this.subscriptions = emptySubscription();
     for (const [owner, requested] of this.owners) if (requested.statuses.size) this.reportStatusCapability(owner, this.overnight ? 'unsupported' : 'pending');
@@ -245,7 +248,7 @@ export class AlpacaStream {
         403: 'Alpaca rejected a duplicate real-time authentication.',
         404: 'Real-time authentication timed out.',
         405: 'Your Alpaca plan does not support this many streaming symbols. Reduce the watchlist.',
-        406: 'Alpaca stream connection limit reached. Close another app or browser tab using these keys.',
+        406: 'Alpaca stream connection limit reached (406). Check for another app or browser tab using these keys.',
         407: 'The real-time connection could not keep up with incoming market data.',
         409: `Your Alpaca subscription does not include the required ${this.feed.toUpperCase()} real-time feed. Check your market data plan.`,
         410: 'The real-time feed does not support the requested channels.',
@@ -253,12 +256,12 @@ export class AlpacaStream {
       };
       const reason = typeof frame.code === 'number' ? descriptions[frame.code] : undefined;
       const detail = typeof frame.msg === 'string' ? this.clean(frame.msg) : '';
-      if (frame.code === 410 && this.authenticated && this.pendingCommand?.action === 'subscribe' && Array.isArray(this.pendingCommand.statuses) && this.pendingCommand.statuses.length) {
+      if (frame.code === 410 && this.authenticated && this.pendingCommand?.action === 'subscribe' && this.pendingCommand.statuses?.length) {
         // Status access is separately entitled. Retry market channels after removing only the optional request.
         for (const [owner, requested] of this.owners) if (requested.statuses.size) {
           requested.statuses.clear(); this.reportStatusCapability(owner, 'unsupported');
         }
-        this.pendingCommand = null; this.waitingForSubscription = false;
+        this.pendingCommand = null;
         this.reconcileSubscriptions();
         return;
       }
@@ -267,7 +270,6 @@ export class AlpacaStream {
         const message = this.clean(`${reason || 'Market subscriptions unavailable.'}${detail ? ` ${detail}` : ''}`);
         const owners = [...this.owners.keys()];
         this.owners.clear();
-        this.waitingForSubscription = false;
         this.pendingCommand = null;
         for (const owner of owners) {
           this.ownerErrors.set(owner, message);
@@ -293,17 +295,7 @@ export class AlpacaStream {
       return;
     }
     if (frame.T === 'subscription') {
-      // Empty optional channels may be omitted, but every requested set must be acknowledged explicitly.
-      const desired = this.desiredSubscriptions();
-      for (const channel of ['updatedBars', 'statuses'] as const) if (frame[channel] === undefined && desired[channel].size === 0) frame[channel] = [];
-      if (!this.authenticated || !this.waitingForSubscription || CHANNELS.some(channel => !Array.isArray(frame[channel]) || !(frame[channel] as unknown[]).every(validSymbol))) {
-        this.fail('Alpaca returned an invalid real-time subscription acknowledgment.'); return;
-      }
-      for (const channel of CHANNELS) this.subscriptions[channel] = new Set(frame[channel] as string[]);
-      this.waitingForSubscription = false;
-      this.pendingCommand = null;
-      for (const [owner, requested] of this.owners) if (requested.statuses.size && [...requested.statuses].every(symbol => this.subscriptions.statuses.has(symbol))) this.reportStatusCapability(owner, 'supported');
-      this.reconcileSubscriptions();
+      this.confirmSubscriptions(frame);
       return;
     }
     // Alpaca automatically attaches trade correction/cancel channels to trades.
@@ -344,10 +336,41 @@ export class AlpacaStream {
     }
   }
 
+  private confirmSubscriptions(frame: Frame): void {
+    if (!this.authenticated) return this.fail('Alpaca sent a subscription before real-time authentication.');
+    const command = this.pendingCommand;
+    const confirmed = emptySubscription();
+    for (const channel of CHANNELS) {
+      const values = frame[channel];
+      if (values == null) {
+        // Empty channels can be omitted or null. Owners may have changed since we sent the request.
+        const current = this.subscriptions[channel].size;
+        const change = command?.[channel]?.length ?? 0;
+        const expected = command?.action === 'unsubscribe' ? current - change : current + change;
+        if (expected > 0) return this.fail(`Alpaca did not confirm the requested ${this.feed.toUpperCase()} ${channel} subscription.`);
+        continue;
+      }
+      if (!Array.isArray(values) || !values.every(validSymbol)) {
+        return this.fail(`Alpaca returned an invalid symbol list for the ${this.feed.toUpperCase()} ${channel} subscription.`);
+      }
+      confirmed[channel] = new Set(values);
+    }
+    if (!command) {
+      if (!sameSubscriptions(confirmed, this.subscriptions)) this.fail('Alpaca changed the real-time subscriptions unexpectedly.');
+      return;
+    }
+    this.subscriptions = confirmed;
+    this.pendingCommand = null;
+    for (const [owner, requested] of this.owners) {
+      if (requested.statuses.size && [...requested.statuses].every(symbol => confirmed.statuses.has(symbol))) this.reportStatusCapability(owner, 'supported');
+    }
+    this.reconcileSubscriptions();
+  }
+
   private reconcileSubscriptions(): void {
-    if (!this.active || !this.authenticated || this.waitingForSubscription) return;
-    const removed: Frame = { action: 'unsubscribe' };
-    const added: Frame = { action: 'subscribe' };
+    if (!this.active || !this.authenticated || this.pendingCommand) return;
+    const removed: SubscriptionCommand = { action: 'unsubscribe' };
+    const added: SubscriptionCommand = { action: 'subscribe' };
     const desired = this.desiredSubscriptions();
     for (const channel of CHANNELS) {
       const remove = [...this.subscriptions[channel]].filter(symbol => !desired[channel].has(symbol));
@@ -357,7 +380,6 @@ export class AlpacaStream {
     }
     const command = Object.keys(removed).length > 1 ? removed : Object.keys(added).length > 1 ? added : null;
     if (command) {
-      this.waitingForSubscription = true;
       this.pendingCommand = command;
       this.report('subscribing', 'Waiting for Alpaca to confirm all real-time subscriptions…');
       if (!this.active || this.disposed) return;
@@ -367,7 +389,7 @@ export class AlpacaStream {
     }
     clearTimeout(this.phaseTimer); this.phaseTimer = undefined; this.timeoutPhase = '';
     this.retryCount = 0;
-    this.report('ready', 'Alpaca real-time trades, quotes, and bars connected.');
+    this.report('ready', 'Alpaca real-time market data connected.');
     this.waiters.splice(0).forEach(waiter => waiter.resolve());
   }
 

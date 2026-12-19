@@ -8,6 +8,8 @@ for (const standalone of [false, true]) for (const environment of ['paper', 'liv
       await page.getByLabel('Enable live trading').check();
       await page.getByRole('link', { name: 'terminal', exact: true }).click();
     }
+    // On reopen, the feed lists only subscribed channels (trades and quotes, no bars).
+    broker.omitEmptyChannels = true;
     await page.reload(); await unlock(page); await broker.ready(page, environment);
     await expect(page.getByRole('dialog')).toHaveCount(0);
     if (environment === 'live') {

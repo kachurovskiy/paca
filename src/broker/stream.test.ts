@@ -93,6 +93,68 @@ describe('AlpacaStream', () => {
     expect(sockets()).toHaveLength(0);
   });
 
+  it.each(['sip', 'boats'] as const)('opens %s with only trades and quotes and tolerates repeated confirmations', async feed => {
+    const stream = make(feed);
+    const onQuote = vi.fn();
+    stream.addListener({ onQuote });
+    stream.setOwnerSubscriptions('market', { trades: ['SPY'], quotes: ['SPY'] });
+    const pending = stream.connect();
+    authenticate();
+    const socket = latestSocket();
+    const snapshot = { T: 'subscription', trades: ['SPY'], quotes: ['SPY'] };
+    socket.receive([{ ...snapshot, bars: null, updatedBars: null, statuses: null }]);
+    await pending;
+    socket.receive([snapshot]);
+    socket.receive([{ T: 'q', S: 'SPY', bp: 600, ap: 601, t: timestamp }]);
+    expect(onQuote).toHaveBeenCalledOnce();
+    expect(handlers.onStatus.mock.calls.filter(([status]) => status === 'ready')).toHaveLength(1);
+    expect(socket.sent).toHaveLength(2);
+    expect(sockets()).toHaveLength(1);
+  });
+
+  it('checks the channels sent even if another owner joins or leaves before confirmation', async () => {
+    const stream = make();
+    stream.setOwnerSubscriptions('market', { quotes: ['SPY'] });
+    const pending = stream.connect();
+    authenticate();
+    const socket = latestSocket();
+    stream.setOwnerSubscriptions('scanner', { bars: ['QQQ'], updatedBars: ['QQQ'] });
+    socket.receive([{ T: 'subscription', quotes: ['SPY'] }]);
+    expect(socket.sent.at(-1)).toEqual({ action: 'subscribe', bars: ['QQQ'], updatedBars: ['QQQ'] });
+    expect(handlers.onStatus).not.toHaveBeenCalledWith('ready', expect.anything());
+    socket.receive([{ T: 'subscription', quotes: ['SPY'], bars: ['QQQ'], updatedBars: ['QQQ'] }]);
+    await pending;
+    stream.removeOwner('scanner');
+    expect(socket.sent.at(-1)).toEqual({ action: 'unsubscribe', bars: ['QQQ'], updatedBars: ['QQQ'] });
+    socket.receive([{ T: 'subscription', quotes: ['SPY'], bars: null }]);
+    expect(handlers.onStatus).toHaveBeenLastCalledWith('ready', expect.any(String));
+  });
+
+  it.each([{ quotes: undefined }, { quotes: null }, { quotes: 'SPY' }, { quotes: ['*'] }])('rejects missing or invalid requested quotes ($quotes) with the channel name', async ({ quotes }) => {
+    const stream = make();
+    stream.setOwnerSubscriptions('market', { trades: ['SPY'], quotes: ['SPY'] });
+    const pending = stream.connect();
+    authenticate();
+    latestSocket().receive([{ T: 'subscription', trades: ['SPY'], quotes }]);
+    await expect(pending).rejects.toThrow('SIP quotes');
+    expect(handlers.onStatus).not.toHaveBeenCalledWith('ready', expect.anything());
+    expect(latestSocket().readyState).toBe(MockSocket.CLOSED);
+  });
+
+  it('requires a channel to remain confirmed after removing only some symbols', async () => {
+    const stream = make();
+    await ready(stream, ['SPY', 'QQQ']);
+    stream.setSymbols(['SPY']);
+    latestSocket().receive([{ T: 'subscription', trades: ['SPY'], quotes: ['SPY'], bars: null }]);
+    expect(handlers.onStatus).toHaveBeenLastCalledWith('error', expect.stringContaining('SIP bars'));
+  });
+
+  it('rejects an unsolicited change to a confirmed subscription', async () => {
+    await ready(make());
+    latestSocket().receive(acknowledgment(['SPY', 'QQQ']));
+    expect(handlers.onStatus).toHaveBeenLastCalledWith('error', expect.any(String));
+  });
+
   it('keeps owner-only stock subscriptions required across rejections and feed changes', async () => {
     const stream = make();
     stream.setOwnerSubscriptions('market', {trades:['SPY'], quotes:['SPY']});
@@ -113,7 +175,7 @@ describe('AlpacaStream', () => {
     await ready(stream);
     expect(latestSocket().url).toBe('wss://stream.data.alpaca.markets/v1beta1/boats');
     expect(latestSocket().sent.at(-1)).toEqual({ action: 'subscribe', trades: ['SPY'], quotes: ['SPY'], bars: ['SPY'] });
-    expect(handlers.onStatus).toHaveBeenLastCalledWith('ready', expect.stringContaining('real-time trades, quotes, and bars'));
+    expect(handlers.onStatus).toHaveBeenLastCalledWith('ready', expect.stringContaining('real-time market data'));
     latestSocket().receive([{ T: 't', S: 'SPY', p: 600, t: timestamp, c: [], z: 'N' }]);
     expect(handlers.onTrade).toHaveBeenCalledExactlyOnceWith({ symbol: 'SPY', price: 600, timestamp });
   });
@@ -221,7 +283,7 @@ describe('AlpacaStream', () => {
 
   it('explains the 406 connection limit instead of claiming authentication succeeded', async () => {
     const pending = make().connect(['SPY']);
-    const rejection = expect(pending).rejects.toThrow('connection limit');
+    const rejection = expect(pending).rejects.toThrow('connection limit reached (406)');
     latestSocket().open();
     latestSocket().receive([{ T: 'error', code: 406, msg: 'connection limit exceeded' }]);
     await rejection;
@@ -347,6 +409,7 @@ describe('AlpacaStream', () => {
   it.each([
     ['malformed JSON', '{not-json'],
     ['non-array payload', JSON.stringify({ T: 'success', msg: 'connected' })],
+    ['subscription before authentication', JSON.stringify(acknowledgment(['SPY']))],
     ['invalid control message', JSON.stringify([{ T: 'success', msg: 'authenticated' }])],
   ])('fails closed on %s', async (_label, message) => {
     const pending = make().connect(['SPY']);
