@@ -1,67 +1,162 @@
 import type { MarketReads } from '../broker/reads';
 import type { Bar, Timeframe } from '../core/types';
+import type { StockFeed } from '../core/stream';
 import { CHART_LOOKBACK, CHART_PAGE_BARS, CHART_HISTORY_START } from '../core/bar-history';
+import type { CandleStore, CandleWindow, Series } from './candle-store';
 
-interface History { bars: Bar[]; loadedAt: number; exhausted: boolean }
-interface Options { extendedHistory?: boolean; signal?: AbortSignal; older?: boolean }
+type Stored = Pick<CandleStore, 'load' | 'save' | 'clear'>;
+type Cached = (bars: Bar[]) => void;
+interface Options { extendedHistory?: boolean; signal?: AbortSignal; older?: boolean; feed?: StockFeed; onCached?: Cached }
+interface Request { promise: Promise<Bar[]>; controller: AbortController; older: boolean; listeners: Cached[] }
+interface History extends CandleWindow { unsaved?: boolean }
 const cancelled = () => new DOMException('Chart request cancelled.', 'AbortError');
+const time = (bar: Bar) => Date.parse(bar.t);
+const same = (a: Bar, b: Bar) => a.o === b.o && a.h === b.h && a.l === b.l && a.c === b.c && a.v === b.v;
+const normalized = (ticker: string) => {
+  const symbol = ticker.trim().toUpperCase();
+  if (!/^[A-Z][A-Z0-9.-]{0,14}$/.test(symbol)) throw new Error('Invalid chart history request.');
+  return symbol;
+};
 
-/** Shared session history. Pages extend the loaded window; refreshes retain that entire window. */
+/** A small in-memory working set backed by encrypted, independently replaceable candle pages. */
 export class ChartHistory {
   private cache = new Map<string, History>();
-  private requests = new Map<string, { promise: Promise<Bar[]>; controller: AbortController; older: boolean }>();
+  private requests = new Map<string, Request>();
+  private clearing = new Map<string, Promise<void>>();
   private disposed = false;
-  private generation = 0;
-  constructor(private readonly read: MarketReads['getBars'], private readonly now: () => number = Date.now) {}
+  constructor(private readonly read: MarketReads['getBars'], private readonly now: () => number = Date.now,
+    private readonly store?: Stored, private readonly storageError?: (symbol: string) => void) {}
+
   async getBars(ticker: string, timeframe: Timeframe, options: Options = {}): Promise<Bar[]> {
     if (this.disposed) throw new Error('This chart session is closed.');
-    const symbol = ticker.trim().toUpperCase(), key = `${symbol}:${timeframe}`, signal = options.signal;
-    if (!/^[A-Z][A-Z0-9.-]{0,14}$/.test(symbol) || !Object.hasOwn(CHART_LOOKBACK, timeframe)) throw new Error('Invalid chart history request.');
+    const symbol = normalized(ticker), {feed = 'sip', signal, onCached} = options;
+    if (!Object.hasOwn(CHART_LOOKBACK, timeframe)) throw new Error('Invalid chart history request.');
+    const key = [symbol, timeframe, feed].join(':');
     if (signal?.aborted) throw cancelled();
+    const notify = (bars: Bar[]) => { if (!signal?.aborted) onCached?.(bars); };
     const pending = this.requests.get(key);
     if (pending) {
+      const current = this.cache.get(key);
+      if (current) notify(current.bars);
+      else if (onCached) pending.listeners.push(notify);
       const bars = await pending.promise;
       if (signal?.aborted) throw cancelled();
       // Serialize extensions behind refreshes, and share simultaneous extensions.
       if (options.older && !pending.older) return this.getBars(symbol, timeframe, options);
       return bars;
     }
-    const controller = new AbortController(), generation = this.generation;
-    const alive = () => { if (this.disposed || controller.signal.aborted || generation !== this.generation) throw cancelled(); };
+    const controller = new AbortController(), listeners = [notify], series = {symbol, timeframe, feed};
+    const alive = () => { if (this.disposed || controller.signal.aborted) throw cancelled(); };
     const load = async () => {
-      const now = this.now(), cached = this.cache.get(key), older = !!options.older && !!cached?.bars.length;
-      if (older && cached!.exhausted) return cached!.bars;
-      const fresh = cached && now >= cached.loadedAt && now - cached.loadedAt < 15 * 60_000 && cached.bars.length > 0;
-      // Revalidate the whole window before extending it across possible split adjustments.
-      const replace = !fresh || older;
-      const floor = cached?.bars.length ? Date.parse(cached.bars[0].t) : now - CHART_LOOKBACK[timeframe] * 86_400_000;
-      const start = replace ? floor : Date.parse(cached!.bars[Math.max(0, cached!.bars.length - 2)].t);
-      const recent = await this.read(symbol, timeframe, { extendedHistory: true, start: new Date(start).toISOString(),
-        limit: cached?.bars.length ? Number.MAX_SAFE_INTEGER : CHART_PAGE_BARS, signal: controller.signal });
-      alive();
-      const merged = new Map<string, Bar>();
-      if (!replace) for (const bar of cached!.bars) merged.set(bar.t, bar);
-      for (const bar of recent) if (Date.parse(bar.t) >= floor) merged.set(bar.t, bar);
-      let exhausted = cached?.exhausted ?? false;
-      if (older && merged.size) {
-        let boundary = Infinity;
-        for (const bar of merged.values()) boundary = Math.min(boundary, Date.parse(bar.t));
-        const past = await this.read(symbol, timeframe, { extendedHistory: true, start: CHART_HISTORY_START,
-          end: new Date(boundary - 1).toISOString(), limit: CHART_PAGE_BARS, signal: controller.signal });
+      const clearing = this.clearing.get(symbol);
+      if (clearing) { await clearing; alive(); }
+      let cached = this.cache.get(key);
+      if (!cached && this.store) {
+        try { cached = await this.store.load(series); }
+        catch { /* Missing or damaged cache pages are replaced only after a successful download. */ }
         alive();
-        const before = merged.size;
-        for (const bar of past) if (Date.parse(bar.t) < boundary) merged.set(bar.t, bar);
-        exhausted = past.length < CHART_PAGE_BARS || merged.size === before;
+        if (cached) this.remember(key, cached);
       }
-      const bars = [...merged.values()].sort((a, b) => Date.parse(a.t) - Date.parse(b.t));
-      this.cache.delete(key); this.cache.set(key, { bars, loadedAt: replace ? now : cached!.loadedAt, exhausted });
-      while (this.cache.size > 12) this.cache.delete(this.cache.keys().next().value!);
-      return bars;
+      if (cached) for (const listener of listeners) listener(cached.bars);
+      if (options.older && cached?.exhausted) return cached.bars;
+      const {window, changed} = await this.refresh(series, cached, !!options.older, controller.signal);
+      alive();
+      if (!window.bars.length) return window.bars;
+      if (this.store && (!changed || changed.length || cached?.unsaved ||
+          cached?.exhausted !== window.exhausted || cached?.checkedAt !== window.checkedAt)) {
+        try { await this.store.save(series, window, cached?.unsaved ? undefined : changed, controller.signal); }
+        catch {
+          alive();
+          window.unsaved = true;
+          this.storageError?.(symbol);
+        }
+        alive();
+      }
+      this.remember(key, window);
+      return window.bars;
     };
-    const request = { promise: load(), controller, older: !!options.older }; this.requests.set(key, request);
+    const request = {promise: load(), controller, older: !!options.older, listeners};
+    this.requests.set(key, request);
     try { const bars = await request.promise; if (signal?.aborted) throw cancelled(); return bars; }
     finally { if (this.requests.get(key) === request) this.requests.delete(key); }
   }
-  clear(): void { this.generation++; this.cache.clear(); for (const request of this.requests.values()) request.controller.abort(); this.requests.clear(); }
+
+  private remember(key: string, value: History) {
+    this.cache.delete(key); this.cache.set(key, value);
+    while (this.cache.size > 12) this.cache.delete(this.cache.keys().next().value!);
+  }
+
+  private async refresh({symbol, timeframe}: Series, cached: History | undefined, older: boolean, signal: AbortSignal) {
+    const now = this.now(), previous = cached?.bars ?? [];
+    const read = async (start: number, limit: number, end?: number) => {
+      const bars = await this.read(symbol, timeframe, {extendedHistory: true, signal, limit,
+        start: new Date(start).toISOString(), end: end === undefined ? undefined : new Date(end).toISOString()});
+      if (signal.aborted) throw cancelled();
+      return bars;
+    };
+    const floor = previous.length ? time(previous[0]) : now - CHART_LOOKBACK[timeframe] * 86_400_000;
+    const tail = previous.slice(-2), start = tail.length ? time(tail[0]) : floor;
+    let recent = await read(start, cached ? Number.MAX_SAFE_INTEGER : CHART_PAGE_BARS);
+    let checkedAt = cached?.checkedAt ?? now;
+    // A changed opening price on the completed overlap can indicate a split. Also sample the
+    // oldest candle periodically to catch adjustments published after the live window moved on.
+    let replace = !cached || (start > floor && recent.some(b => time(b) === start && b.o !== tail[0].o));
+    if (cached && (now < checkedAt || now - checkedAt >= 15 * 60_000)) {
+      if (!replace && start > floor) {
+        const [anchor] = await read(floor, 1, floor + 1);
+        replace = !!anchor && time(anchor) === floor && !same(anchor, previous[0]);
+      }
+      checkedAt = now;
+    }
+    if (replace && cached) {
+      recent = await read(floor, Number.MAX_SAFE_INTEGER);
+      if (!recent.length) throw new Error('Could not verify adjusted candle history.');
+      checkedAt = now;
+    }
+    const merged = new Map<number, Bar>(), changed: Bar[] = [];
+    if (!replace) for (const bar of tail) merged.set(time(bar), bar);
+    for (const bar of recent) {
+      const at = time(bar);
+      if (at < (replace ? floor : start)) continue;
+      const prior = merged.get(at);
+      if (prior && same(prior, bar)) continue;
+      merged.set(at, bar); changed.push(bar);
+    }
+    let bars = previous;
+    if (changed.length || replace) {
+      const updated = [...merged.values()].sort((a,b) => time(a) - time(b));
+      bars = replace ? updated : previous.slice(0, -tail.length).concat(updated);
+    }
+    let exhausted = cached?.exhausted ?? false;
+    if (older && cached && bars.length) {
+      const boundary = time(bars[0]);
+      const past = await read(Date.parse(CHART_HISTORY_START), CHART_PAGE_BARS, boundary - 1);
+      const before = past.filter(b => time(b) < boundary);
+      exhausted = past.length < CHART_PAGE_BARS || !before.length;
+      bars = before.concat(bars);
+      changed.push(...before);
+    }
+    const window: History = {bars, checkedAt, exhausted};
+    return {window, changed: replace ? undefined : changed};
+  }
+
+  async clearSymbol(ticker: string) {
+    const symbol = normalized(ticker), prefix = symbol + ':';
+    const pending = this.clearing.get(symbol);
+    if (pending) return pending;
+    for (const key of this.cache.keys()) if (key.startsWith(prefix)) this.cache.delete(key);
+    for (const [key, request] of this.requests) if (key.startsWith(prefix)) {
+      request.controller.abort(); this.requests.delete(key);
+    }
+    if (!this.store) return;
+    const clearing = this.store.clear(symbol);
+    this.clearing.set(symbol, clearing);
+    try { await clearing; } finally { this.clearing.delete(symbol); }
+  }
+  clear(): void {
+    this.cache.clear();
+    for (const request of this.requests.values()) request.controller.abort();
+    this.requests.clear();
+  }
   dispose(): void { this.disposed = true; this.clear(); }
 }

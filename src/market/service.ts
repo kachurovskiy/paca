@@ -3,10 +3,12 @@ import type { MarketReads, MarketStream } from '../broker/reads';
 import type { StockFeed } from '../core/stream';
 import type { Bar, Quote, Timeframe } from '../core/types';
 import { type ExecutionQuote } from '../core/quote';
+import type { CandleStore } from './candle-store';
 import { ChartHistory } from './chart-history';
 import { isOvernightTime } from '../core/trading-session';
 
-export interface MarketModel { quotes: Readonly<Record<string, Quote>>; status: string; error: string; feed: StockFeed }
+export interface MarketModel { quotes: Readonly<Record<string, Quote>>; status: string; error: string; feed: StockFeed;
+  historyVersion: Readonly<Record<string, number>>; cacheWarning?: string }
 export class Market {
   private disposed = false;
   private authenticated = false;
@@ -23,9 +25,12 @@ export class Market {
   private readonly charts: ChartHistory;
   model: MarketModel;
   constructor(private readonly reads: MarketReads, private readonly stream: MarketStream, private readonly routeFeed: (feed: StockFeed) => void,
-    private readonly now: () => number = Date.now) {
-    this.model = { quotes: {}, status: 'connecting', error: '', feed: this.expectedFeed() };
-    this.charts = new ChartHistory(reads.getBars.bind(reads), now);
+    private readonly now: () => number = Date.now, store?: CandleStore) {
+    this.model = { quotes: {}, status: 'connecting', error: '', feed: this.expectedFeed(), historyVersion: {} };
+    this.charts = new ChartHistory(reads.getBars.bind(reads), now, store, symbol => {
+      this.model = {...this.model, cacheWarning: 'Could not save candles for ' + symbol + '. Check browser storage.'};
+      this.publish();
+    });
     this.unsubscribe = stream.addListener({
       onStatus: (status, error) => {
         if (this.disposed) return;
@@ -66,7 +71,7 @@ export class Market {
     const feed = this.expectedFeed(); if (this.disposed || feed === this.feed) return;
     this.generation++; this.authenticated = false; this.facts.clear(); this.quotes = {}; this.charts.clear();
 
-    this.model = { quotes: {}, status: 'connecting', error: '', feed }; this.publish(); this.routeFeed(feed);
+    this.model = { ...this.model, quotes: {}, status: 'connecting', error: '', feed }; this.publish(); this.routeFeed(feed);
   }
   private empty(symbol: string): ExecutionQuote { return { symbol, price: null, bid: null, ask: null, tradeAt: null, quoteAt: null, receivedAt: 0, feed: this.feed }; }
   ready(): boolean { return !this.disposed && this.authenticated && this.feed === this.expectedFeed(); }
@@ -111,11 +116,19 @@ export class Market {
   futureSessions(date: string, signal: AbortSignal) {
     return this.reads.getTradingDates(nextDate(date, 1), nextDate(date, 210), signal);
   }
-  async bars(symbol: string, timeframe: Timeframe, signal: AbortSignal, older = false): Promise<Bar[]> {
+  async bars(symbol: string, timeframe: Timeframe, signal: AbortSignal, older = false, onCached?: (bars: Bar[]) => void): Promise<Bar[]> {
     const feed = this.feed;
-    const bars = await this.charts.getBars(symbol, timeframe, { signal, older });
+    const bars = await this.charts.getBars(symbol, timeframe, { signal, older, feed, onCached });
     if (this.disposed || signal.aborted || feed !== this.feed) throw new DOMException('Chart request cancelled.', 'AbortError');
     return bars;
+  }
+  async clearCandleCache(ticker: string): Promise<void> {
+    const symbol = ticker.trim().toUpperCase();
+    await this.charts.clearSymbol(symbol);
+    if (this.disposed) return;
+    const versions = this.model.historyVersion;
+    this.model = {...this.model, historyVersion: {...versions, [symbol]: (versions[symbol] ?? 0) + 1}};
+    this.publish();
   }
   dispose(): void {
     this.disposed = true; clearInterval(this.displayTimer); clearInterval(this.pollTimer);

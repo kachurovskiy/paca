@@ -2,6 +2,7 @@ import { createBroker } from '../broker/connection';
 import { openDatabase, type Database } from '../core/database';
 import type { Credentials } from '../core/types';
 import { isOvernightTime } from '../core/trading-session';
+import { CandleStore } from '../market/candle-store';
 import { Market } from '../market/service';
 import { HistoryStore } from '../portfolio/history-store';
 import { Portfolio } from '../portfolio/service';
@@ -35,7 +36,7 @@ export class Session {
       const scope = { broker: 'alpaca', accountId: account.id, environment: credentials.environment };
       owner = await AccountOwnership.acquire(scope); active(); db = await openDatabase(vault.cipher, vault.databaseName); active();
       const storage = new ExecutionStore(db);
-      const market = new Market(broker.market, broker.stream, broker.routeFeed);
+      const market = new Market(broker.market, broker.stream, broker.routeFeed, Date.now, new CandleStore(db, scope));
       const trading = new Trading(owner, broker.account, broker.mutations, market, storage, Date.now, () => vault.assertUnlocked());
       const portfolio = new Portfolio(broker.account, broker.market, trading, new HistoryStore(db, scope));
       session = new Session(credentials.environment, account.id, market, portfolio, trading, broker, db);

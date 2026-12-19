@@ -1,4 +1,5 @@
 import { expect, it, vi } from 'vitest';
+import type { CandleStore, CandleWindow } from './candle-store';
 import { ChartHistory } from './chart-history';
 import type { Bar } from '../core/types';
 import type { MarketReads } from '../broker/reads';
@@ -24,7 +25,8 @@ it('extends beyond 10,000 bars, retains the whole window after refresh, and stop
     expect(expanded[0]).toEqual(all[5000]);expect(expanded.at(-1)).toEqual(all.at(-1));
     expect(read.mock.lastCall?.[2]?.end).toBe(new Date(Date.parse(all[15000].t)-1).toISOString());
     advance();expect(await history.getBars('SPY','1Min')).toEqual(expanded);
-    expect(read.mock.lastCall?.[2]?.start).toBe(all[5000].t);
+    expect(read.mock.lastCall?.[2]).toMatchObject({start:all[5000].t,limit:1});
+    expect(read.mock.calls.at(-2)?.[2]?.start).toBe(all.at(-2)!.t);
     expect(await history.getBars('SPY','1Min',{older:true})).toEqual(all);
     const calls=read.mock.calls.length;expect(await history.getBars('SPY','1Min',{older:true})).toEqual(all);expect(read).toHaveBeenCalledTimes(calls);
   }finally{history.dispose();}
@@ -65,4 +67,105 @@ it('six panes share an in-flight request; canceling one pane leaves the others i
 it('a feed reset invalidates an old response before it can populate the new cache',async()=>{
   let resolve!:(bars:Bar[])=>void;const read=vi.fn(()=>new Promise<Bar[]>(r=>{resolve=r;})),history=new ChartHistory(read);
   const request=history.getBars('SPY','1Min'),rejected=expect(request).rejects.toThrow('cancelled');history.clear();resolve([]);await rejected;history.dispose();
+});
+
+function memoryStore() {
+  let saved: CandleWindow | undefined;
+  return {
+    load: vi.fn<CandleStore['load']>(async () => saved),
+    save: vi.fn<CandleStore['save']>(async (_series, window) => { saved = structuredClone(window); }),
+    clear: vi.fn<CandleStore['clear']>(async () => { saved = undefined; })
+  };
+}
+
+it('restores extended windows before the network completes and resumes from overlapping candles after a restart', async () => {
+  const {read, all} = fixture(12_000), store = memoryStore();
+  const first = new ChartHistory(read, () => NOW, store);
+  await first.getBars('spy','1Min');
+  await first.getBars('spy','1Min',{older:true});
+  first.dispose();
+  expect(read.mock.calls[1][2]?.start).toBe(all.at(-2)!.t);
+  const reopened = new ChartHistory(read, () => NOW + 86_400_000, store);
+  const next = {...all.at(-1)!, t:new Date(NOW + 60_000).toISOString()};
+  const revised = {...all.at(-1)!, v:999};
+  const notify = vi.fn();
+  read.mockClear().mockImplementationOnce(async () => {
+    expect(notify.mock.calls[0][0]).toHaveLength(12_000);
+    return [all.at(-2)!, revised, next];
+  });
+  const result = await reopened.getBars('SPY','1Min',{onCached:notify});
+  expect(result).toHaveLength(12_001);
+  expect(result.slice(-2)).toEqual([revised, next]);
+  expect(read.mock.calls[0][2]?.start).toBe(all.at(-2)!.t);
+  expect(read.mock.calls[1][2]?.limit).toBe(1);
+  expect(store.save.mock.lastCall?.[2]).toEqual([revised, next]);
+  expect(await reopened.getBars('SPY','1Min',{older:true})).toBe(result);
+  expect(read).toHaveBeenCalledTimes(2);
+  reopened.dispose();
+});
+
+it('a changed older reference candle rebuilds the adjusted range even if the overlap looks unchanged', async () => {
+  const {read, all, split, advance} = fixture(20);
+  let now = NOW;
+  const store = memoryStore(), history = new ChartHistory(read, () => now, store);
+  await history.getBars('SPY','5Min');
+  advance(); now += 16*60_000; split();
+  read.mockResolvedValueOnce(all.slice(-2));
+  expect((await history.getBars('SPY','5Min')).every(b => b.c === 50)).toBe(true);
+  expect(read.mock.calls.at(-2)?.[2]?.limit).toBe(1);
+  expect(read.mock.lastCall?.[2]).toMatchObject({start:all[0].t, limit:Number.MAX_SAFE_INTEGER});
+  expect(store.save.mock.lastCall?.[2]).toBeUndefined();
+  history.dispose();
+});
+
+it('keeps bars after network failures and skips disk writes for unchanged refreshes', async () => {
+  const {read, all} = fixture(20), store = memoryStore();
+  const first = new ChartHistory(read, () => NOW, store);
+  await first.getBars('SPY','1Min'); first.dispose();
+  const history = new ChartHistory(read, () => NOW, store), onCached = vi.fn();
+  read.mockRejectedValueOnce(new Error('offline'));
+  await expect(history.getBars('SPY','1Min',{onCached})).rejects.toThrow('offline');
+  expect(onCached).toHaveBeenCalledWith(all);
+  expect(await history.getBars('SPY','1Min')).toEqual(all);
+  expect(read.mock.lastCall?.[2]?.start).toBe(all.at(-2)!.t);
+  expect(store.save).toHaveBeenCalledOnce();
+  history.dispose();
+});
+
+it('recovers from damaged storage and retries a failed write with the full local window', async () => {
+  const {read, all} = fixture(10), store = memoryStore(), warn = vi.fn();
+  store.load.mockRejectedValueOnce(new Error('corrupt'));
+  store.save.mockRejectedValueOnce(new Error('full'));
+  const history = new ChartHistory(read, () => NOW, store, warn);
+  expect(await history.getBars('SPY','5Min')).toEqual(all);
+  expect(warn).toHaveBeenCalledWith('SPY');
+  expect(await history.getBars('SPY','5Min')).toEqual(all);
+  expect(store.save.mock.lastCall?.[2]).toBeUndefined();
+  expect((await store.load({symbol:'SPY', timeframe:'5Min', feed:'sip'}))?.bars).toEqual(all);
+  history.dispose();
+});
+
+it('invalidates pending reads only for the cleared symbol and waits for deletion before repopulating', async () => {
+  const {read, all} = fixture(10), store = memoryStore();
+  const history = new ChartHistory(read, () => NOW, store);
+  await history.getBars('SPY','5Min');
+  await history.getBars('SPYB','5Min');
+  let respond!: (bars: Bar[]) => void, finish!: () => void;
+  read.mockImplementationOnce(() => new Promise(resolve => { respond = resolve; }));
+  store.clear.mockImplementationOnce(() => new Promise(resolve => { finish = resolve; }));
+  const stale = history.getBars('SPY','5Min');
+  const rejected = expect(stale).rejects.toMatchObject({name:'AbortError'});
+  const clearing = history.clearSymbol(' spy ');
+  expect(read.mock.lastCall?.[2]?.signal?.aborted).toBe(true);
+  const replacement = history.getBars('SPY','5Min');
+  respond(all); await rejected;
+  const reads = read.mock.calls.length;
+  await history.getBars('SPYB','5Min');
+  expect(read).toHaveBeenCalledTimes(reads + 1);
+  expect(read.mock.lastCall?.[2]?.start).toBe(all.at(-2)!.t);
+  store.load.mockResolvedValueOnce(undefined);
+  finish(); await clearing; await replacement;
+  expect(read.mock.lastCall?.[2]?.limit).toBe(10_000);
+  expect(store.clear).toHaveBeenCalledWith('SPY');
+  history.dispose();
 });

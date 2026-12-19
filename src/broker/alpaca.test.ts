@@ -630,7 +630,7 @@ describe('AlpacaApi', () => {
     expect(Date.parse(url.searchParams.get('start')!)).toBe(Date.parse(previous.t));
   });
 
-  it('periodically reloads all chart history despite intervening refreshes to pick up split adjustments', async () => {
+  it('picks up split adjustments after intervening refreshes even on a two-candle chart', async () => {
     const initial = Date.now();
     const bar = (t: string, c: number) => ({ t, o: c, h: c + 1, l: c - 1, c, v: 100 });
     const oldest = bar('2026-01-02T14:00:00Z', 500), latest = bar('2026-09-17T13:45:00Z', 600);
