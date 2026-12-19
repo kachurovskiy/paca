@@ -1,12 +1,13 @@
 import { openDB, type DBSchema, type IDBPDatabase } from 'idb';
 import type { Sealed, VaultCipher } from './vault';
 
-type Store = 'runs' | 'manualCommands' | 'research' | 'reviews';
+type Store = 'runs' | 'manualCommands' | 'research' | 'reviews' | 'candles';
 interface EncryptedRow extends Sealed { key: string; scope: string; active: string }
 interface Schema extends DBSchema {
   runs: { key: string; value: EncryptedRow; indexes: { scope: string; active: string } };
   manualCommands: { key: string; value: EncryptedRow; indexes: { scope: string; active: string } };
   research: { key: string; value: EncryptedRow; indexes: { scope: string; active: string } };
+  candles: { key: string; value: EncryptedRow; indexes: { scope: string; active: string } };
   reviews: { key: string; value: EncryptedRow; indexes: { scope: string; active: string } };
 }
 
@@ -59,6 +60,18 @@ export class Database {
     const row = await this.encrypt(store, value), tx = this.db.transaction(store, 'readwrite', { durability: 'strict' });
     await Promise.all([tx.store.put(row), tx.done]);
   }
+  /** Remove whole candle series and commit changed pages with their metadata in one transaction. */
+  async commitCandles(remove: string[], pages: unknown[], signal?: AbortSignal): Promise<void> {
+    const prefixes = await Promise.all(remove.map(scope => this.token('candles', 'scope', scope)));
+    const rows = await Promise.all(pages.map(page => this.encrypt('candles', page)));
+    // A symbol may have been cleared while encryption was in progress.
+    if (signal?.aborted) throw new DOMException('Chart request cancelled.', 'AbortError');
+    const tx = this.db.transaction('candles', 'readwrite');
+    await Promise.all([
+      ...prefixes.map(prefix => tx.store.delete(IDBKeyRange.bound(prefix + ':', prefix + ':\uffff'))),
+      ...rows.map(row => tx.store.put(row)), tx.done
+    ]);
+  }
   async update(store: Store, key: string, change: (value: unknown) => unknown): Promise<void> {
     const token = await this.key(store, key);
     for (;;) {
@@ -82,9 +95,10 @@ export async function openDatabase(cipher: VaultCipher, name: string): Promise<D
   let blocked = false;
   let rejectBlocked!: (error: Error) => void;
   const unavailable = new Promise<never>((_resolve, reject) => { rejectBlocked = reject; });
-  const opening = openDB<Schema>(name, 1, {
+  const opening = openDB<Schema>(name, 2, {
     upgrade(db) {
-      for (const name of ['runs', 'manualCommands', 'research', 'reviews'] as const) {
+      for (const name of ['runs', 'manualCommands', 'research', 'reviews', 'candles'] as const) {
+        if (db.objectStoreNames.contains(name)) continue;
         const store = db.createObjectStore(name, { keyPath: 'key' });
         store.createIndex('scope', 'scope'); store.createIndex('active', 'active');
       }

@@ -195,7 +195,7 @@ interface RawRecord extends Sealed { key: string; scope: string; active: string 
 export async function rawStored(page: Page, store: string): Promise<RawRecord[]> {
   return page.evaluate(store => new Promise((resolve, reject) => {
     const header = JSON.parse(localStorage.getItem('paca.vault.1')!);
-    const request = indexedDB.open(`paca-vault-1-${header.salt}`, 1);
+    const request = indexedDB.open(`paca-vault-1-${header.salt}`);
     request.onerror = () => reject(request.error);
     request.onsuccess = () => { const db = request.result, tx = db.transaction(store), read = tx.objectStore(store).getAll();
       read.onsuccess = () => resolve(read.result); tx.oncomplete = () => db.close(); tx.onerror = () => reject(tx.error); };
@@ -217,7 +217,7 @@ export async function saveStored(page: Page, store: string, value: Record<string
 }
 export async function saveRaw(page: Page, store: string, row: RawRecord) {
   await page.evaluate(({ store, row }) => new Promise<void>((resolve, reject) => {
-    const header = JSON.parse(localStorage.getItem('paca.vault.1')!), request = indexedDB.open(`paca-vault-1-${header.salt}`, 1);
+    const header = JSON.parse(localStorage.getItem('paca.vault.1')!), request = indexedDB.open(`paca-vault-1-${header.salt}`);
     request.onerror = () => reject(request.error);
     request.onsuccess = () => { const db = request.result, tx = db.transaction(store, 'readwrite');
       tx.objectStore(store).put(row); tx.oncomplete = () => { db.close(); resolve(); }; tx.onerror = () => reject(tx.error); };
