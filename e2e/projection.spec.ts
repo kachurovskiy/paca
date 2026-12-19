@@ -4,7 +4,7 @@ import { VaultCipher } from '../src/core/vault';
 import type { Workspace } from '../src/charting/workspace';
 
 const day = 86_400_000;
-async function chartWithHistory(page: Page, standalone = false) {
+async function chartWithHistory(page: Page, standalone = false, intradayCount = 160) {
   const broker = new BrokerFixture();
   const dates: string[] = [];
   let daily = 0, calendars = 0;
@@ -24,7 +24,7 @@ async function chartWithHistory(page: Page, standalone = false) {
     const dailyBars = url.searchParams.get('timeframe') === '1Day';
     if (dailyBars) daily++;
     const step = dailyBars ? day : 300_000;
-    const count = dailyBars ? url.pathname.includes('/QQQ/') ? 60 : 2200 : 160;
+    const count = dailyBars ? url.pathname.includes('/QQQ/') ? 60 : 2200 : intradayCount;
     const end = dailyBars ? Date.parse('2026-09-17T04:00:00Z') : Math.floor(broker.now / step) * step;
     const bars = Array.from({length: count}, (_, i) => {
       const k = i - count + 1;
@@ -36,7 +36,7 @@ async function chartWithHistory(page: Page, standalone = false) {
   });
   await broker.connected(page);
   const chart = page.locator('[data-chart-id="chart-1"]');
-  await expect(chart.locator('.bar-count')).toHaveText('160 bars');
+  await expect(chart.locator('.bar-count')).toHaveText(intradayCount.toLocaleString('en-US') + ' bars');
   const toggle = page.getByRole('button', {name:'Projection', exact:true});
   const horizon = page.getByLabel('Projection horizon');
   const legend = chart.getByTitle('Projection details');
@@ -144,6 +144,80 @@ test('a calendar outage uses labeled weekday estimates and switching charts keep
   await toggle.click();
   await expect.poll(ink).toBe(false);
   await expect(chart.locator('.bar-count')).toHaveText('160 bars');
+  expect(broker.errors).toEqual([]);
+  expect(broker.writes).toEqual([]);
+});
+
+test('project from a past candle, compare outcomes, repick a start and return to the latest bar', async ({page},info) => {
+  const {broker, chart, toggle, horizon, legend, ink, requests} = await chartWithHistory(page, true);
+  await page.getByRole('button',{name:'1 chart',exact:true}).click();
+  await page.getByRole('button',{name:'1D',exact:true}).click();
+  const count = chart.locator('.bar-count');
+  await expect(count).toHaveText('2,200 bars');
+  const canvas = chart.locator('.chart-canvas');
+  const box = (await canvas.boundingBox())!;
+  await chart.getByRole('button',{name:'Fit loaded history for SPY'}).click();
+  const position = {x:box.width*.42, y:box.height*.38};
+  await canvas.click({button:'right',position:{x:box.width*.91,y:position.y}});
+  await page.getByRole('menuitem',{name:'Project from here'}).click();
+  await expect(toggle).toHaveAttribute('aria-pressed','true');
+  await expect(legend).toContainText(/From .+21\/21 steps.+Actual/);
+  const initial = await legend.innerText();
+  await expect.poll(ink).toBe(true);
+  await expect(count).toHaveText('2,200 bars');
+  expect(requests().calendars).toBe(0);
+  await chart.screenshot({path:info.outputPath('projection-from-history.png')});
+  await legend.click();
+  const details = chart.getByRole('region',{name:'Projection details'});
+  await expect(details).toContainText('21 of 21 daily steps observed');
+  await expect(details).toContainText('Inside middle 50%');
+  await expect(details).toContainText(/Mean absolute error[\d.]+ pp/);
+  await chart.screenshot({path:info.outputPath('projection-outcomes.png')});
+  await details.getByRole('button',{name:'Previous start candle'}).click();
+  await expect(legend).not.toHaveText(initial);
+  await details.getByRole('button',{name:'Next start candle'}).click();
+  await expect(legend).toHaveText(initial);
+  await chart.getByRole('button',{name:'Close projection details'}).click();
+  const pick = chart.getByRole('button',{name:'Pick candle'});
+  await pick.click();
+  await expect(chart.getByText('Select a past candle')).toBeVisible();
+  await page.keyboard.press('Escape');
+  await expect(legend).toHaveText(initial);
+  await pick.click();
+  await canvas.click({position});
+  await expect(legend).toContainText(/From .+21\/21 steps/);
+  await expect(legend).not.toHaveText(initial);
+  await horizon.selectOption('6M');
+  await expect(legend).toContainText(/From .+\d+\/126 steps/);
+  await expect(legend).not.toContainText('126/126');
+  await expect.poll(ink).toBe(true);
+  await expect(count).toHaveText('2,200 bars');
+  await chart.getByRole('button',{name:'From latest'}).click();
+  await expect(legend).toContainText('Projection · daily');
+  await expect(legend).not.toContainText('Actual');
+  await expect.poll(ink).toBe(true);
+  expect(broker.errors).toEqual([]);
+  expect(broker.writes).toEqual([]);
+});
+
+test('historical intraday projections align daily closes to existing candles and reset on timeframe changes', async ({page}, info) => {
+  const {broker, chart, toggle, horizon, legend, ink} = await chartWithHistory(page, false, 4800);
+  await page.getByRole('button',{name:'1 chart',exact:true}).click();
+  await toggle.click();
+  await horizon.selectOption('5D');
+  await expect(legend).toContainText('daily');
+  await chart.getByRole('button',{name:'Fit loaded history for SPY'}).click();
+  await chart.getByRole('button',{name:'Pick candle'}).click();
+  const canvas = chart.locator('.chart-canvas');
+  const box = (await canvas.boundingBox())!;
+  await canvas.click({position:{x:box.width*.35,y:box.height*.45}});
+  await expect(legend).toContainText(/From .+5\/5 steps.+Actual/);
+  await expect.poll(ink).toBe(true);
+  await expect(chart.locator('.bar-count')).toHaveText('4,800 bars');
+  await chart.screenshot({path:info.outputPath('projection-intraday-history.png')});
+  await page.getByRole('button',{name:'1D',exact:true}).click();
+  await expect(legend).toContainText('Projection · daily');
+  await expect(chart.getByRole('button',{name:'From latest'})).toHaveCount(0);
   expect(broker.errors).toEqual([]);
   expect(broker.writes).toEqual([]);
 });

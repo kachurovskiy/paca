@@ -4,7 +4,7 @@ import { tradingDate } from '../core/exchange-session';
 import { candles } from '../charting/data';
 import type { ChartConfig } from '../charting/workspace';
 import type { Candle } from '../charting/types';
-import { horizons, projectionSpec, projectionDates, projectPrices, requiredBars, type Horizon, type Projection } from '../charting/projection';
+import { compareProjection, historyThroughCandle, projectionWindow, horizons, projectionSpec, projectionDates, projectPrices, requiredBars, type Horizon, type Projection } from '../charting/projection';
 import { money } from './hooks';
 import { Icon } from './icons';
 import './chart-projection.css';
@@ -29,45 +29,50 @@ export function ProjectionControl({chart, change}: {chart: ChartConfig; change: 
 interface Inputs { key: string; days: string[]; daily?: Candle[]; error?: string }
 interface State { projection?: Projection; message?: string }
 
-export function useProjection(session: Session, config: ChartConfig, bars: Candle[], ready: boolean, replaying: boolean): State {
+export function useProjection(session: Session, config: ChartConfig, bars: Candle[], ready: boolean, replaying: boolean, anchor?: number): State {
   const horizon = horizonFor(config);
   const {cadence, steps} = projectionSpec(config.timeframe, horizon ?? '1M');
-  const last = bars.at(-1);
-  const date = horizon && ready && !replaying && last ? tradingDate(last.time * 1000) : '';
   const intraday = cadence === 'daily' && config.timeframe !== '1Day';
-  const key = date && cadence === 'daily' ? `${config.symbol}/${date}/${intraday}` : '';
+  const segment = useMemo(() => horizon && ready && !replaying
+    ? projectionWindow(bars, anchor, steps, intraday) : undefined, [bars, anchor, steps, intraday, horizon, ready, replaying]);
+  const remaining = steps - (segment?.actual.length ?? 0);
+  // Known steps already have chart timestamps. Only extend beyond the last observed bar.
+  const date = segment && remaining ? tradingDate(bars.at(-1)!.time * 1000) : '';
+  const key = segment && cadence === 'daily' && (intraday || date)
+    ? `${config.symbol}/${date}/${intraday}` : '';
   const [inputs, setInputs] = useState<Inputs>();
   useEffect(() => {
     setInputs(undefined);
     if (!key) return;
     const controller = new AbortController();
     const {signal} = controller;
-    // Load daily history once per trading date for an intraday projection.
-    // Always use the price on this chart for the live, partial day.
-    const daily = intraday ? session.market.bars(config.symbol, '1Day', signal)
-      .then(rows => candles(rows).filter(b => b.time < Date.parse(date) / 1000)) : undefined;
-    Promise.all([session.market.futureSessions(date, signal).catch(() => []), daily]).then(([days, daily]) => {
+    const daily = intraday ? session.market.bars(config.symbol, '1Day', signal).then(candles) : undefined;
+    const calendar = date ? session.market.futureSessions(date, signal).catch(() => []) : [];
+    Promise.all([calendar, daily]).then(([days, daily]) => {
       if (!signal.aborted) setInputs({key, days, daily});
     }).catch(() => {
       if (!signal.aborted) setInputs({key, days: [], error: 'Daily history unavailable. Toggle Projection to retry.'});
     });
     return () => controller.abort();
   }, [session, key]);
-  const dates = useMemo(() => date && (!key || inputs?.key === key)
-    ? projectionDates(date, cadence, steps, inputs?.days ?? []) : null, [date, key, inputs, cadence, steps]);
+  const future = useMemo(() => date ? projectionDates(date, cadence, remaining, inputs?.days ?? [])
+    : {times:[], estimated:false}, [date, cadence, remaining, inputs]);
   return useMemo(() => {
     if (!horizon) return {};
     if (replaying) return {message:'Paused during replay'};
-    if (ready && !last) return {message:'No candles available'};
-    if (!ready || !dates || !last) return {message:'Loading history…'};
+    if (ready && !bars.length) return {message:'No candles available'};
+    if (!ready || (key && inputs?.key !== key)) return {message:'Loading history…'};
+    if (!segment) return {message:'Start candle unavailable'};
     if (key && inputs?.error) return {message:inputs.error};
-    const history = intraday ? [...(inputs?.daily ?? []), last] : bars;
+    const history = intraday ? historyThroughCandle(inputs?.daily ?? [], segment.history[0]) : segment.history;
     if (history.length < requiredBars(steps))
       return {message:`Need ${requiredBars(steps)} ${cadence} bars · ${history.length} available`};
-    const result = projectPrices(history, dates.times);
+    const times = [...segment.actual.map(b => b.time), ...future.times];
+    const result = projectPrices(history, times);
     if (!result) return {message:'Too few separate patterns. Try a shorter horizon.'};
-    return {projection:{...result, cadence, estimated:dates.estimated}};
-  }, [horizon, replaying, ready, dates, last, key, inputs, intraday, bars, steps, cadence]);
+    const comparison = anchor === undefined ? undefined : compareProjection(result.points, segment.actual);
+    return {projection:{...result, cadence, estimated:future.estimated, comparison}};
+  }, [horizon, replaying, ready, segment, anchor, future, key, inputs, intraday, bars.length, steps, cadence]);
 }
 
 const dateLabel = new Intl.DateTimeFormat('en-US', {timeZone:'America/New_York', month:'short', day:'numeric', year:'numeric'});
@@ -78,23 +83,59 @@ export function projectedPrice(projection: Projection, value: number) {
   return `${price} (${change > 0 ? '+' : ''}${change.toFixed(2)}%)`;
 }
 
-export function ProjectionLegend({state, remove}: {state: State; remove: () => void}) {
+const intradayLabel = new Intl.DateTimeFormat('en-US', {timeZone:'America/New_York', month:'short', day:'numeric',
+  year:'numeric', hour:'numeric', minute:'2-digit', timeZoneName:'short'});
+
+export function ProjectionLegend({state, remove, anchor, intraday, picking, pick, reset, previous, next}: {
+  state: State; remove: () => void; anchor?: number; intraday: boolean;
+  previous?: () => void; next?: () => void;
+  picking: boolean; pick?: () => void; reset: () => void;
+}) {
   const {projection: p, message} = state;
   const [expanded, setExpanded] = useState(false);
   if (!p && !message) return null;
-  const end = p?.points.at(-1);
-  const label = p && end ? `${p.cadence} · ${p.samples.length} patterns · ${projectedPrice(p, end.median)}` : message;
+  const end = p?.points.at(-1), comparison = p?.comparison;
+  const n = comparison?.actual.length ?? 0;
+  const observed = comparison?.actual.at(-1);
+  const start = anchor !== undefined ? 'From ' + (intraday ? intradayLabel : dateLabel).format(anchor * 1000) : 'Projection';
+  const label = p && end ? comparison
+    ? `${n}/${p.points.length - 1} steps · Median ${projectedPrice(p, observed ? p.points[n].median : end.median)}` +
+      (observed ? ` · Actual ${projectedPrice(p, observed.close)}` : ' · Awaiting closes')
+    : `${p.cadence} · ${p.samples.length} patterns · ${projectedPrice(p, end.median)}` : message;
   return <div class="projection-legend">
-    <button type="button" aria-expanded={expanded} onClick={() => setExpanded(!expanded)}
-      title="Projection details">Projection · {label}{p?.estimated && ' · Est. dates'}</button>
+    {picking ? <span role="status">Select a past candle</span> :
+      <button type="button" class="projection-summary" aria-expanded={expanded} onClick={() => setExpanded(!expanded)}
+        title="Projection details">{start} · {label}{p?.estimated && ' · Est. dates'}</button>}
+    {pick && <button class="projection-pick" aria-pressed={picking} title="Start a projection at a past candle" onClick={() => {
+      setExpanded(false); pick();
+    }}>{picking ? 'Cancel' : 'Pick candle'}</button>}
+    {anchor !== undefined && !picking && <button title="Project from the latest candle" onClick={reset}>From latest</button>}
     <button aria-label="Hide projection" onClick={remove}>×</button>
-    {expanded && <div class="projection-details" role="region" aria-label="Projection details">
-      <strong>Historical projection</strong>
+    {expanded && !picking && <div class="projection-details" role="region" aria-label="Projection details">
+      <strong>{anchor !== undefined ? 'Projection vs actual' : 'Historical projection'}</strong>
       <button class="icon-button" aria-label="Close projection details" onClick={() => setExpanded(false)}><Icon name="close" size={15}/></button>
+      {anchor !== undefined && <div class="projection-position">
+        <button aria-label="Previous start candle" title="Previous candle" disabled={!previous} onClick={previous}><Icon name="chevron" size={14}/></button>
+        <span>{start}{p && <> · <b>{money(p.points[0].median)}</b></>}</span>
+        <button aria-label="Next start candle" title="Next candle" disabled={!next} onClick={next}><Icon name="chevron" size={14}/></button>
+      </div>}
       {p && end ? <>
+        {comparison && <div class="projection-score">
+          <strong>{n} of {p.points.length - 1} {p.cadence} steps observed</strong>
+          {observed ? <>
+            <div>Through {dateLabel.format(observed.time * 1000)}</div>
+            <dl>
+              <dt>Projected median</dt><dd>{projectedPrice(p, p.points[n].median)}</dd>
+              <dt>Actual close</dt><dd>{projectedPrice(p, observed.close)}</dd>
+              <dt>Inside middle 50%</dt><dd>{comparison.inside} of {n}</dd>
+              <dt>Mean absolute error</dt><dd>{comparison.meanError!.toFixed(2)} pp</dd>
+            </dl>
+            <small>Error compares returns in percentage points across observed steps. {intraday && 'Each step uses the last displayed close of a trading day. '}The blue dot marks the latest close compared. The newest bar may still change.</small>
+          </> : <p>No later {p.cadence} close yet. Pick an earlier candle to compare outcomes.</p>}
+        </div>}
         <p>{dateLabel.format(end.time*1000)} · {p.points.length - 1} {p.cadence} steps</p>
         <p>Median <b>{projectedPrice(p, end.median)}</b><br/>Middle 50% <b>{money(end.low)} – {money(end.high)}</b></p>
-        <p>The dashed line shows the median return after the {p.samples.length} closest historical patterns, each covering 20 price moves. The shaded band shows the middle half of those outcomes at each step. Future prices can fall outside this range.</p>
+        <p>The dashed line shows the median return after the {p.samples.length} closest historical patterns, each covering 20 price moves. The shaded band shows the middle half of those outcomes at each step. {comparison ? 'Only prices through the selected candle determine the forecast.' : 'Future prices can fall outside this range.'}</p>
         {p.estimated && <p>Estimated weekdays. Exchange holidays may differ.</p>}
         <details><summary>Pattern end dates</summary>{p.samples.map(t => dateLabel.format(t*1000)).join(' · ')}</details>
       </> : <p>{message}</p>}

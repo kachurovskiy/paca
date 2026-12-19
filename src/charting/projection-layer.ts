@@ -21,10 +21,23 @@ export class ProjectionLayer implements ISeriesPrimitive {
   autoscaleInfo(from: Logical, to: Logical) {
     const {api, value} = this;
     if (!api || !value) return null;
-    const start = api.chart.timeScale().timeToIndex(value.anchor as UTCTimestamp);
-    if (start == null || to < start || from > start + value.points.length - 1) return null;
-    const visible = value.points.slice(Math.max(0, Math.floor(from - start)), Math.ceil(to - start) + 1);
-    return {priceRange: {minValue: Math.min(...visible.map(p => p.low)), maxValue: Math.max(...visible.map(p => p.high))}};
+    // Daily checkpoints on an intraday chart can be hundreds of real bars apart.
+    // Include both ends of every visible segment, even when it spans the viewport.
+    const scale = api.chart.timeScale();
+    let minValue = Infinity, maxValue = -Infinity;
+    let previous = scale.timeToIndex(value.anchor as UTCTimestamp);
+    if (previous == null || previous > to) return null;
+    for (let i = 1; i < value.points.length && previous <= to; i++) {
+      const a = value.points[i - 1], b = value.points[i];
+      const index = scale.timeToIndex(b.time as UTCTimestamp);
+      if (index == null) return null;
+      if (index >= from) {
+        minValue = Math.min(minValue, a.low, b.low);
+        maxValue = Math.max(maxValue, a.high, b.high);
+      }
+      previous = index;
+    }
+    return Number.isFinite(minValue) ? {priceRange: {minValue, maxValue}} : null;
   }
 
   private draw(target: CanvasRenderingTarget2D) {
@@ -41,6 +54,9 @@ export class ProjectionLayer implements ISeriesPrimitive {
     }));
     if (points.some(p => p.x === null || p.low === null || p.high === null || p.y === null)) return;
     const last = points.at(-1)!;
+    if (last.x! < 0) return;
+    const observed = value.comparison?.actual;
+    const actualY = observed?.length ? api.series.priceToCoordinate(observed.at(-1)!.close) : null;
     target.useMediaCoordinateSpace(({context: ctx, mediaSize: {width, height}}) => {
       ctx.save();
       ctx.fillStyle = '#7043ca09';
@@ -61,11 +77,28 @@ export class ProjectionLayer implements ISeriesPrimitive {
       ctx.stroke();
       ctx.setLineDash([]);
       ctx.beginPath(); ctx.arc(last.x!, last.y!, 3.5, 0, 2 * Math.PI); ctx.fill();
+      if (observed) {
+        ctx.beginPath(); ctx.arc(first, points[0].y!, 3.5, 0, 2 * Math.PI); ctx.fill();
+      }
+      if (observed && actualY !== null) {
+        const {x, y} = points[observed.length];
+        ctx.strokeStyle = '#2063ad';
+        ctx.lineWidth = 1.5;
+        ctx.setLineDash([2, 2]);
+        ctx.beginPath(); ctx.moveTo(x!, y!); ctx.lineTo(x!, actualY); ctx.stroke();
+        ctx.setLineDash([]);
+        ctx.fillStyle = '#2063ad';
+        ctx.strokeStyle = '#fff';
+        ctx.beginPath(); ctx.arc(x!, actualY, 4, 0, 2 * Math.PI); ctx.fill(); ctx.stroke();
+        ctx.fillStyle = violet;
+      }
       const available = Math.min(width, last.x!) - Math.max(0, first);
       if (available > 55) {
         ctx.font = '600 11px "DM Sans Variable", system-ui';
         const label = available > 115 ? `Projection · ${value.cadence}` : 'Projection';
-        ctx.fillText(label, Math.max(first, 0) + 5, 16, available - 8);
+        if (observed) ctx.textAlign = 'right';
+        const x = observed ? Math.min(width, last.x!) - 5 : Math.max(first, 0) + 5;
+        ctx.fillText(label, x, 16, available - 8);
       }
       ctx.restore();
     });

@@ -3,7 +3,22 @@
 .workspace-toolbar .projection-control select {width:102px;font-size:.8125rem;padding-left:4px}
 .projection-legend {display:flex;align-items:center;gap:2px;height:25px;padding:0 8px 3px;flex-shrink:0}
 .projection-legend>button {font-size:.75rem;min-height:21px;padding:1px 5px;color:#6033b5;border:0;background:#f4f0ff;white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
-.projection-legend>button:last-of-type {flex-shrink:0}
+.projection-legend>button:not(.projection-summary) {flex-shrink:0}
+.projection-legend>.projection-summary {min-width:0}
+.projection-legend>.projection-pick {border:1px solid #dcd0fa;background:var(--surface)}
+.projection-legend>.projection-pick[aria-pressed=true] {background:#7043ca;color:white}
+.projection-legend>span {font-size:.75rem;color:#6033b5;padding:0 6px}
+.chart-pane .chart-canvas[data-picking] canvas {cursor:crosshair!important}
+.projection-position {display:flex;align-items:center;justify-content:space-between;gap:4px;margin:10px 0;font-size:.75rem;text-align:center}
+.projection-position button {display:grid;place-items:center;padding:2px;min-height:25px;min-width:25px;border:1px solid var(--line);background:var(--surface);color:#6033b5}
+.projection-position button:first-child svg {transform:rotate(90deg)}
+.projection-position button:last-child svg {transform:rotate(-90deg)}
+.projection-score {margin:10px 0;padding:10px;border-radius:5px;background:#f6f3ff;color:var(--text)}
+.projection-score strong,.projection-score dd:first-of-type {color:#6033b5}
+.projection-score dl {display:grid;grid-template-columns:1fr auto;gap:4px 8px;margin:9px 0;font-size:.75rem}
+.projection-score dd {margin:0;text-align:right;font-weight:600;font-variant-numeric:tabular-nums}
+.projection-score dd:nth-of-type(2) {color:#2063ad}
+.projection-score small {display:block;color:var(--secondary);font-size:.73rem}
 .chart-pane:has(.projection-legend) .indicator-legend {top:84px}
 .chart-ohlc.projected {color:#6033b5;gap:5px}
 .projection-details {

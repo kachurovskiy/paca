@@ -27,6 +27,7 @@ interface Options {
   notice: (message: string) => void;
   indicators: () => void;
   exportImage: () => void;
+  projectFrom?: (time: number) => void;
   clearCache: () => void;
   drawingAt: (x:number,y:number) => Drawing | undefined;
   edit: (id:string) => void;
@@ -106,6 +107,10 @@ export function chartMenu(host: HTMLElement, clientX: number, clientY: number, o
     }})), primary ? priceItems : []);
   }
 
+  const time = ts.coordinateToTime(x);
+  const projectionItems: MenuItem[] = pane === 0 && options.projectFrom && typeof time === 'number' &&
+    lastTime !== undefined && time < lastTime
+    ? [{label:'Project from here', icon:'forecast', run:() => options.projectFrom!(time)}] : [];
   const hit = pane===0 ? options.drawingAt(x,y) : undefined;
   const drawingItems: MenuItem[] = hit ? [
     {label:'Edit '+hit.tool, icon:'brush', run:()=>options.edit(hit.id)},
@@ -117,7 +122,7 @@ export function chartMenu(host: HTMLElement, clientX: number, clientY: number, o
       if (config.compare) chart.priceScale('left').setAutoScale(true);
       resetTime();
     }}, fit, latest
-  ], priceItems, [
+  ], projectionItems, priceItems, [
     {label:'Indicators', icon:'indicators', run:options.indicators},
     {label:'Save chart as PNG', icon:'camera', run:options.exportImage}
   ], [

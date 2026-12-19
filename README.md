@@ -34,14 +34,18 @@ Right-click the chart and choose **Clear candle cache for SPY** (or the current 
 
 ## Price projections
 
-Select a chart and turn on **Projection** in the top toolbar. Choose **5 days**, **1 month**, **3 months** or **6 months**. Each pane remembers its setting and starts with projections off. The dotted divider marks the last real candle. Hover over the purple section for a projected price and range, or click the projection label for the horizon, sample dates and final estimates.
+Select a chart and turn on **Projection** in the top toolbar. Choose **5 days**, **1 month**, **3 months** or **6 months**. Each pane remembers its setting and starts with projections off. By default the dotted divider marks the last real candle. Hover over the purple section for a projected price and range, or click the projection label for the horizon, sample dates and final estimates.
 
 - For intraday charts, each step beyond the divider is one trading day. Paca loads daily history for that ticker on demand and uses the latest displayed close for the partial day. Daily charts use their own candles. Daily projections span 5, 21, 63 or 126 trading sessions. Dates use the [Alpaca trading calendar](https://docs.alpaca.markets/us/reference/legacycalendar) when available. Estimated dates skip weekends and may include holidays.
 - Weekly charts extend by 1, 4, 13 or 26 weekly bars. Monthly charts offer 1, 3 or 6 monthly bars. Dates identify the start of each projected bar.
 - The model compares the last 20 close-to-close moves with historical patterns at scales from 1 to 20 bars. It normalizes log price changes by the root mean square of each pattern’s one-bar moves and penalizes differences in volatility. It ranks patterns before examining subsequent returns and requires at least three separate examples, using up to twelve. Each example and its full outcome window finish before the current pattern and do not overlap any other selected example.
 - The dashed line shows the median of those historical returns applied to the latest close. The shaded band spans their 25th to 75th percentiles at each step. These are descriptive scenarios. Match quality can vary, and the band gives no probability of a future price landing inside it.
 
-The projection updates as the last candle changes, appears in PNG exports and pauses during replay. Projected prices never enter the candle history, indicators, alerts, trade setup or order ticket.
+To compare a forecast with actual prices, right-click a past candle and select **Project from here**, or use **Pick candle** in the Projection legend. Only data through the selected close goes into the pattern search. The purple forecast overlays the real candles. The blue dot marks the last observed close in the selected horizon. Intraday comparisons use the last visible close of each subsequent trading day. The newest bar can still change.
+
+Click the projection label for the projected and actual returns, the number of closes inside the shaded band, and the mean absolute difference between projected and actual returns in percentage points. Only observed steps count. Use the arrows in the details to move the start one candle at a time. **From latest** returns to the live projection. The historical start stays local to the pane and resets on reload or when changing symbols or intervals.
+
+The live projection updates as the last candle changes, appears in PNG exports and pauses during replay. Projected prices never enter the candle history, indicators, alerts, trade setup or order ticket.
 
 ## Quick trading
 

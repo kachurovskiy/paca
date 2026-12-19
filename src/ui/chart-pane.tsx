@@ -14,7 +14,7 @@ import { matchReturn, SetupLayer } from '../charting/setup-plot';
 import type { TradeSetup } from './trade-setup';
 import { BandFill, DrawingLayer } from '../charting/primitives';
 import { INTERVALS, type ChartConfig, type Drawing, type DrawingTool } from '../charting/workspace';
-import { ViewRangeLink, candleAt, indexAtTime, timeAtIndex } from '../charting/view-range';
+import { ViewRangeLink, candleAt, candleIndex, indexAtTime, timeAtIndex } from '../charting/view-range';
 import { SeriesData } from '../charting/series-data';
 import { money, useFeature } from './hooks';
 import { positionLevels } from '../charting/position-drawing';
@@ -81,7 +81,39 @@ export function ChartPane({ session, config, active, maximized, tool, magnet, li
   const visibleHistory=useMemo(()=>config.extended||INTERVALS.find(t=>t.value===config.timeframe)!.seconds>=86400?history:history.filter(regularCandle),[history,config.timeframe,config.extended]);
   const replayLength=visibleHistory.length;
   const bars=useMemo(()=>replay===null?visibleHistory:visibleHistory.slice(0,replay),[visibleHistory,replay]);
-  const projected = useProjection(session, config, bars, ready, replay !== null);
+  const [projectionStart, setProjectionStart] = useState<number>();
+  const [picking, setPicking] = useState(false);
+  const focusedProjection = useRef('');
+  const canProject = ready && replay === null && bars.length > 1;
+  useLayoutEffect(() => {
+    setProjectionStart(undefined);
+    setPicking(false);
+  }, [source, config.extended]);
+  useLayoutEffect(() => {
+    if (!config.projection) setProjectionStart(undefined);
+    if (!active || !config.projection || !canProject) setPicking(false);
+  }, [active, !!config.projection, canProject]);
+  useEffect(() => {
+    if (!picking) return;
+    const escape = (event: KeyboardEvent) => {
+      if (event.key === 'Escape') { event.preventDefault(); setPicking(false); }
+    };
+    window.addEventListener('keydown', escape, true);
+    return () => window.removeEventListener('keydown', escape, true);
+  }, [picking]);
+  const projectFrom = (time: number) => {
+    if (!candleAt(bars, time) || time >= bars.at(-1)!.time) {
+      notice('Select a candle before the latest bar.');
+      return;
+    }
+    input.current?.cancel();
+    link.views.lead(config.id);
+    focusedProjection.current = '';
+    setPicking(false);
+    setProjectionStart(time);
+    if (!config.projection) change({projection:'1M'});
+  };
+  const projected = useProjection(session, config, bars, ready, replay !== null, projectionStart);
   const {projection} = projected;
   dataRef.current=bars;
   // Only the active pane supplies analysis. Never label the previous load's
@@ -214,14 +246,25 @@ export function ChartPane({ session, config, active, maximized, tool, magnet, li
       }else if(r.compare)r.data.write(r.compare,[]);
       const previousSteps=times.current.length-observed.current.length;
       const real=observed.current=comparisonBars.length?[...new Set([...barTimes,...comparisonBars.map(b=>b.time)])].sort((a,b)=>a-b):barTimes;
-      const future=projection?.points.slice(1).map(p=>p.time)??[];
+      // Historical steps share real timestamps. Only add whitespace beyond the observed window.
+      const future=projection?.points.slice(1 + (projection.comparison?.actual.length ?? 0)).map(p=>p.time)??[];
       if(future.length&&!r.calendar)r.calendar=r.chart.addSeries(LineSeries,{priceLineVisible:false,lastValueVisible:false,crosshairMarkerVisible:false});
       if(r.calendar)r.data.write(r.calendar,future.map(time=>({time:timestamp(time)})));
       r.projectionLayer.update(projection);
       times.current=future.length?[...real,...future]:real;
       const key=`${source}:${config.type}`;
-      if(bars.length&&identity.current!==key){if(!link.views.align(config.id))r.chart.timeScale().setVisibleLogicalRange({from:Math.max(0,real.length-100),to:times.current.length+4});identity.current=key;}
-      else if(previousSteps!==future.length && real.length && (future.length || rightOffset>=0)){
+      const focus = projection?.comparison ? `${key}/${projection.anchor}/${projection.points.length}` : '';
+      if (projectionStart === undefined) focusedProjection.current = '';
+      if (projection && focus && focusedProjection.current !== focus) {
+        const from = indexAtTime(projection.anchor, times.current, interval);
+        const to = indexAtTime(projection.points.at(-1)!.time, times.current, interval);
+        const padding = Math.max(6, (to - from) * .1);
+        r.chart.timeScale().setVisibleLogicalRange({from:from - Math.max(30,padding), to:to + padding});
+        focusedProjection.current = focus;
+        identity.current = key;
+      }
+      else if(bars.length&&identity.current!==key){if(!link.views.align(config.id))r.chart.timeScale().setVisibleLogicalRange({from:Math.max(0,real.length-100),to:times.current.length+4});identity.current=key;}
+      else if(projectionStart===undefined && previousSteps!==future.length && real.length && (future.length || rightOffset>=0)){
         const from=prior && rightOffset>=0 && prior.from<real.length-1 ? prior.from : Math.max(0,real.length-100);
         r.chart.timeScale().setVisibleLogicalRange({from,to:times.current.length+4});
       }
@@ -233,7 +276,7 @@ export function ChartPane({ session, config, active, maximized, tool, magnet, li
     });
     // Data can advance the time window while range notifications are muted (including rolling history).
     link.views.changed(config.id);
-  },[source,bars,projection,config.type,config.indicators,hideStudies,comparison,config.compare]);
+  },[source,bars,projection,projectionStart,config.type,config.indicators,hideStudies,comparison,config.compare]);
   useEffect(()=>{
     const interval=INTERVALS.find(t=>t.value===config.timeframe)!.seconds;
     runtime.current?.layer.update(hidden?[]:config.drawings.filter(d=>d.symbol===config.symbol),bars,times.current,interval);
@@ -283,19 +326,34 @@ export function ChartPane({ session, config, active, maximized, tool, magnet, li
   const selectedDrawing=selected&&config.drawings.find(d=>d.id===selected&&d.symbol===config.symbol);
   const editDrawing=(next:Drawing)=>change({drawings:config.drawings.map(d=>d.id===next.id?next:d)});
   const removeDrawing=()=>{change({drawings:config.drawings.filter(d=>d.id!==selected)});setSelected(undefined);};
+  const startIndex = projectionStart === undefined || !canProject ? -1 : candleIndex(bars, projectionStart);
   const forecast = projection && hoverTime && hoverTime>projection.anchor ? projection.points.find(p=>p.time===hoverTime) : undefined;
   const last=hover??bars.at(-1), seconds=INTERVALS.find(t=>t.value===config.timeframe)!.seconds;
   const remaining=last?Math.ceil(last.time+seconds-now/1000):0;
   const saveImage=()=>{try{const canvas=runtime.current?.chart.takeScreenshot(true);if(!canvas)return;const link=document.createElement('a');link.download=`paca-${config.symbol}-${config.timeframe}.png`;link.href=canvas.toDataURL('image/png');link.click();}catch(e){notice(`PNG export: ${e instanceof Error?e.message:'unavailable'}`);}};
   const toggle=(instance:IndicatorInstance)=>change({indicators:config.indicators.map(i=>i.id===instance.id?{...i,hidden:!i.hidden}:i)});
-  return <section class={`chart-pane ${active?'active':''}`} aria-label={`${config.symbol} chart`} data-chart-id={config.id} onPointerDown={activate}>
+  return <section class={`chart-pane ${active?'active':''}`} aria-label={`${config.symbol} chart`} data-chart-id={config.id} onPointerDown={activate}
+    onPointerDownCapture={event => {
+      const r = runtime.current, canvas = host.current;
+      if (!picking || !r || !canvas || event.button !== 0 || !canvas.contains(event.target as Node)) return;
+      event.stopPropagation();
+      event.preventDefault();
+      const x = event.clientX - canvas.getBoundingClientRect().left - r.chart.priceScale('left').width();
+      const time = r.chart.timeScale().coordinateToTime(x);
+      if (typeof time === 'number') projectFrom(time);
+    }}>
     <div class="chart-heading"><button class="chart-symbol" onClick={activate}>{config.symbol}</button><span>{INTERVALS.find(t=>t.value===config.timeframe)?.label}</span><span class="chart-source">{market.feed.toUpperCase()}</span>
       <div class="chart-actions"><button class="icon-button" title="Indicators" aria-label={`Indicators for ${config.symbol}`} onClick={indicators}><Icon name="indicators" size={16}/></button><button class="icon-button" title="Save chart as PNG" aria-label={`Save ${config.symbol} chart`} onClick={saveImage}><Icon name="camera" size={16}/></button><button class="icon-button" title="Maximize chart" aria-label={maximized?'Restore charts':`Maximize ${config.symbol}`} onClick={maximize}><Icon name={maximized?'collapse':'expand'} size={16}/></button></div></div>
-    {forecast && projection ? <div class="chart-ohlc projected"><strong>Projection {projectedPrice(projection, forecast.median)}</strong> · Middle 50% {money(forecast.low)} – {money(forecast.high)}</div> :
+    {forecast && projection ? <div class="chart-ohlc projected"><strong>Projection {projectedPrice(projection, forecast.median)}</strong> {hover?.time === forecast.time ? <>· Actual {projectedPrice(projection, hover.close)}</> : <>· Middle 50% {money(forecast.low)} – {money(forecast.high)}</>}</div> :
     <div class="chart-ohlc">{last?<><span>O <b>{last.open.toFixed(2)}</b></span><span>H <b>{last.high.toFixed(2)}</b></span><span>L <b>{last.low.toFixed(2)}</b></span><span>C <b class={last.close>=last.open?'positive':'negative'}>{last.close.toFixed(2)}</b></span></>:<span>{loading?'Loading candles…':'No candles'}</span>}</div>}
-    <ProjectionLegend state={projected} remove={()=>change({projection:undefined})}/>
+    <ProjectionLegend state={projected} remove={()=>change({projection:undefined})} anchor={projectionStart}
+      intraday={seconds < 86400} picking={picking}
+      previous={startIndex > 0 ? () => projectFrom(bars[startIndex-1].time) : undefined}
+      next={startIndex >= 0 && startIndex < bars.length-2 ? () => projectFrom(bars[startIndex+1].time) : undefined}
+      pick={canProject ? () => { input.current?.cancel(); setPicking(!picking); } : undefined}
+      reset={() => { link.views.lead(config.id); setProjectionStart(undefined); latest(); }}/>
     <div class="indicator-legend">{!hideStudies&&config.indicators.map(i=><span key={i.id} class={i.hidden?'hidden-indicator':''}><button onClick={()=>toggle(i)} title={i.hidden?'Show indicator':'Hide indicator'}>{indicatorLabel(INDICATORS[i.type],i)}</button><button aria-label={`Remove ${INDICATORS[i.type].short}`} onClick={()=>change({indicators:config.indicators.filter(v=>v.id!==i.id)})}>×</button></span>)}</div>
-    <div class="chart-canvas" data-tool={tool} tabIndex={-1} ref={host} aria-label={`${config.symbol} interactive price chart`}
+    <div class="chart-canvas" data-picking={picking || undefined} data-tool={tool} tabIndex={-1} ref={host} aria-label={`${config.symbol} interactive price chart`}
       onContextMenu={event=>{
         event.preventDefault();
         const r=runtime.current;if(!r)return;
@@ -303,6 +361,7 @@ export function ChartPane({ session, config, active, maximized, tool, magnet, li
         setMenu(chartMenu(event.currentTarget,event.clientX,event.clientY,{
           chart:r.chart,main:r.main,config,change,lead:()=>link.views.lead(config.id),
           drawingAt:(x,y)=>locked||hidden?undefined:r.layer.hit(x,y)?.drawing,edit:setSelected,
+          projectFrom: canProject ? projectFrom : undefined,
           clearCache:async()=>{
             try {
               await session.market.clearCandleCache(config.symbol);
