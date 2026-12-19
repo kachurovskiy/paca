@@ -69,6 +69,7 @@ export function attachDrawingInput({element, chart, main, layer, state, bars, ti
   let points:ChartPoint[]=[];
   let drag:{drawing:Drawing;point:number;handle?:PositionHandle;origin:ChartPoint;preview?:Drawing}|undefined;
   let zoom:{x:number;y:number;box:HTMLElement}|undefined;
+  let pan:PointerEvent|undefined;
   let pointer:number|undefined;
   let start:{x:number;y:number}|undefined;
   const clearGrip=()=>{delete element.dataset.positionGrip;};
@@ -76,7 +77,7 @@ export function attachDrawingInput({element, chart, main, layer, state, bars, ti
     clearGrip();
     if(pointer!==undefined&&element.hasPointerCapture(pointer))element.releasePointerCapture(pointer);
     ruler?.readout.remove();ruler=undefined;
-    pointer=undefined;start=undefined;zoom?.box.remove();zoom=undefined;drag=undefined;points=[];layer.preview();
+    pan=undefined;pointer=undefined;start=undefined;zoom?.box.remove();zoom=undefined;drag=undefined;points=[];layer.preview();
   };
   const make=(points:ChartPoint[]):Drawing=>{
     const tool=activeTool();
@@ -121,6 +122,7 @@ export function attachDrawingInput({element, chart, main, layer, state, bars, ti
   };
   const down=(event:PointerEvent)=>{
     if(!event.isPrimary)return;
+    pan=undefined;
     if(event.button!==0){if(ruler)cancel();return;}
     lead();
     const {x,y}=coordinates(event),size=chart.paneSize(0);
@@ -141,7 +143,10 @@ export function attachDrawingInput({element, chart, main, layer, state, bars, ti
     const s=state(),{config}=s,tool=activeTool();
     const hit=!s.hidden&&!s.locked&&(cursorTool(tool)||tool==='Eraser')?layer.hit(x,y):undefined;
     select(hit?.drawing.id);
-    if(cursorTool(tool)&&!hit)return;
+    if(cursorTool(tool)&&!hit){
+      if((config.scale==='log'||config.scale==='normal')&&main.priceScale().options().autoScale)pan=event;
+      return;
+    }
     consume(event);s.activate();element.focus({preventScroll:true});
     if(tool==='Zoom out'){zoomTime(chart,1.5);s.done();return;}
     if(tool==='Zoom in'){
@@ -170,6 +175,16 @@ export function attachDrawingInput({element, chart, main, layer, state, bars, ti
     }
   };
   const move=(event:PointerEvent)=>{
+    if(pan?.pointerId===event.pointerId){
+      // Decide before the chart starts its native mouse/touch pan. Leave autoscale
+      // alone for clicks and horizontal scrolling, including slight hand jitter.
+      const dx=Math.abs(event.clientX-pan.clientX),dy=Math.abs(event.clientY-pan.clientY);
+      if(!(event.buttons&1))pan=undefined;
+      else if(dx+dy>=5){
+        if(dy>=2&&dy*3>=dx)main.priceScale().setAutoScale(false);
+        pan=undefined;
+      }
+    }
     if(pointer!==undefined&&pointer!==event.pointerId)return;
     if(!drag&&!zoom&&!points.length){
       let handle: PositionHandle | undefined;
@@ -210,6 +225,7 @@ export function attachDrawingInput({element, chart, main, layer, state, bars, ti
     }else preview(point);
   };
   const up=(event:PointerEvent)=>{
+    if(pan?.pointerId===event.pointerId)pan=undefined;
     if(pointer!==event.pointerId)return;
     consume(event);
     if(event.type!=='pointerup'){cancel();return;}

@@ -152,6 +152,43 @@ test('standalone charts visibly follow a zoom with view sync enabled by default'
   expect(broker.errors).toEqual([]);
 });
 
+test('vertical panning releases auto scale only in the dragged pane and resets on the price axis',async({page})=>{
+  const broker=await setup(page);
+  await page.getByLabel('Price scale',{exact:true}).selectOption('log');
+  const canvas=page.locator('[data-chart-id="chart-1"] .chart-canvas');
+  const box=(await canvas.boundingBox())!;
+  const price=()=>page.evaluate(()=>{
+    const charts=(window as unknown as ChartWindow).__pacaChartTest;
+    const chart=charts['chart-1'],scale=chart.priceScale('right');
+    return {auto:scale.options().autoScale,other:charts['chart-2'].priceScale('right').options().autoScale,
+      y:chart.panes()[0].getSeries()[0].priceToCoordinate(100)!};
+  });
+  const drag=async(dx:number,dy:number)=>{
+    const x=box.x+box.width*.36,y=box.y+box.height*.52;
+    await page.mouse.move(x,y);await page.mouse.down();
+    await page.mouse.move(x+dx,y+dy,{steps:18});await page.mouse.up();
+  };
+  await drag(90,1);
+  await expect.poll(price).toMatchObject({auto:true,other:true});
+  const initial=await price();
+  await drag(0,-90);
+  await expect.poll(price).toMatchObject({auto:false,other:true});
+  const moved=await price();
+  expect(moved.y).toBeLessThan(initial.y-60);
+  broker.tradePrice=101.2;await broker.advance(page,1000);
+  expect((await price()).y).toBeCloseTo(moved.y,0);
+  await drag(0,90);
+  expect((await price()).y).toBeGreaterThan(moved.y+60);
+  await page.mouse.dblclick(box.x+box.width-22,box.y+box.height*.45);
+  await expect.poll(price).toMatchObject({auto:true});
+  await page.getByLabel('Price scale',{exact:true}).selectOption('normal');
+  await drag(0,70);
+  await expect.poll(price).toMatchObject({auto:false});
+  await page.getByLabel('Chart timeframe',{exact:true}).selectOption('15Min');
+  await expect.poll(price).toMatchObject({auto:true});
+  expect(broker.errors).toEqual([]);
+});
+
 test('a daily projection extends one pane without adding prices or stretching linked histories',async({page})=>{
   const broker=await setup(page,800);
   await aligned(page,.01);

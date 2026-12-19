@@ -204,8 +204,12 @@ export function ChartPane({ session, config, active, maximized, tool, magnet, li
     runtime.current?.chart.applyOptions({crosshair:{mode:tool==='Arrow cursor'||tool==='Dot'?CrosshairMode.Hidden:CrosshairMode.Normal}});
   },[tool,config.type]);
   useEffect(()=>{
-    runtime.current?.chart.priceScale('right').applyOptions({mode:priceModes[config.scale],invertScale:!!config.inverted});
-  },[config.scale,config.inverted,config.type]);
+    // A manually positioned price range belongs to its instrument and scale.
+    runtime.current?.chart.priceScale('right').applyOptions({mode:priceModes[config.scale],autoScale:true});
+  },[config.symbol,config.timeframe,config.scale,config.type]);
+  useEffect(()=>{
+    runtime.current?.chart.priceScale('right').applyOptions({invertScale:!!config.inverted});
+  },[config.inverted,config.type]);
   const identity=useRef('');
   useEffect(()=>{
     const r=runtime.current;if(!r)return;
