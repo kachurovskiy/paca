@@ -3,6 +3,8 @@ import { BrokerFixture, PASSWORD, rawStored, saveRaw, stored, unlock } from './s
 
 for (const standalone of [false, true]) {
   test(`${standalone ? 'standalone' : 'development'} remembers the password unlock across reloads and tabs, with immediate manual revocation`, async ({ page, context }) => {
+    // Allow for four page loads across two tabs while keeping each lock and unlock assertion bounded.
+    test.setTimeout(60_000);
     const broker = new BrokerFixture(); await broker.install(page, standalone, true);
     await expect(page.getByRole('heading', { name: 'Protect your workspace' })).toBeVisible();
     await expect(page.getByRole('navigation')).toHaveCount(0);
