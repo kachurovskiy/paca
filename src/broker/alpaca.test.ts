@@ -22,6 +22,15 @@ describe('AlpacaApi', () => {
   });
   afterEach(() => { vi.unstubAllGlobals(); vi.useRealTimers(); });
 
+  it('requests bounded exchange dates and rejects malformed calendars', async () => {
+    const api = new AlpacaApi(credentials);
+    fetchMock.mockResolvedValueOnce(response([{date:'2026-09-21'}, {date:'2026-09-18'}, {date:'2026-09-18'}]));
+    expect(await api.getTradingDates('2026-09-18','2026-09-22')).toEqual(['2026-09-18','2026-09-21']);
+    expect(fetchMock.mock.calls[0][0]).toBe('https://paper-api.alpaca.markets/v2/calendar?start=2026-09-18&end=2026-09-22');
+    fetchMock.mockResolvedValueOnce(response([{date:'2026-09-31'}]));
+    await expect(api.getTradingDates('2026-09-01','2026-10-01')).rejects.toThrow('Invalid market calendar date');
+  });
+
   it('submits the GTC entry and stop in one request and maps the broker child identity', async () => {
     const child = { ...order, id: 'stop-123', side: 'sell', type: 'stop', status: 'held', time_in_force: 'gtc', stop_price: '98.25',
       submitted_at: null, created_at: order.submitted_at, client_order_id: 'broker-child' };

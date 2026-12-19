@@ -15,7 +15,7 @@ export function createBroker(credentials: Credentials, feed: StockFeed = 'sip') 
     getOrders: api.getOrders.bind(api), getOrder: api.getOrder.bind(api), getOrderByClientOrderId: api.getOrderByClientOrderId.bind(api),
     getTradeActivities: api.getTradeActivities.bind(api), getClock: api.getClock.bind(api) });
   const market: MarketReads = Object.freeze({ getSnapshots: api.getSnapshots.bind(api),
-    getBars: api.getBars.bind(api), getPortfolioHistory: api.getPortfolioHistory.bind(api) });
+    getTradingDates: api.getTradingDates.bind(api), getBars: api.getBars.bind(api), getPortfolioHistory: api.getPortfolioHistory.bind(api) });
   const mutations: BrokerMutations = Object.freeze({ submitOrder: api.submitOrder.bind(api), cancelOrder: api.cancelOrder.bind(api) });
   const stream: MarketStream = Object.freeze({ addListener: socket.addListener.bind(socket),
     setOwnerSubscriptions: socket.setOwnerSubscriptions.bind(socket), removeOwner: socket.removeOwner.bind(socket) });

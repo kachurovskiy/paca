@@ -1,3 +1,4 @@
+import { nextDate } from '../core/exchange-session';
 import type { MarketReads, MarketStream } from '../broker/reads';
 import type { StockFeed } from '../core/stream';
 import type { Bar, Quote, Timeframe } from '../core/types';
@@ -106,6 +107,9 @@ export class Market {
       this.dirty = true;
     } catch (error) { if (!this.disposed) { this.model = { ...this.model, error: error instanceof Error ? error.message : 'Quotes unavailable.' }; this.publish(); } }
     finally { this.polling = false; }
+  }
+  futureSessions(date: string, signal: AbortSignal) {
+    return this.reads.getTradingDates(nextDate(date, 1), nextDate(date, 210), signal);
   }
   async bars(symbol: string, timeframe: Timeframe, signal: AbortSignal, older = false): Promise<Bar[]> {
     const feed = this.feed;

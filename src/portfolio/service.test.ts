@@ -15,7 +15,7 @@ function page(start: number, size = 100): TradeActivitiesPage {
 function portfolio(getTradeActivities: AccountReads['getTradeActivities'], put = async () => {}) {
   const store = new HistoryStore({ getAllFromIndex: async () => [], countScopeKeys: async () => 0, put },
     { broker: 'alpaca', accountId: 'sample', environment: 'paper' });
-  return new Portfolio({ getTradeActivities }, { getSnapshots: vi.fn(), getBars: vi.fn(), getPortfolioHistory: vi.fn() },
+  return new Portfolio({ getTradeActivities }, { getSnapshots: vi.fn(), getBars: vi.fn(), getTradingDates: vi.fn(), getPortfolioHistory: vi.fn() },
     { model: { observation: null, reconciliationError: null }, subscribe: () => () => {}, reconcile: vi.fn() }, store);
 }
 

@@ -218,6 +218,17 @@ export class AlpacaApi {
       nextOpen: new Date(string(data.next_open)).toISOString(), nextClose: new Date(string(data.next_close)).toISOString() };
   }
 
+  async getTradingDates(start: string, end: string, signal?: AbortSignal): Promise<string[]> {
+    const query = new URLSearchParams({start, end});
+    const rows = await this.request(`/v2/calendar?${query}`, {signal});
+    if (!Array.isArray(rows)) throw new Error('Market calendar unavailable.');
+    const dates = rows.map(row => string(object(row).date));
+    if (dates.some(date => !/^\d{4}-\d{2}-\d{2}$/.test(date) || date < start || date > end ||
+        !Number.isFinite(Date.parse(date)) || new Date(date).toISOString().slice(0, 10) !== date))
+      throw new Error('Invalid market calendar date.');
+    return [...new Set(dates)].sort();
+  }
+
   async getSnapshots(symbols: string[]): Promise<Record<string, Quote>> {
     const tickers = [...new Set(symbols.map(symbol))];
     if (!tickers.length) return {};
