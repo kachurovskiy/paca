@@ -34,6 +34,10 @@ async function setupTrade(page: Page, standalone = false) {
 test('the active pane and timeframe drive an editable setup without sending orders', async ({ page }, info) => {
   const { broker, setup, fill, risk, qty, limit, stop } = await setupTrade(page, true);
   await expect(risk).toHaveValue('1');
+  const chart1 = page.locator('[data-chart-id="chart-1"]');
+  const chart2 = page.locator('[data-chart-id="chart-2"]');
+  const plot = chart1.getByRole('img', { name: /Proposed trade/ });
+  await expect(plot).toHaveAccessibleName('Proposed trade for SPY. Long setup · 33 @ $100.02. Stop $97.02 · $99.00 risk.');
   await expect(setup).toContainText('Setup · 5m');
   await expect(setup).toContainText('Long · 33 shares');
   await expect(setup).toContainText('$99.00 / $100.00');
@@ -42,8 +46,10 @@ test('the active pane and timeframe drive an editable setup without sending orde
   await risk.fill('0');
   await expect(setup).toContainText('Enter 0.01');
   await expect(fill).toHaveCount(0);
+  await expect(plot).toHaveCount(0);
   await risk.fill('0.5');
   await expect(setup).toContainText('Long · 16 shares');
+  await expect(plot).toHaveAccessibleName(/Long setup · 16 @ \$100.02. Stop \$97.02 · \$48.00 risk/);
   await expect(qty).toHaveValue('1');
   expect(requests()).toBe(before);
   await fill.click();
@@ -57,11 +63,14 @@ test('the active pane and timeframe drive an editable setup without sending orde
   broker.ask = 100.25;
   await broker.advance(page, 1000);
   await expect(setup).toContainText('$100.25');
+  await expect(plot).toHaveAccessibleName(/16 @ \$100.25. Stop \$97.25/);
   await expect(limit).toHaveValue('100.02');
   await expect(stop).toHaveValue('97.02');
 
   await page.locator('[data-chart-id="chart-2"] .chart-symbol').click();
   await expect(setup).toContainText('Short · 16 shares');
+  await expect(plot).toHaveCount(0);
+  await expect(chart2.getByRole('img', { name: /Proposed trade for QQQ. Short setup · 16/ })).toHaveCount(1);
   await expect(qty).toHaveValue('1');
   await expect(stop).toHaveCount(0);
   await page.locator('[data-chart-id="chart-1"] .chart-symbol').click();
@@ -69,6 +78,7 @@ test('the active pane and timeframe drive an editable setup without sending orde
   await page.getByRole('button', { name: '1m', exact: true }).click();
   await expect(setup).toContainText('Short · 8 shares');
   await expect(setup).toContainText('Setup · 1m');
+  await expect(plot).toHaveAccessibleName(/Short setup · 8 @ \$99.98. Stop \$105.98/);
   await fill.click();
   await expect(qty).toHaveValue('8');
   await expect(limit).toHaveValue('99.98');
@@ -76,6 +86,7 @@ test('the active pane and timeframe drive an editable setup without sending orde
   await expect(page.locator('.buy-button')).toBeDisabled();
   await page.locator('[data-chart-id="chart-1"]').getByRole('button', { name: 'Replay', exact: true }).click();
   await expect(setup).toContainText('Exit replay');
+  await expect(plot).toHaveCount(0);
   await expect(fill).toHaveCount(0);
   await expect(stop).toHaveCount(0);
   await page.reload();
@@ -86,6 +97,7 @@ test('the active pane and timeframe drive an editable setup without sending orde
   await expect(qty).toHaveValue('1');
   await page.setViewportSize({ width: 390, height: 844 });
   await setup.screenshot({ path: info.outputPath('setup-mobile.png') });
+  await chart1.screenshot({ path: info.outputPath('setup-chart-mobile.png') });
   expect(broker.writes).toEqual([]);
   expect(broker.errors).toEqual([]);
 });
@@ -109,6 +121,7 @@ test('stale quotes permit a chart-close preview only', async ({ page }) => {
   await broker.advance(page, 35_000);
   await page.getByRole('button', { name: 'Reconcile' }).click();
   await expect(setup).toContainText('Chart close preview');
+  await expect(page.getByRole('img', { name: /Long preview · 33 @ \$100.00. Stop \$97.00/ })).toHaveCount(1);
   await expect(fill).toBeDisabled();
   expect(broker.writes).toEqual([]);
 });
@@ -130,4 +143,48 @@ test('a short plan uses the bid and a buy stop only after explicit submission', 
     limit_price: '99.98', order_class: 'oto', stop_loss: { stop_price: '105.98' }, extended_hours: false });
   expect(broker.orders[0].legs?.[0].side).toBe('buy');
   expect(broker.errors).toEqual([]);
+});
+
+test('plotting the proposed risk area survives focus mode, chart changes and PNG export', async ({page}, info) => {
+  const { broker } = await setupTrade(page);
+  const chart = page.locator('[data-chart-id="chart-1"]');
+  const plot = chart.getByRole('img', { name: /Proposed trade/ });
+  const ink = () => chart.locator('.chart-canvas canvas').evaluateAll(elements => {
+    let entry = 0, stop = 0;
+    for (const canvas of elements as HTMLCanvasElement[]) {
+      if (!canvas.width || !canvas.height) continue;
+      const ctx = canvas.getContext('2d')!;
+      const { data } = ctx.getImageData(0, 0, canvas.width, canvas.height);
+      for (let i = 0; i < data.length; i += 4) {
+        if (data[i] === 30 && data[i + 1] === 84 && data[i + 2] === 204) entry++;
+        if (data[i] === 188 && data[i + 1] === 41 && data[i + 2] === 69) stop++;
+      }
+    }
+    return [entry > 50, stop > 50];
+  });
+  await expect.poll(ink).toEqual([true, true]);
+  await chart.screenshot({path: info.outputPath('setup-pane.png')});
+  await page.getByRole('button', {name:'Focus charts'}).click();
+  await expect(page.getByRole('region', {name:'Trade setup'})).toHaveCount(0);
+  await expect(plot).toHaveCount(1);
+  await page.getByLabel('Chart type', {exact:true}).selectOption('Line');
+  await expect.poll(ink).toEqual([true, true]);
+  const download = page.waitForEvent('download');
+  await chart.getByRole('button', { name:'Save SPY chart' }).click();
+  await (await download).saveAs(info.outputPath('setup-chart.png'));
+  const toggle = async () => {
+    await page.getByRole('button', {name:'Hide options'}).click();
+    await page.getByText('Hide trade setup', {exact:true}).click();
+  };
+  await toggle();
+  await expect(plot).toHaveCount(0);
+  await expect.poll(ink).toEqual([false, false]);
+  await toggle();
+  await expect.poll(ink).toEqual([true, true]);
+  await page.getByRole('button', {name:'1m', exact:true}).click();
+  await expect(plot).toHaveAccessibleName(/Short setup/);
+  await expect.poll(ink).toEqual([true, true]);
+  await chart.screenshot({path: info.outputPath('setup-short.png')});
+  expect(broker.errors).toEqual([]);
+  expect(broker.writes).toEqual([]);
 });
