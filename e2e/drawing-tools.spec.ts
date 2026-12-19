@@ -112,3 +112,21 @@ test('group shortcuts, repeat, lock, visibility, sync and bulk removal work toge
   await expect(page.locator('.indicator-legend>span')).toHaveCount(4);
   expect(broker.errors).toEqual([]);expect(broker.writes).toEqual([]);
 });
+
+test('a drag places both anchors and the context menu targets just the clicked drawing',async({page})=>{
+  const {broker,x,y,tool}=await setup(page);
+  const items=page.locator('.object-list>div');
+  await tool.selectOption('Horizontal');
+  await page.mouse.click(x(.3),y(.7));
+  await tool.selectOption('Trend line');
+  await page.mouse.move(x(.25),y(.25));await page.mouse.down();
+  await page.mouse.move(x(.55),y(.45),{steps:8});await page.mouse.up();
+  await expect(items).toHaveCount(2);
+  await page.mouse.click(x(.4),y(.35),{button:'right'});
+  await expect(page.getByRole('menuitem',{name:'Edit Trend line'})).toBeVisible();
+  await page.getByRole('menuitem',{name:'Remove drawing',exact:true}).click();
+  await expect(items).toHaveCount(1);await expect(items).toContainText('Horizontal');
+  await page.keyboard.press('Control+z');
+  await expect(items).toHaveCount(2);
+  expect(broker.errors).toEqual([]);expect(broker.writes).toEqual([]);
+});

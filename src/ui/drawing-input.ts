@@ -60,9 +60,10 @@ export function attachDrawingInput({element, chart, main, layer, state, bars, ti
   let drag:{drawing:Drawing;point:number;origin:ChartPoint;preview?:Drawing}|undefined;
   let zoom:{x:number;y:number;box:HTMLElement}|undefined;
   let pointer:number|undefined;
+  let start:{x:number;y:number}|undefined;
   const cancel=()=>{
     if(pointer!==undefined&&element.hasPointerCapture(pointer))element.releasePointerCapture(pointer);
-    pointer=undefined;zoom?.box.remove();zoom=undefined;drag=undefined;points=[];layer.preview();
+    pointer=undefined;start=undefined;zoom?.box.remove();zoom=undefined;drag=undefined;points=[];layer.preview();
   };
   const make=(points:ChartPoint[]):Drawing=>({
     id:'preview',symbol:state().config.symbol,tool:state().tool,points,color:'#e7b763'
@@ -114,7 +115,12 @@ export function attachDrawingInput({element, chart, main, layer, state, bars, ti
     }
     points.push(point);
     if(!pathTool(tool)&&points.length===pointsNeeded(tool))finish();
-    else preview(point);
+    else {
+      preview(point);
+      if(!pathTool(tool)&&points.length===1&&pointsNeeded(tool)===2){
+        start={x,y};capture(event);
+      }
+    }
   };
   const move=(event:PointerEvent)=>{
     if(pointer!==undefined&&pointer!==event.pointerId)return;
@@ -144,6 +150,18 @@ export function attachDrawingInput({element, chart, main, layer, state, bars, ti
     consume(event);
     if(event.type!=='pointerup'){cancel();return;}
     const s=state();
+    if(start){
+      // A click leaves the first anchor ready for another click. A drag supplies both.
+      const {x,y}=coordinates(event), distance=Math.hypot(x-start.x,y-start.y);
+      start=undefined;pointer=undefined;
+      if(element.hasPointerCapture(event.pointerId))element.releasePointerCapture(event.pointerId);
+      if(distance>=5){
+        const point=pointAt(x,y);
+        if(point){points.push(point);finish();}
+        else cancel();
+      }
+      return;
+    }
     if(zoom){
       const {x,y}=coordinates(event);
       if(Math.abs(x-zoom.x)<5)zoomTime(chart,.65);

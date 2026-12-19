@@ -228,6 +228,7 @@ export function ChartPane({ session, config, active, maximized, tool, magnet, li
         activate();
         setMenu(chartMenu(event.currentTarget,event.clientX,event.clientY,{
           chart:r.chart,main:r.main,config,change,lead:()=>link.views.lead(config.id),
+          drawingAt:(x,y)=>locked||hidden?undefined:r.layer.hit(x,y)?.drawing,edit:setSelected,
           alert,notice,indicators,exportImage:saveImage,lastTime:bars.at(-1)?.time,length:times.current.length
         }));
       }}/>

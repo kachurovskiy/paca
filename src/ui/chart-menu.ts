@@ -26,6 +26,8 @@ interface Options {
   notice: (message: string) => void;
   indicators: () => void;
   exportImage: () => void;
+  drawingAt: (x:number,y:number) => Drawing | undefined;
+  edit: (id:string) => void;
   lastTime?: number;
   length: number;
 }
@@ -100,7 +102,12 @@ export function chartMenu(host: HTMLElement, clientX: number, clientY: number, o
     }})), primary ? priceItems : []);
   }
 
-  return menu(config.symbol + ' chart', [
+  const hit = pane===0 ? options.drawingAt(x,y) : undefined;
+  const drawingItems: MenuItem[] = hit ? [
+    {label:'Edit '+hit.tool, icon:'brush', run:()=>options.edit(hit.id)},
+    {label:'Remove drawing', icon:'trash', danger:true, run:()=>change({drawings:config.drawings.filter(d=>d.id!==hit.id)})}
+  ] : [];
+  return menu(config.symbol + ' chart', drawingItems, [
     {label:'Reset chart view', icon:'reset', run:() => {
       for (const p of chart.panes()) p.priceScale('right').setAutoScale(true);
       if (config.compare) chart.priceScale('left').setAutoScale(true);
