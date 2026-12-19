@@ -7,6 +7,7 @@ import type { Candle } from '../charting/types';
 import { compareProjection, historyThroughCandle, projectionWindow, horizons, projectionSpec, projectionDates, projectPrices, requiredBars, type Horizon, type Projection } from '../charting/projection';
 import { money } from './hooks';
 import { Icon } from './icons';
+import { HistoricalSkill, skillLabel, skillTone, useProjectionSkill } from './projection-skill';
 import './chart-projection.css';
 
 function horizonFor(chart: ChartConfig) {
@@ -27,7 +28,7 @@ export function ProjectionControl({chart, change}: {chart: ChartConfig; change: 
 }
 
 interface Inputs { key: string; days: string[]; daily?: Candle[]; error?: string }
-interface State { projection?: Projection; message?: string }
+interface State { projection?: Projection; history?: Candle[]; message?: string }
 
 export function useProjection(session: Session, config: ChartConfig, bars: Candle[], ready: boolean, replaying: boolean, anchor?: number): State {
   const horizon = horizonFor(config);
@@ -71,7 +72,7 @@ export function useProjection(session: Session, config: ChartConfig, bars: Candl
     const result = projectPrices(history, times);
     if (!result) return {message:'Too few separate patterns. Try a shorter horizon.'};
     const comparison = anchor === undefined ? undefined : compareProjection(result.points, segment.actual);
-    return {projection:{...result, cadence, estimated:future.estimated, comparison}};
+    return {history, projection:{...result, cadence, estimated:future.estimated, comparison}};
   }, [horizon, replaying, ready, segment, anchor, future, key, inputs, intraday, bars.length, steps, cadence]);
 }
 
@@ -92,7 +93,10 @@ export function ProjectionLegend({state, remove, anchor, intraday, picking, pick
   picking: boolean; pick?: () => void; reset: () => void;
 }) {
   const {projection: p, message} = state;
-  const [expanded, setExpanded] = useState(false);
+  const [panel, setPanel] = useState<'summary' | 'skill'>();
+  const steps = p ? p.points.length - 1 : 0;
+  const score = useProjectionSkill(state.history, steps);
+  const expanded = !!panel && (panel !== 'skill' || !!p);
   if (!p && !message) return null;
   const end = p?.points.at(-1), comparison = p?.comparison;
   const n = comparison?.actual.length ?? 0;
@@ -104,23 +108,26 @@ export function ProjectionLegend({state, remove, anchor, intraday, picking, pick
     : `${p.cadence} · ${p.samples.length} patterns · ${projectedPrice(p, end.median)}` : message;
   return <div class="projection-legend">
     {picking ? <span role="status">Select a past candle</span> :
-      <button type="button" class="projection-summary" aria-expanded={expanded} onClick={() => setExpanded(!expanded)}
+      <button type="button" class="projection-summary" aria-expanded={panel === 'summary'} onClick={() => setPanel(panel === 'summary' ? undefined : 'summary')}
         title="Projection details">{start} · {label}{p?.estimated && ' · Est. dates'}</button>}
+    {p && !picking && <button class="skill-badge" data-skill={skillTone(score)}
+      title="Historical skill versus no price change" aria-expanded={panel === 'skill'}
+      onClick={() => setPanel(panel === 'skill' ? undefined : 'skill')}>Skill {skillLabel(score)}</button>}
     {pick && <button class="projection-pick" aria-pressed={picking} title="Start a projection at a past candle" onClick={() => {
-      setExpanded(false); pick();
+      setPanel(undefined); pick();
     }}>{picking ? 'Cancel' : 'Pick candle'}</button>}
     {anchor !== undefined && !picking && <button title="Project from the latest candle" onClick={reset}>From latest</button>}
     <button aria-label="Hide projection" onClick={remove}>×</button>
     {expanded && !picking && <div class="projection-details" role="region" aria-label="Projection details">
-      <strong>{anchor !== undefined ? 'Projection vs actual' : 'Historical projection'}</strong>
-      <button class="icon-button" aria-label="Close projection details" onClick={() => setExpanded(false)}><Icon name="close" size={15}/></button>
-      {anchor !== undefined && <div class="projection-position">
+      <strong>{panel === 'skill' ? 'Forecast history' : anchor !== undefined ? 'Projection vs actual' : 'Historical projection'}</strong>
+      <button class="icon-button" aria-label="Close projection details" onClick={() => setPanel(undefined)}><Icon name="close" size={15}/></button>
+      {panel === 'summary' && anchor !== undefined && <div class="projection-position">
         <button aria-label="Previous start candle" title="Previous candle" disabled={!previous} onClick={previous}><Icon name="chevron" size={14}/></button>
         <span>{start}{p && <> · <b>{money(p.points[0].median)}</b></>}</span>
         <button aria-label="Next start candle" title="Next candle" disabled={!next} onClick={next}><Icon name="chevron" size={14}/></button>
       </div>}
       {p && end ? <>
-        {comparison && <div class="projection-score">
+        {panel === 'summary' && comparison && <div class="projection-score">
           <strong>{n} of {p.points.length - 1} {p.cadence} steps observed</strong>
           {observed ? <>
             <div>Through {dateLabel.format(observed.time * 1000)}</div>
@@ -133,11 +140,16 @@ export function ProjectionLegend({state, remove, anchor, intraday, picking, pick
             <small>Error compares returns in percentage points across observed steps. {intraday && 'Each step uses the last displayed close of a trading day. '}The blue dot marks the latest close compared. The newest bar may still change.</small>
           </> : <p>No later {p.cadence} close yet. Pick an earlier candle to compare outcomes.</p>}
         </div>}
-        <p>{dateLabel.format(end.time*1000)} · {p.points.length - 1} {p.cadence} steps</p>
-        <p>Median <b>{projectedPrice(p, end.median)}</b><br/>Middle 50% <b>{money(end.low)} – {money(end.high)}</b></p>
-        <p>The dashed line shows the median return after the {p.samples.length} closest historical patterns, each covering 20 price moves. The shaded band shows the middle half of those outcomes at each step. {comparison ? 'Only prices through the selected candle determine the forecast.' : 'Future prices can fall outside this range.'}</p>
-        {p.estimated && <p>Estimated weekdays. Exchange holidays may differ.</p>}
-        <details><summary>Pattern end dates</summary>{p.samples.map(t => dateLabel.format(t*1000)).join(' · ')}</details>
+        {panel === 'summary' && <>
+          <p>{dateLabel.format(end.time*1000)} · {steps} {p.cadence} {steps === 1 ? 'step' : 'steps'}</p>
+          <p>Median <b>{projectedPrice(p, end.median)}</b><br/>Middle 50% <b>{money(end.low)} – {money(end.high)}</b></p>
+        </>}
+        <HistoricalSkill score={score} steps={steps} cadence={p.cadence} intraday={intraday}/>
+        {panel === 'summary' && <>
+          <p>The dashed line shows the median return after the {p.samples.length} closest historical patterns, each covering 20 price moves. The shaded band shows the middle half of those outcomes at each step. {comparison ? 'Only prices through the selected candle determine the forecast.' : 'Future prices can fall outside this range.'}</p>
+          {p.estimated && <p>Estimated weekdays. Exchange holidays may differ.</p>}
+          <details><summary>Pattern end dates</summary>{p.samples.map(t => dateLabel.format(t*1000)).join(' · ')}</details>
+        </>}
       </> : <p>{message}</p>}
     </div>}
   </div>;

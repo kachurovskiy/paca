@@ -45,6 +45,12 @@ To compare a forecast with actual prices, right-click a past candle and select *
 
 Click the projection label for the projected and actual returns, the number of closes inside the shaded band, and the mean absolute difference between projected and actual returns in percentage points. Only observed steps count. Use the arrows in the details to move the start one candle at a time. **From latest** returns to the live projection. The historical start stays local to the pane and resets on reload or when changing symbols or intervals.
 
+Click **Skill** for a historical check of the selected ticker and horizon. A score of **+20%** means the projected median cut average absolute return error by 20% compared with predicting an unchanged price. **−20%** means the average error was 20% higher. Both errors are measured in percentage points at the end of each forecast.
+
+- Paca works backward from the candle before the selected start and tests up to 100 non-overlapping periods. Each forecast uses only the history available through its own start. Intraday charts test completed daily closes, so results can differ from forecasts made during the day.
+- The panel shows the date range, number of forecasts, direction accuracy excluding flat predictions or outcomes, and the share of final closes inside the projected middle 50%. Periods without a forecast are skipped for both methods.
+- Fewer than 20 forecasts get a small-sample warning. The score is withheld below five forecasts or when no-change error is zero. Loading earlier history can change the results.
+
 The live projection updates as the last candle changes, appears in PNG exports and pauses during replay. Projected prices never enter the candle history, indicators, alerts, trade setup or order ticket.
 
 ## Quick trading

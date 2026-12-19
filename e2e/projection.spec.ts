@@ -4,7 +4,7 @@ import { VaultCipher } from '../src/core/vault';
 import type { Workspace } from '../src/charting/workspace';
 
 const day = 86_400_000;
-async function chartWithHistory(page: Page, standalone = false, intradayCount = 160) {
+async function chartWithHistory(page: Page, standalone = false, intradayCount = 160, dailyCount = 2200) {
   const broker = new BrokerFixture();
   const dates: string[] = [];
   let daily = 0, calendars = 0;
@@ -24,7 +24,7 @@ async function chartWithHistory(page: Page, standalone = false, intradayCount = 
     const dailyBars = url.searchParams.get('timeframe') === '1Day';
     if (dailyBars) daily++;
     const step = dailyBars ? day : 300_000;
-    const count = dailyBars ? url.pathname.includes('/QQQ/') ? 60 : 2200 : intradayCount;
+    const count = dailyBars ? url.pathname.includes('/QQQ/') ? 60 : dailyCount : intradayCount;
     const end = dailyBars ? Date.parse('2026-09-17T04:00:00Z') : Math.floor(broker.now / step) * step;
     const bars = Array.from({length: count}, (_, i) => {
       const k = i - count + 1;
@@ -172,6 +172,12 @@ test('project from a past candle, compare outcomes, repick a start and return to
   await expect(details).toContainText('21 of 21 daily steps observed');
   await expect(details).toContainText('Inside middle 50%');
   await expect(details).toContainText(/Mean absolute error[\d.]+ pp/);
+  const score = details.getByRole('region',{name:'Historical forecast performance'});
+  await expect(score).toContainText('21 daily steps');
+  const anchor = await details.locator('.projection-position span').innerText();
+  const date = Date.parse(anchor.split(' · ')[0].replace('From ', '') + ' UTC');
+  const previous = new Date(date - day).toLocaleDateString('en-US', {timeZone:'UTC', month:'short', day:'numeric', year:'numeric'});
+  await expect(score).toContainText('– ' + previous);
   await chart.screenshot({path:info.outputPath('projection-outcomes.png')});
   await details.getByRole('button',{name:'Previous start candle'}).click();
   await expect(legend).not.toHaveText(initial);
@@ -220,4 +226,55 @@ test('historical intraday projections align daily closes to existing candles and
   await expect(chart.getByRole('button',{name:'From latest'})).toHaveCount(0);
   expect(broker.errors).toEqual([]);
   expect(broker.writes).toEqual([]);
+});
+
+test('historical skill compares held-out forecasts to no change and updates with the horizon', async ({page},info) => {
+  const {broker, chart, toggle, horizon, requests} = await chartWithHistory(page, true);
+  await page.getByRole('button',{name:'1 chart',exact:true}).click();
+  await toggle.click();
+  const badge = chart.getByTitle('Historical skill versus no price change');
+  const results = chart.getByRole('region',{name:'Historical forecast performance'});
+  await expect(badge).toHaveText('Skill +6.4%');
+  await badge.click();
+  await expect(results).toContainText('97 forecasts · 21 daily steps');
+  await expect(results).toContainText('6.4% less error');
+  await expect(results).toContainText('2.86 pp');
+  await expect(results).toContainText('3.06 pp');
+  await expect(results).toContainText('64% · 62/97');
+  await expect(results).toContainText('40% · 39/97');
+  await expect(results).toContainText('completed daily closes');
+  await chart.screenshot({path:info.outputPath('skill-comparison.png')});
+  broker.tradePrice = 85;
+  await broker.advance(page,300_000);
+  await expect(chart.locator('.bar-count')).toHaveText('161 bars');
+  await expect(badge).toHaveText('Skill +6.4%');
+  await horizon.selectOption('5D');
+  await horizon.selectOption('6M');
+  await expect(badge).toHaveText('Skill -12.8%');
+  await expect(results).toContainText('13 forecasts · 126 daily steps · Small sample');
+  await expect(results).toContainText('12.8% more error');
+  await results.getByText('How skill is measured').click();
+  await expect(results).toContainText('non-overlapping periods');
+  await page.setViewportSize({width:390,height:844});
+  await expect(badge).toBeVisible();
+  await chart.screenshot({path:info.outputPath('skill-mobile.png')});
+  await expect.poll(() => results.evaluate(el => el.scrollWidth <= el.clientWidth)).toBe(true);
+  expect(requests()).toEqual({daily:1,calendars:1});
+  await chart.getByRole('button',{name:'Close projection details'}).click();
+  await chart.getByRole('button',{name:'Hide projection'}).click();
+  await expect(badge).toHaveCount(0);
+  expect(broker.errors).toEqual([]);
+  expect(broker.writes).toEqual([]);
+});
+
+test('a valid forecast with too few completed trials does not present a skill percentage', async ({page}) => {
+  const {chart, toggle, legend} = await chartWithHistory(page, false, 160, 220);
+  await toggle.click();
+  await expect(legend).toContainText('daily');
+  const badge = chart.getByTitle('Historical skill versus no price change');
+  await expect(badge).toHaveText('Skill —');
+  await badge.click();
+  const results = chart.getByRole('region',{name:'Historical forecast performance'});
+  await expect(results).toContainText('Need at least 5 completed forecasts');
+  await expect(results).toContainText('Skipped 2 periods without a forecast');
 });

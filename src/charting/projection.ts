@@ -151,7 +151,7 @@ export function projectPrices(bars: readonly Candle[], times: readonly number[])
 export const maxTrials = 100;
 export const minTrials = 5;
 
-interface ProjectionTrial {
+export interface ProjectionTrial {
   start: number;
   end: number;
   predicted: number;
