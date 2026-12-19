@@ -59,6 +59,8 @@ When you first open **History**, Paca imports fills from oldest to newest. It en
 
 Use **Pause import** and **Resume import** to stop and continue. If you close Paca or a request fails, the next visit to History resumes after the last saved fill. **Refresh history** uses the same [Alpaca activity cursor](https://docs.alpaca.markets/us/docs/account-activities) to check for newer fills while keeping saved results visible. It does not revisit corrections to older fills. A different browser or cleared site storage requires a fresh import.
 
+In **Ticker results**, set **Minimum trades** to 4 to hide symbols with only one to three trades. The filter counts open and closed trades together. **Show all** clears it. Charts, other tables, and exports always include the full imported history.
+
 A win is a fully closed trade with positive P/L before fees. Win rate includes breakeven trades in the denominator. The overall rate uses all closed trades. A gap means there were no closed trades that period. Realized P/L counts each partial exit on its own date. Win rate, average trade, and profit factor use the entire trade on its final exit date. Profit factor is gross gains divided by absolute gross losses and is unavailable without losing trades.
 
 Trade history combines partial fills and matches entries/exits FIFO. Complete imports reconstruct both long trades and short covers, including realized P/L before fees. Incomplete imports and unmatched fills remain explicit; incomplete imports retain the conservative matched-long-only reconstruction. JSON exports are available from history and performance.

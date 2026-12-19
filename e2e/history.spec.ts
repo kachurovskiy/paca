@@ -155,3 +155,54 @@ test('a completed empty History waits for the first matched exit', async ({ page
   await expect(page.getByText(/Win rate and realized results will appear/)).toBeVisible();
   await expect(page.getByRole('slider', { name: 'Inspect period' })).toHaveCount(0);
 });
+
+test('Minimum trades filters only ticker results and counts open and closed trades once', async ({ page }, info) => {
+  const broker = new BrokerFixture();
+  const symbols = ['AAPL', 'MSFT', 'AMD', 'SPY'];
+  for (let day = 0; day < symbols.length; day++) {
+    const date = '2026-03-0' + (day + 2);
+    for (const symbol of symbols.slice(day)) {
+      broker.activities.push(fill(symbol + day + 'entry', date, 'buy', 100, 1, symbol));
+      if (day < 3) broker.activities.push(fill(symbol + day + 'exit', date, 'sell', 102, 1, symbol, '15:00'));
+    }
+  }
+  await broker.install(page, true);
+  await broker.connected(page);
+  await page.getByRole('link', { name: 'history', exact: true }).click();
+  const panel = page.getByRole('region', { name: 'Ticker results', exact: true });
+  const minimum = panel.getByRole('spinbutton', { name: 'Minimum trades' });
+  const tickers = panel.locator('tbody strong');
+  const all = panel.getByRole('button', { name: 'Show all' });
+  await expect(tickers).toHaveText(['AMD', 'SPY', 'MSFT', 'AAPL']);
+  const totals = page.locator('.outcome-stats dd');
+  const original = await totals.allTextContents();
+  await minimum.fill('4');
+  await expect(tickers).toHaveText(['SPY']);
+  await expect(panel.getByRole('status')).toHaveText('1 of 4 tickers');
+  await expect(panel.locator('tbody td').nth(1)).toHaveText('4');
+  await expect(panel.locator('tbody td').nth(2)).toHaveText('3 / 1');
+  await expect(page.getByRole('region', { name: 'Trades table' }).locator('tbody tr')).toHaveCount(10);
+  await expect(totals).toHaveText(original);
+  await panel.screenshot({ path: info.outputPath('ticker-filter.png') });
+  await page.setViewportSize({ width: 390, height: 844 });
+  await panel.screenshot({ path: info.outputPath('ticker-filter-mobile.png') });
+  expect(await page.evaluate(() => document.documentElement.scrollWidth)).toBe(390);
+  await minimum.fill('5');
+  await expect(panel.getByText(/No tickers meet this minimum/)).toBeVisible();
+  await minimum.fill('3');
+  await expect(tickers).toHaveText(['AMD', 'SPY']);
+  await minimum.clear();
+  await expect(tickers).toHaveCount(4);
+  await minimum.fill('4');
+  expect(broker.requests.filter(url => url.pathname.endsWith('/activities/FILL'))).toHaveLength(1);
+
+  broker.activities.push(fill('fourth-entry', '2026-03-06', 'buy', 100, 1, 'AMD'));
+  await page.getByRole('button', { name: 'Refresh history' }).click();
+  await expect(tickers).toHaveText(['AMD', 'SPY']);
+  await expect(minimum).toHaveValue('4');
+  await all.click();
+  await expect(minimum).toHaveValue('');
+  await expect(tickers).toHaveCount(4);
+  expect(broker.errors).toEqual([]);
+  expect(broker.writes).toEqual([]);
+});

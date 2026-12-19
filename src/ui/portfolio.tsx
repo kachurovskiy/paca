@@ -1,5 +1,6 @@
 import { useEffect, useMemo, useState } from 'preact/hooks';
 import type { Session } from '../app/session';
+import type { TickerSummary } from '../portfolio/tickers';
 import type { HistoryTrade } from '../portfolio/trades';
 import type { Period } from '../core/types';
 import { download, money, number, useFeature } from './hooks';
@@ -66,7 +67,7 @@ function HistoryResults({ projection }: { projection: ReturnType<Session['portfo
     {(projection.complete || projection.summary.days.length > 0) && <HistoryInsights summary={projection.summary} />}
     <div class="history-grid"><TablePanel title="Monthly results"><table><thead><tr><th>Month</th><th class="numeric">Realized P/L</th><th class="numeric">Trades</th><th class="numeric">Win rate</th><th class="numeric">Profit factor</th></tr></thead><tbody>{projection.summary.months.map(month => <tr key={month.month}><td>{month.month}</td><td class="numeric"><Pnl value={month.realizedPl} /></td><td class="numeric">{month.closedTrades}</td><td class="numeric">{rate(month.winRate)}</td><td class="numeric">{ratio(month.profitFactor)}</td></tr>)}{!projection.summary.months.length && <EmptyRow columns={5}>No matched exits in this history.</EmptyRow>}</tbody></table></TablePanel>
     <TablePanel title="Daily results"><table><thead><tr><th>Date</th><th class="numeric">Realized P/L</th><th class="numeric">Exits</th></tr></thead><tbody>{projection.summary.days.map(day => <tr key={day.date}><td>{day.date}</td><td class="numeric"><Pnl value={day.realizedPl} /></td><td class="numeric">{day.exits}</td></tr>)}{!projection.summary.days.length && <EmptyRow columns={3}>Daily results appear after a matched exit.</EmptyRow>}</tbody></table></TablePanel>
-    <TablePanel title="Ticker results" className="full-width"><table><thead><tr><th>Symbol</th><th class="numeric">Closed / open</th><th class="numeric">Win rate</th><th class="numeric">Realized P/L</th><th class="numeric">Unrealized P/L</th><th class="numeric">Total P/L</th></tr></thead><tbody>{projection.tickers.map(ticker => <tr key={ticker.symbol}><td><strong>{ticker.symbol}</strong></td><td class="numeric">{ticker.closedTrades} / {ticker.openTrades}</td><td class="numeric">{rate(ticker.winRate)}</td><td class="numeric"><Pnl value={ticker.realizedPl} /></td><td class="numeric"><Pnl value={ticker.unrealizedPl} /></td><td class="numeric"><Pnl value={ticker.totalPl} /></td></tr>)}{!projection.tickers.length && <EmptyRow columns={6}>No ticker results to display.</EmptyRow>}</tbody></table></TablePanel>
+    <TickerResults tickers={projection.tickers} />
     <TablePanel title="Trades" className="full-width">
       <p>Entries for the same ticker and time, including partial fills of one order, form one trade. Exits match the oldest entries first (FIFO). Times are local.</p>
       <table><thead><tr><th>Opened</th><th>Last exit</th><th>Symbol</th><th>Status</th><th class="numeric">Quantity</th><th class="numeric">Avg. entry</th><th class="numeric">Avg. exit</th><th class="numeric">Realized P/L</th></tr></thead>
@@ -74,6 +75,44 @@ function HistoryResults({ projection }: { projection: ReturnType<Session['portfo
       </table>
     </TablePanel></div>
   </>;
+}
+
+function TickerResults({ tickers }: { tickers: readonly TickerSummary[] }) {
+  const [minimum, setMinimum] = useState('');
+  const threshold = Math.max(1, Math.ceil(Number(minimum)));
+  const visible = tickers.filter(ticker => ticker.trades >= threshold);
+  return <TablePanel title="Ticker results" className="full-width" tools={<>
+    <small role="status">{number(visible.length)} of {number(tickers.length)} tickers</small>
+    <div class="ticker-filter">
+      <label>Minimum trades
+        <input type="number" inputMode="numeric" min="1" step="1" placeholder="All" value={minimum}
+          onInput={event => setMinimum(event.currentTarget.value)}
+          onBlur={() => setMinimum(minimum ? String(threshold) : '')} />
+      </label>
+      <button type="button" disabled={!minimum} onClick={() => setMinimum('')}>Show all</button>
+    </div>
+  </>}>
+    <table>
+      <thead><tr>
+        <th>Symbol</th><th class="numeric">Trades</th><th class="numeric">Closed / open</th>
+        <th class="numeric">Win rate</th><th class="numeric">Realized P/L</th>
+        <th class="numeric">Unrealized P/L</th><th class="numeric">Total P/L</th>
+      </tr></thead>
+      <tbody>
+        {visible.map(ticker => <tr key={ticker.symbol}>
+          <td><strong>{ticker.symbol}</strong></td>
+          <td class="numeric">{number(ticker.trades)}</td>
+          <td class="numeric">{ticker.closedTrades} / {ticker.openTrades}</td>
+          <td class="numeric">{rate(ticker.winRate)}</td>
+          <td class="numeric"><Pnl value={ticker.realizedPl} /></td>
+          <td class="numeric"><Pnl value={ticker.unrealizedPl} /></td>
+          <td class="numeric"><Pnl value={ticker.totalPl} /></td>
+        </tr>)}
+        {!visible.length && <EmptyRow columns={7}>{tickers.length
+          ? 'No tickers meet this minimum. Lower it or show all.' : 'No ticker results to display.'}</EmptyRow>}
+      </tbody>
+    </table>
+  </TablePanel>;
 }
 
 const batch = 100;

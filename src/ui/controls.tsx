@@ -23,8 +23,11 @@ export function EmptyRow({ columns, children }: { columns: number; children: Com
   return <tr><td colSpan={columns} class="empty-state">{children}</td></tr>;
 }
 
-export function TablePanel({ title, children, className = '' }: { title: string; children: ComponentChildren; className?: string }) {
-  return <section class={`panel table-panel ${className}`} aria-label={title}><h2>{title}</h2>
+export function TablePanel({ title, children, className = '', tools }: {
+  title: string; children: ComponentChildren; className?: string; tools?: ComponentChildren;
+}) {
+  return <section class={`panel table-panel ${className}`} aria-label={title}>
+    {tools ? <div class="table-heading"><h2>{title}</h2>{tools}</div> : <h2>{title}</h2>}
     <div class="table-scroll" tabIndex={0} role="region" aria-label={`${title} table`}>{children}</div></section>;
 }
 
