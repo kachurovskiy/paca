@@ -57,7 +57,8 @@ test('projection extends only the chosen chart and is independent of candles, or
   await expect(toggle).toHaveAttribute('aria-pressed','false');
   expect(requests()).toEqual({daily:0,calendars:0});
   await toggle.click();
-  await expect(legend).toContainText('daily · 12 patterns');
+  await expect(horizon).toHaveValue('auto');
+  await expect(legend).toContainText(/daily · 6M · \d+ patterns/);
   await expect.poll(ink).toBe(true);
   await page.screenshot({path:info.outputPath('projection-grid.png')});
   await expect(page.locator('.projection-legend')).toHaveCount(1);
@@ -234,6 +235,8 @@ test('historical skill compares held-out forecasts to no change and updates with
   await toggle.click();
   const badge = chart.getByTitle('Historical skill versus no price change');
   const results = chart.getByRole('region',{name:'Historical forecast performance'});
+  await expect(badge).toHaveText('Skill -12.8%');
+  await horizon.selectOption('1M');
   await expect(badge).toHaveText('Skill +6.4%');
   await badge.click();
   await expect(results).toContainText('97 forecasts · 21 daily steps');
@@ -270,7 +273,7 @@ test('historical skill compares held-out forecasts to no change and updates with
 test('a valid forecast with too few completed trials does not present a skill percentage', async ({page}) => {
   const {chart, toggle, legend} = await chartWithHistory(page, false, 160, 220);
   await toggle.click();
-  await expect(legend).toContainText('daily');
+  await expect(legend).toContainText('daily · 1M');
   const badge = chart.getByTitle('Historical skill versus no price change');
   await expect(badge).toHaveText('Skill —');
   await badge.click();

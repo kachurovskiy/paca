@@ -8,6 +8,7 @@ describe('chart workspace',()=>{
     const saved = initialWorkspace(['SPY']);
     const restore = (projection: unknown) => readWorkspace({ get: () => ({ ...saved,
       charts: [{...saved.charts[0], projection}, saved.charts[1]] }) }, []).charts;
+    expect(restore('auto')[0].projection).toBe('auto');
     expect(restore('3M').map(c => c.projection)).toEqual(['3M', undefined, undefined, undefined, undefined, undefined]);
     for (const value of [undefined, 21, '1Y', 'constructor']) expect(restore(value)[0].projection).toBeUndefined();
   });

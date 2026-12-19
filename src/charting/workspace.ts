@@ -1,5 +1,5 @@
 import { validSymbol } from '../core/stock';
-import { horizons, type Horizon } from './projection';
+import { horizons, type HorizonSetting } from './projection';
 import { positionLevels, validPosition } from './position-drawing';
 import { DRAWING_TOOLS, positionTool, validPointCount, type DrawingTool } from './tools';
 export { DRAWING_TOOLS, type DrawingTool } from './tools';
@@ -91,7 +91,7 @@ export type ChartType = typeof CHART_TYPES[number];
 export type { ChartPoint } from './types';
 export interface Drawing { id: string; symbol: string; tool: DrawingTool; points: ChartPoint[]; color: string; text?: string }
 export interface PriceAlert { id: string; symbol: string; price: number; direction: 'crossing' | 'up' | 'down'; triggeredAt?: string; createdAt: string }
-export interface ChartConfig { id: string; projection?: Horizon; symbol: string; timeframe: Timeframe; type: ChartType; scale: 'normal' | 'log' | 'percent' | 'indexed'; inverted?: boolean; extended: boolean; indicators: IndicatorInstance[]; drawings: Drawing[]; compare: string }
+export interface ChartConfig { id: string; projection?: HorizonSetting; symbol: string; timeframe: Timeframe; type: ChartType; scale: 'normal' | 'log' | 'percent' | 'indexed'; inverted?: boolean; extended: boolean; indicators: IndicatorInstance[]; drawings: Drawing[]; compare: string }
 export interface Workspace { version: 1; riskPercent: number; count: number; active: string; syncDrawings: boolean; syncSymbol: boolean; syncTimeframe: boolean; syncCrosshair: boolean; syncViewRange: boolean; charts: ChartConfig[]; alerts: PriceAlert[]; splits: Record<string,{columns:number[];rows:number[]}> }
 export { validSymbol } from '../core/stock';
 export const newIndicator = (type: string): IndicatorInstance => ({ id: crypto.randomUUID(), type, params: defaultParams(type) });
@@ -125,7 +125,7 @@ export function readWorkspace(vault: Pick<Vault, 'get'>, symbols: string[]): Wor
       && (d.text === undefined || typeof d.text === 'string' && d.text.length <= 200)) : [];
     return { ...chart, symbol: validSymbol(s.symbol) ? s.symbol : chart.symbol,
       timeframe: INTERVALS.some(t => t.value === s.timeframe) ? s.timeframe as Timeframe : chart.timeframe,
-      projection: typeof s.projection === 'string' && Object.hasOwn(horizons, s.projection) ? s.projection as Horizon : undefined,
+      projection: typeof s.projection === 'string' && Object.hasOwn(horizons, s.projection) ? s.projection as HorizonSetting : undefined,
       type: CHART_TYPES.includes(s.type as ChartType) ? s.type as ChartType : chart.type,
       inverted: s.inverted === true, scale: ['normal','log','percent','indexed'].includes(String(s.scale)) ? s.scale as ChartConfig['scale'] : 'normal' as const,
       extended: s.extended !== false, compare: validSymbol(s.compare) ? s.compare : '', indicators, drawings };

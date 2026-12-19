@@ -4,7 +4,7 @@ import { tradingDate } from '../core/exchange-session';
 import { candles } from '../charting/data';
 import type { ChartConfig } from '../charting/workspace';
 import type { Candle } from '../charting/types';
-import { compareProjection, historyThroughCandle, projectionWindow, horizons, projectionSpec, projectionDates, projectPrices, requiredBars, type Horizon, type Projection } from '../charting/projection';
+import { forecast, historyThroughCandle, projectionWindow, horizons, projectionOptions, projectionDates, requiredBars, type HorizonSetting, type Projection } from '../charting/projection';
 import { money } from './hooks';
 import { Icon } from './icons';
 import { HistoricalSkill, skillLabel, skillTone, useProjectionSkill } from './projection-skill';
@@ -14,13 +14,13 @@ function horizonFor(chart: ChartConfig) {
   return chart.timeframe === '1Month' && chart.projection === '5D' ? '1M' : chart.projection;
 }
 
-export function ProjectionControl({chart, change}: {chart: ChartConfig; change: (horizon?: Horizon) => void}) {
+export function ProjectionControl({chart, change}: {chart: ChartConfig; change: (horizon?: HorizonSetting) => void}) {
   const horizon = horizonFor(chart);
   return <div class="projection-control">
     <button aria-label="Projection" title="Project historical price patterns" aria-pressed={!!horizon}
-      onClick={() => change(horizon ? undefined : '1M')}><Icon name="forecast" size={17}/><span>Projection</span></button>
+      onClick={() => change(horizon ? undefined : 'auto')}><Icon name="forecast" size={17}/><span>Projection</span></button>
     {horizon && <select aria-label="Projection horizon" value={horizon}
-      onChange={event => change(event.currentTarget.value as Horizon)}>
+      onChange={event => change(event.currentTarget.value as HorizonSetting)}>
       {Object.entries(horizons).filter(([id]) => id !== '5D' || chart.timeframe !== '1Month')
         .map(([id,label]) => <option value={id}>{label}</option>)}
     </select>}
@@ -32,7 +32,8 @@ interface State { projection?: Projection; history?: Candle[]; message?: string 
 
 export function useProjection(session: Session, config: ChartConfig, bars: Candle[], ready: boolean, replaying: boolean, anchor?: number): State {
   const horizon = horizonFor(config);
-  const {cadence, steps} = projectionSpec(config.timeframe, horizon ?? '1M');
+  const options = useMemo(() => projectionOptions(config.timeframe, horizon ?? 'auto'), [config.timeframe, horizon]);
+  const {cadence, steps} = options[0];
   const intraday = cadence === 'daily' && config.timeframe !== '1Day';
   const segment = useMemo(() => horizon && ready && !replaying
     ? projectionWindow(bars, anchor, steps, intraday) : undefined, [bars, anchor, steps, intraday, horizon, ready, replaying]);
@@ -66,14 +67,14 @@ export function useProjection(session: Session, config: ChartConfig, bars: Candl
     if (!segment) return {message:'Start candle unavailable'};
     if (key && inputs?.error) return {message:inputs.error};
     const history = intraday ? historyThroughCandle(inputs?.daily ?? [], segment.history[0]) : segment.history;
-    if (history.length < requiredBars(steps))
-      return {message:`Need ${requiredBars(steps)} ${cadence} bars · ${history.length} available`};
-    const times = [...segment.actual.map(b => b.time), ...future.times];
-    const result = projectPrices(history, times);
-    if (!result) return {message:'Too few separate patterns. Try a shorter horizon.'};
-    const comparison = anchor === undefined ? undefined : compareProjection(result.points, segment.actual);
-    return {history, projection:{...result, cadence, estimated:future.estimated, comparison}};
-  }, [horizon, replaying, ready, segment, anchor, future, key, inputs, intraday, bars.length, steps, cadence]);
+    const minimum = requiredBars(options.at(-1)!.steps);
+    if (history.length < minimum)
+      return {message:`Need ${minimum} ${cadence} bars · ${history.length} available`};
+    const projection = forecast(history, options, anchor === undefined ? undefined : segment.actual,
+      count => ({times: future.times.slice(0, count), estimated: future.estimated}));
+    if (!projection) return {message:horizon === 'auto' ? 'Too few separate patterns for any horizon.' : 'Too few separate patterns. Try a shorter horizon.'};
+    return {history, projection};
+  }, [horizon, replaying, ready, segment, anchor, future, key, inputs, intraday, bars.length, options, cadence]);
 }
 
 const dateLabel = new Intl.DateTimeFormat('en-US', {timeZone:'America/New_York', month:'short', day:'numeric', year:'numeric'});
@@ -105,7 +106,7 @@ export function ProjectionLegend({state, remove, anchor, intraday, picking, pick
   const label = p && end ? comparison
     ? `${n}/${p.points.length - 1} steps · Median ${projectedPrice(p, observed ? p.points[n].median : end.median)}` +
       (observed ? ` · Actual ${projectedPrice(p, observed.close)}` : ' · Awaiting closes')
-    : `${p.cadence} · ${p.samples.length} patterns · ${projectedPrice(p, end.median)}` : message;
+    : `${p.cadence} · ${p.horizon} · ${p.samples.length} patterns · ${projectedPrice(p, end.median)}` : message;
   return <div class="projection-legend">
     {picking ? <span role="status">Select a past candle</span> :
       <button type="button" class="projection-summary" aria-expanded={panel === 'summary'} onClick={() => setPanel(panel === 'summary' ? undefined : 'summary')}

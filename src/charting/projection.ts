@@ -3,8 +3,9 @@ import type { Timeframe } from '../core/types';
 import { calendarTimeToUtc, nextDate, tradingDate } from '../core/exchange-session';
 import type { Candle } from './types';
 
-export const horizons = { '5D': '5 days', '1M': '1 month', '3M': '3 months', '6M': '6 months' };
-export type Horizon = keyof typeof horizons;
+export const horizons = { auto: 'Auto (max)', '5D': '5 days', '1M': '1 month', '3M': '3 months', '6M': '6 months' };
+export type HorizonSetting = keyof typeof horizons;
+export type Horizon = Exclude<HorizonSetting, 'auto'>;
 export type Cadence = 'daily' | 'weekly' | 'monthly';
 export function projectionSpec(timeframe: Timeframe, horizon: Horizon) {
   const cadence: Cadence = timeframe === '1Month' ? 'monthly' : timeframe === '1Week' ? 'weekly' : 'daily';
@@ -14,6 +15,12 @@ export function projectionSpec(timeframe: Timeframe, horizon: Horizon) {
     monthly: { '5D': 1, '1M': 1, '3M': 3, '6M': 6 },
   }[cadence][horizon];
   return { cadence, steps };
+}
+
+export function projectionOptions(timeframe: Timeframe, setting: HorizonSetting) {
+  const choices: Horizon[] = setting === 'auto' ? ['6M', '3M', '1M', '5D'] : [setting];
+  return choices.filter(id => id !== '5D' || timeframe !== '1Month')
+    .map(horizon => ({horizon, ...projectionSpec(timeframe, horizon)}));
 }
 
 export function projectionDates(date: string, cadence: Cadence, steps: number, sessions: readonly string[]) {
@@ -42,6 +49,8 @@ export const requiredBars = (steps: number) => moves + 1 + minimumSample * (move
 export interface ProjectedPrice { low: number; median: number; high: number }
 export interface ProjectionPoint extends ProjectedPrice { time: number }
 export interface Projection {
+  horizon: Horizon;
+  steps: number;
   anchor: number;
   cadence: Cadence;
   estimated: boolean;
@@ -135,7 +144,10 @@ function percentile(sorted: number[], fraction: number) {
 
 /** Rebase the realized returns after each selected pattern to the latest real close. */
 export function projectPrices(bars: readonly Candle[], times: readonly number[]) {
-  const ends = patternEnds(bars, times.length);
+  return pricesFromPatterns(bars, times, patternEnds(bars, times.length));
+}
+
+function pricesFromPatterns(bars: readonly Candle[], times: readonly number[], ends: number[]) {
   if (ends.length < minimumSample) return null;
   const last = bars.at(-1)!;
   const points: ProjectionPoint[] = [{ time: last.time, low: last.close, median: last.close, high: last.close }];
@@ -146,6 +158,24 @@ export function projectPrices(bars: readonly Candle[], times: readonly number[])
     points.push({ time, low: percentile(values, .25), median: percentile(values, .5), high: percentile(values, .75) });
   }
   return { points, anchor: last.time, samples: ends.map(end => bars[end].time) };
+}
+
+/** Choose the horizon from training data alone. Past overlays stop at the last observed close. */
+export function forecast(history: Candle[], options: ReturnType<typeof projectionOptions>, actual?: Candle[],
+  extend?: (remaining: number) => ReturnType<typeof projectionDates>): Projection | undefined {
+  for (const option of options) {
+    const ends = patternEnds(history, option.steps);
+    if (ends.length < minimumSample) continue;
+    const observed = actual?.slice(0, option.steps);
+    const remaining = option.steps - (observed?.length ?? 0);
+    const future = remaining ? extend?.(remaining) : undefined;
+    const times = [...(observed ?? []).map(b => b.time), ...(future?.times ?? [])];
+    if (!times.length) return;
+    const result = pricesFromPatterns(history, times, ends);
+    if (result) return {...result, ...option, estimated: future?.estimated ?? false,
+      comparison: observed && compareProjection(result.points, observed)};
+  }
+  return undefined;
 }
 
 export const maxTrials = 100;
