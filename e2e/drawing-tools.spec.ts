@@ -48,6 +48,29 @@ test('drawing gestures create selectable, undoable objects and the eraser uses t
   expect(broker.errors).toEqual([]);
 });
 
+test('Ctrl+Z immediately after deletion restores exactly one drawing before the next paint',async({page})=>{
+  const {broker,x,y,tool}=await setup(page);
+  await tool.selectOption('Horizontal');
+  await page.mouse.click(x(.3),y(.35));
+  const list=page.locator('.object-list'),price=list.locator('small');
+  const initial=await price.innerText();
+  // Deliver the shortcut as soon as the deletion is visible, before a passive effect can run.
+  await list.evaluate(element=>{
+    const observer=new MutationObserver(()=>{
+      if(element.querySelector('small'))return;
+      observer.disconnect();
+      window.dispatchEvent(new KeyboardEvent('keydown',{key:'z',ctrlKey:true,cancelable:true}));
+    });
+    observer.observe(element,{childList:true});
+  });
+  await list.getByRole('button',{name:'Delete Horizontal drawing'}).click();
+  await expect(page.getByRole('button',{name:'Redo drawing'})).toBeEnabled();
+  await expect(price).toHaveText(initial);
+  await page.keyboard.press('Control+Shift+z');
+  await expect(price).toHaveCount(0);
+  expect(broker.errors).toEqual([]);
+});
+
 test('each drawing instrument completes its gesture and renders in the chart',async({page})=>{
   test.setTimeout(120_000);
   const {broker,x,y,tool}=await setup(page);

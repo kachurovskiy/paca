@@ -32,7 +32,8 @@ export function TerminalView({session,vault,symbols,changeWatchlist}:{session:Se
   const [activeBars, setActiveBars] = useState<readonly Candle[] | null>(null);
   const tickerInput=useRef<HTMLInputElement>(null);
   const history=useRef(new DrawingHistory()).current;
-  useEffect(()=>{const shortcut=(event:KeyboardEvent)=>{
+  // Bind shortcuts during the commit so undo sees the same drawings as the object tree.
+  useLayoutEffect(()=>{const shortcut=(event:KeyboardEvent)=>{
     if(event.defaultPrevented||event.isComposing||document.querySelector('[role=dialog],[role=alertdialog],[role=menu],dialog[open]'))return;
     if((event.ctrlKey||event.metaKey)&&!event.altKey&&['z','y'].includes(event.key.toLowerCase())){
       if(event.target instanceof HTMLElement&&event.target.closest('input,textarea,[contenteditable]'))return;
