@@ -1,0 +1,190 @@
+import type { IChartApi, ISeriesApi, Logical, SeriesType } from 'lightweight-charts';
+import type { Candle } from '../charting/types';
+import type { ChartConfig, ChartPoint, Drawing, DrawingTool } from '../charting/workspace';
+import { cursorTool, freehand, pathTool, pointsNeeded, textTool } from '../charting/tools';
+import { indexAtTime, timeAtIndex } from '../charting/view-range';
+import type { DrawingLayer } from '../charting/primitives';
+import { zoomTime } from './chart-menu';
+
+interface InputState {
+  config: ChartConfig;
+  tool: DrawingTool;
+  active: boolean;
+  magnet: boolean;
+  locked: boolean;
+  hidden: boolean;
+  activate: () => void;
+  done: () => void;
+  change: (patch: Partial<ChartConfig>) => void;
+}
+interface DrawingInput {
+  element: HTMLElement;
+  chart: IChartApi;
+  main: ISeriesApi<SeriesType>;
+  layer: DrawingLayer;
+  state: () => InputState;
+  bars: () => Candle[];
+  times: () => number[];
+  interval: () => number;
+  lead: () => void;
+  select: (id?: string) => void;
+  annotate: (drawing: Drawing) => void;
+}
+
+export function attachDrawingInput({element, chart, main, layer, state, bars, times, interval, lead, select, annotate}:DrawingInput) {
+  const scale=chart.timeScale();
+  const coordinates=(event:PointerEvent)=>{
+    const rect=element.getBoundingClientRect();
+    return {x:event.clientX-rect.left-chart.priceScale('left').width(),y:event.clientY-rect.top};
+  };
+  const logical=(x:number)=>{
+    const i=scale.coordinateToLogical(x);
+    if(i===null)return NaN;
+    const px=scale.logicalToCoordinate(i),next=scale.logicalToCoordinate((i+1) as Logical);
+    return px===null||next===null||next===px?i:i+(x-px)/(next-px);
+  };
+  const pointAt=(x:number,y:number):ChartPoint|undefined=>{
+    const data=bars(), ts=times(), price=main.coordinateToPrice(y), position=logical(x);
+    if(!data.length||!ts.length||price===null||price<=0||!Number.isFinite(position))return;
+    const {tool,magnet}=state();
+    const time=timeAtIndex(freehand(tool)&&!magnet?position:Math.round(position),ts,interval());
+    if(!magnet)return {time,price};
+    let lo=0, hi=data.length-1;
+    while(lo<hi){const mid=(lo+hi)>>1;if(data[mid].time<time)lo=mid+1;else hi=mid;}
+    const bar=lo&&time-data[lo-1].time<data[lo].time-time?data[lo-1]:data[lo];
+    const value=[bar.open,bar.high,bar.low,bar.close].sort((a,b)=>Math.abs(a-price)-Math.abs(b-price))[0];
+    return {time:bar.time,price:value};
+  };
+
+  let points:ChartPoint[]=[];
+  let drag:{drawing:Drawing;point:number;origin:ChartPoint;preview?:Drawing}|undefined;
+  let zoom:{x:number;y:number;box:HTMLElement}|undefined;
+  let pointer:number|undefined;
+  const cancel=()=>{
+    if(pointer!==undefined&&element.hasPointerCapture(pointer))element.releasePointerCapture(pointer);
+    pointer=undefined;zoom?.box.remove();zoom=undefined;drag=undefined;points=[];layer.preview();
+  };
+  const make=(points:ChartPoint[]):Drawing=>({
+    id:'preview',symbol:state().config.symbol,tool:state().tool,points,color:'#e7b763'
+  });
+  const finish=()=>{
+    const s=state(),drawing={...make(points),id:crypto.randomUUID()};
+    cancel();
+    if(textTool(drawing.tool)){annotate(drawing);return;}
+    s.change({drawings:[...s.config.drawings,drawing]});
+    s.done();
+  };
+  const preview=(point:ChartPoint)=>{
+    const next=[...points,point];
+    // Until the last anchor is available, show the connected vertices as a guide.
+    layer.preview(next.length>=pointsNeeded(state().tool)?make(next):{...make(next),tool:'Trend line'});
+  };
+  const consume=(event:PointerEvent)=>{
+    event.stopImmediatePropagation();event.preventDefault();
+  };
+  const capture=(event:PointerEvent)=>{
+    pointer=event.pointerId;element.setPointerCapture(pointer);
+  };
+  const down=(event:PointerEvent)=>{
+    if(event.button!==0||!event.isPrimary)return;
+    lead();
+    const {x,y}=coordinates(event),size=chart.paneSize(0);
+    if(x<0||x>size.width||y<0||y>size.height)return;
+    const s=state(),{tool,config}=s;
+    const hit=!s.hidden&&!s.locked&&(cursorTool(tool)||tool==='Eraser')?layer.hit(x,y):undefined;
+    select(hit?.drawing.id);
+    if(cursorTool(tool)&&!hit)return;
+    consume(event);s.activate();element.focus({preventScroll:true});
+    if(tool==='Zoom out'){zoomTime(chart,1.5);s.done();return;}
+    if(tool==='Zoom in'){
+      const box=document.createElement('div');box.className='zoom-selection';
+      element.appendChild(box);zoom={x,y,box};capture(event);return;
+    }
+    if(tool==='Eraser'){
+      if(hit){s.change({drawings:config.drawings.filter(d=>d.id!==hit.drawing.id)});select();s.done();}
+      return;
+    }
+    const point=pointAt(x,y);if(!point)return;
+    if(hit){drag={...hit,origin:point};capture(event);return;}
+    if(freehand(tool)){points=[point];capture(event);return;}
+    const last=points.at(-1);
+    if(pathTool(tool)&&last&&last.time===point.time&&Math.abs(last.price-point.price)<1e-8){
+      if(points.length>=2)finish();
+      return;
+    }
+    points.push(point);
+    if(!pathTool(tool)&&points.length===pointsNeeded(tool))finish();
+    else preview(point);
+  };
+  const move=(event:PointerEvent)=>{
+    if(pointer!==undefined&&pointer!==event.pointerId)return;
+    if(!drag&&!zoom&&!points.length)return;
+    const {x,y}=coordinates(event);
+    if(zoom){
+      const size=chart.paneSize(0),toX=Math.max(0,Math.min(x,size.width)),toY=Math.max(0,Math.min(y,size.height));
+      Object.assign(zoom.box.style,{left:Math.min(zoom.x,toX)+chart.priceScale('left').width()+'px',top:Math.min(zoom.y,toY)+'px',
+        width:Math.abs(zoom.x-toX)+'px',height:Math.abs(zoom.y-toY)+'px'});
+      consume(event);return;
+    }
+    const point=pointAt(x,y);if(!point)return;
+    if(drag){
+      const {origin,drawing,point:index}=drag,ts=times(),step=interval();
+      const shift=indexAtTime(point.time,ts,step)-indexAtTime(origin.time,ts,step);
+      const next=drawing.points.map((p,i)=>index>=0?(i===index?point:p):{
+        price:p.price+point.price-origin.price,time:timeAtIndex(indexAtTime(p.time,ts,step)+shift,ts,step)
+      });
+      if(next.some(p=>p.price<=0))return;
+      layer.preview(drag.preview={...drawing,points:next});consume(event);
+    }else if(freehand(state().tool)){
+      points.push(point);layer.preview(make(points));consume(event);
+    }else preview(point);
+  };
+  const up=(event:PointerEvent)=>{
+    if(pointer!==event.pointerId)return;
+    consume(event);
+    if(event.type!=='pointerup'){cancel();return;}
+    const s=state();
+    if(zoom){
+      const {x,y}=coordinates(event);
+      if(Math.abs(x-zoom.x)<5)zoomTime(chart,.65);
+      else {
+        const a=logical(zoom.x),b=logical(x);
+        if(Number.isFinite(a+b)&&a!==b)scale.setVisibleLogicalRange({from:Math.min(a,b),to:Math.max(a,b)});
+        const p=main.coordinateToPrice(zoom.y),q=main.coordinateToPrice(y);
+        if(p!==null&&q!==null&&p!==q&&Math.abs(y-zoom.y)>8&&s.config.scale==='normal')
+          main.priceScale().setVisibleRange({from:Math.min(p,q),to:Math.max(p,q)});
+      }
+      s.done();
+    }else if(drag?.preview){
+      const {drawing,preview}=drag;
+      s.change({drawings:s.config.drawings.map(d=>d===drawing?preview:d)});
+    }else if(freehand(s.tool)&&points.length>=2){finish();return;}
+    cancel();
+  };
+  const key=(event:KeyboardEvent)=>{
+    if(!state().active||event.defaultPrevented||event.isComposing||document.querySelector('[role=dialog],[role=menu]'))return;
+    if(event.target instanceof HTMLElement&&event.target.closest('input,textarea,select,[contenteditable]'))return;
+    if(event.key==='Escape'){cancel();select();}
+    if(event.key==='Enter'&&pathTool(state().tool)&&points.length>=2){event.preventDefault();finish();}
+    if((event.ctrlKey||event.metaKey)&&event.key.toLowerCase()==='z'&&(points.length||drag||zoom)){
+      event.preventDefault();
+      if(points.length>1&&!freehand(state().tool)){points.pop();preview(points.at(-1)!);}
+      else cancel();
+    }
+  };
+  window.addEventListener('keydown',key,true);
+  element.addEventListener('pointerdown',down,true);
+  element.addEventListener('pointermove',move,true);
+  element.addEventListener('pointerup',up,true);
+  element.addEventListener('pointercancel',up,true);
+  element.addEventListener('wheel',lead,{capture:true,passive:true});
+  return {cancel,detach:()=>{
+    cancel();
+    window.removeEventListener('keydown',key,true);
+    element.removeEventListener('pointerdown',down,true);
+    element.removeEventListener('pointermove',move,true);
+    element.removeEventListener('pointerup',up,true);
+    element.removeEventListener('pointercancel',up,true);
+    element.removeEventListener('wheel',lead,true);
+  }};
+}

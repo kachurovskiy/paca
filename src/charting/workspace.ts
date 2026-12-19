@@ -1,3 +1,5 @@
+import { DRAWING_TOOLS, validPointCount, type DrawingTool } from './tools';
+export { DRAWING_TOOLS, type DrawingTool } from './tools';
 import type { Vault } from '../core/vault';
 import type { Timeframe } from '../core/types';
 import { defaultParams, INDICATORS } from './indicators';
@@ -82,8 +84,6 @@ export const INTERVALS: { value: Timeframe; label: string; seconds: number }[] =
 ];
 export const CHART_TYPES = ['Candles', 'Hollow candles', 'Heikin Ashi', 'Bars', 'Line', 'Line with markers', 'Step line', 'Area', 'Baseline', 'Columns'] as const;
 export type ChartType = typeof CHART_TYPES[number];
-export const DRAWING_TOOLS = ['Cursor', 'Horizontal', 'Vertical', 'Trend line', 'Ray', 'Rectangle', 'Fibonacci', 'Measure', 'Long position', 'Short position', 'Anchored VWAP', 'Text'] as const;
-export type DrawingTool = typeof DRAWING_TOOLS[number];
 export interface ChartPoint { time: number; price: number }
 export interface Drawing { id: string; symbol: string; tool: DrawingTool; points: ChartPoint[]; color: string; text?: string }
 export interface PriceAlert { id: string; symbol: string; price: number; direction: 'crossing' | 'up' | 'down'; triggeredAt?: string; createdAt: string }
@@ -115,7 +115,7 @@ export function readWorkspace(vault: Pick<Vault, 'get'>, symbols: string[]): Wor
       indicators.push({ id: typeof item.id === 'string' ? item.id : crypto.randomUUID(), type: item.type, params: params as ParameterValues, hidden: item.hidden === true, colors });
     }
     const drawings: Drawing[] = Array.isArray(s.drawings) ? s.drawings.filter((d): d is Drawing => record(d) && typeof d.id === 'string' && typeof d.symbol === 'string' && validSymbol(d.symbol)
-      && DRAWING_TOOLS.includes(d.tool as DrawingTool) && Array.isArray(d.points) && d.points.length > 0 && d.points.length <= 2 && d.points.every(point) && typeof d.color === 'string' && /^#[0-9a-f]{6}$/i.test(d.color)
+      && DRAWING_TOOLS.includes(d.tool as DrawingTool) && Array.isArray(d.points) && validPointCount(d.tool as DrawingTool,d.points.length) && d.points.every(point) && typeof d.color === 'string' && /^#[0-9a-f]{6}$/i.test(d.color)
       && (d.text === undefined || typeof d.text === 'string' && d.text.length <= 200)) : [];
     return { ...chart, symbol: typeof s.symbol === 'string' && validSymbol(s.symbol) ? s.symbol : chart.symbol,
       timeframe: INTERVALS.some(t => t.value === s.timeframe) ? s.timeframe as Timeframe : chart.timeframe,

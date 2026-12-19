@@ -4,6 +4,7 @@ import type { Vault } from '../core/vault';
 import type { Position } from '../core/types';
 import { isWorkingOrder } from '../core/orders';
 import { CHART_TYPES, DRAWING_TOOLS, INTERVALS, crossed, readWorkspace, validSymbol, type ChartConfig, type DrawingTool, type PriceAlert } from '../charting/workspace';
+import { toolHint } from '../charting/tools';
 import { DrawingHistory } from '../charting/drawing-history';
 import { ChartLink, ChartPane } from './chart-pane';
 import { ChartGrid } from './chart-grid';
@@ -15,7 +16,7 @@ import { Pnl, EmptyRow } from './controls';
 import { Icon, type IconName } from './icons';
 import { Watchlist } from './watchlist';
 
-const toolIcons:Record<DrawingTool,IconName>={'Cursor':'cursor','Horizontal':'horizontal','Vertical':'vertical','Trend line':'trend','Ray':'ray','Rectangle':'rectangle','Fibonacci':'fibonacci','Measure':'measure','Long position':'long','Short position':'short','Anchored VWAP':'wave','Text':'text'};
+const toolIcons:Partial<Record<DrawingTool,IconName>>={'Cursor':'cursor','Horizontal':'horizontal','Vertical':'vertical','Trend line':'trend','Ray':'ray','Rectangle':'rectangle','Fibonacci':'fibonacci','Measure':'measure','Long position':'long','Short position':'short','Anchored VWAP':'wave','Text':'text'};
 
 export function TerminalView({session,vault,symbols,changeWatchlist}:{session:Session;vault:Vault;symbols:string[];changeWatchlist:(symbols:string[])=>void}){
   const market=useFeature(session.market),portfolio=useFeature(session.portfolio),trading=useFeature(session.trading);
@@ -82,7 +83,7 @@ export function TerminalView({session,vault,symbols,changeWatchlist}:{session:Se
       <button class="icon-button" aria-label="Focus charts" aria-pressed={!sidebar&&!dock} title="Focus charts" onClick={()=>{const focus=sidebar||dock;setSidebar(!focus);setDock(!focus);}}><Icon name={!sidebar&&!dock?"collapse":"expand"}/></button>
     </div>
     <div class="drawing-rail" role="toolbar" aria-label="Chart annotations">
-      {DRAWING_TOOLS.map(t=><button key={t} class="icon-button" aria-label={`${t} tool`} title={`${t}${t==='Cursor'?' (Esc)':''}`} aria-pressed={tool===t} onClick={()=>setTool(t)}><Icon name={toolIcons[t]} size={21}/></button>)}
+      {(Object.keys(toolIcons) as DrawingTool[]).map(t=><button key={t} class="icon-button" aria-label={`${t} tool`} title={`${t}${t==='Cursor'?' (Esc)':''}`} aria-pressed={tool===t} onClick={()=>setTool(t)}><Icon name={toolIcons[t]??'trend'} size={21}/></button>)}
       <span class="rail-divider"/>
       <button class="icon-button" aria-label="Magnet" aria-pressed={magnet} title="Snap drawings to OHLC" onClick={()=>setMagnet(!magnet)}><Icon name="magnet" size={21}/></button>
       <button class="icon-button" aria-label="Undo drawing" title="Undo drawing (Ctrl+Z)" disabled={!history.can(active,'undo')} onClick={()=>step('undo')}><Icon name="undo" size={20}/></button>
@@ -91,21 +92,21 @@ export function TerminalView({session,vault,symbols,changeWatchlist}:{session:Se
       <button class="icon-button" aria-label="Object tree" aria-pressed={objects&&sidebar} title="Drawings and studies" onClick={()=>{setObjects(!objects);setSidebar(true);}}><Icon name="layers" size={21}/></button>
     </div>
     <div class="drawing-toolbar"><select aria-label="Drawing tool" value={tool} onChange={e=>setTool(e.currentTarget.value as DrawingTool)}>{DRAWING_TOOLS.map(t=><option>{t}</option>)}</select>
-      <span class="drawing-hint">{tool==='Cursor'?'Scroll to zoom · drag to pan':['Horizontal','Vertical','Text','Anchored VWAP'].includes(tool)?'Click a point on the chart':'Click two points on the chart'}</span>
+      <span class="drawing-hint">{toolHint(tool)}</span>
       <div class="toolbar-spacer"/>
       <form class="compare-form" onSubmit={e=>{e.preventDefault();const value=compare.trim().toUpperCase();if(!value||validSymbol(value))update(active.id,{compare:value});else setNotice('Enter a valid comparison symbol.');}}><input aria-label="Compare symbol" placeholder="Compare symbol" value={compare} onInput={e=>setCompare(e.currentTarget.value)}/><button>Compare</button>{active.compare&&<button type="button" aria-label="Remove comparison" onClick={()=>update(active.id,{compare:''})}><Icon name="close" size={14}/></button>}</form>
       <label class="checkbox"><input type="checkbox" checked={active.extended} onChange={e=>update(active.id,{extended:e.currentTarget.checked})}/>Ext</label>
       <select aria-label="Price scale" value={active.scale} onChange={e=>update(active.id,{scale:e.currentTarget.value as ChartConfig['scale']})}><option value="normal">Linear</option><option value="log">Log</option><option value="percent">Percent</option><option value="indexed">Indexed to 100</option></select>
     </div>
     <ChartGrid count={maximized?1:workspace.count} split={maximized?undefined:workspace.splits[String(workspace.count)]} change={split=>setWorkspace(w=>({...w,splits:{...w.splits,[w.count]:split}}))}>
-      {visible.filter(c=>!maximized||c.id===maximized).map(c=><ChartPane key={c.id} session={session} config={c} active={active.id===c.id} maximized={maximized===c.id} tool={tool} magnet={magnet} link={link.current} syncCrosshair={workspace.syncCrosshair}
+      {visible.filter(c=>!maximized||c.id===maximized).map(c=><ChartPane key={c.id} session={session} config={c} active={active.id===c.id} maximized={maximized===c.id} tool={tool} done={()=>setTool('Cursor')} magnet={magnet} link={link.current} syncCrosshair={workspace.syncCrosshair}
         notice={setNotice} alert={price=>{setAlertPrice(String(price));setAlertDialog(true);}}
         activate={()=>setWorkspace(w=>w.active===c.id?w:{...w,active:c.id})} maximize={()=>{setWorkspace(w=>({...w,active:c.id}));setMaximized(maximized?undefined:c.id);}}
         change={patch=>update(c.id,patch)} indicators={()=>{setDialog(c.id);setWorkspace(w=>({...w,active:c.id}));}} replayChanged={replaying=>setReplays(r=>({...r,[c.id]:replaying}))}/>) }
     </ChartGrid>
     {sidebar&&<aside class="workspace-sidebar">
       {objects?<section class="object-tree"><div class="section-heading"><h2>Object tree</h2><button class="icon-button" aria-label="Back to watchlist" onClick={()=>setObjects(false)}><Icon name="close"/></button></div><div class="object-tree-symbol">{active.symbol}<span>{active.drawings.filter(d=>d.symbol===active.symbol).length} drawings · {active.indicators.length} studies</span></div>
-        <div class="object-list">{active.drawings.filter(d=>d.symbol===active.symbol).map(d=><div key={d.id}><Icon name={toolIcons[d.tool]}/><span>{d.text||d.tool}<small>{money(d.points[0]?.price)}</small></span><button class="icon-button" aria-label={`Delete ${d.tool} drawing`} onClick={()=>update(active.id,{drawings:active.drawings.filter(v=>v.id!==d.id)})}><Icon name="trash" size={15}/></button></div>)}
+        <div class="object-list">{active.drawings.filter(d=>d.symbol===active.symbol).map(d=><div key={d.id}><Icon name={toolIcons[d.tool]??'trend'}/><span>{d.text||d.tool}<small>{money(d.points[0]?.price)}</small></span><button class="icon-button" aria-label={`Delete ${d.tool} drawing`} onClick={()=>update(active.id,{drawings:active.drawings.filter(v=>v.id!==d.id)})}><Icon name="trash" size={15}/></button></div>)}
         {!active.drawings.some(d=>d.symbol===active.symbol)&&<p class="watchlist-empty">Choose a drawing tool on the left, then click the chart.</p>}</div>
         <button class="manage-studies" onClick={()=>setDialog(active.id)}><Icon name="indicators"/>Manage {active.indicators.length} studies</button>
       </section>:<Watchlist symbols={symbols} quotes={market.quotes} selected={active.symbol} choose={choose} change={changeWatchlist} notice={setNotice}/>}
