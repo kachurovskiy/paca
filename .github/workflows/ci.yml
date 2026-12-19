@@ -50,4 +50,4 @@ jobs:
         run: npx playwright install --with-deps chromium
 
       - name: Run mocked browser tests
-        run: npm run test:e2e
+        run: npm run test:e2e -- --reporter=list,github
