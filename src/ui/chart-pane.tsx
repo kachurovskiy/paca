@@ -3,7 +3,8 @@ import { createChart, CandlestickSeries, BarSeries, LineSeries, AreaSeries, Base
   type IChartApi, type ISeriesApi, type SeriesType, type UTCTimestamp, type Time, type IPriceLine } from 'lightweight-charts';
 import type { Session } from '../app/session';
 import { isWorkingOrder } from '../core/orders';
-import { candles, liveCandle, regularCandle, exchangeCalendarBars } from '../charting/data';
+import { regularCandle, exchangeCalendarBars } from '../charting/data';
+import { useChartHistory } from './chart-history';
 import { INDICATORS, UP as up, DOWN as down, heikinAshi, indicatorLabel, plotColor } from '../charting/indicators';
 import type { Candle, IndicatorInstance } from '../charting/types';
 import { drawingColor } from '../charting/drawing-colors';
@@ -53,24 +54,22 @@ export function ChartPane({ session, config, active, maximized, tool, magnet, li
   change: (patch: Partial<ChartConfig>) => void; activate: () => void; maximize: () => void; indicators: () => void; replayChanged: (replaying: boolean) => void;
 }) {
   const market=useFeature(session.market), portfolio=useFeature(session.portfolio);
-  const quote=market.quotes[config.symbol],comparisonQuote=market.quotes[config.compare];
   const host=useRef<HTMLDivElement>(null), runtime=useRef<ChartRuntime>(), current=useRef({config,tool,magnet,change,active,syncCrosshair,activate,done,hidden,locked});
   current.current={config,tool,magnet,change,active,syncCrosshair,activate,done,hidden,locked};
   const dataRef=useRef<Candle[]>([]),input=useRef<ReturnType<typeof attachDrawingInput>>();
   const times=useRef<number[]>([]), observed=useRef<number[]>([]);
   const [hoverTime,setHoverTime]=useState<number>();
-  const loadOlder=useRef<()=>Promise<void>>(),loadOlderComparison=useRef<()=>Promise<void>>();
-  const [loadingOlder,setLoadingOlder]=useState(false),[moreHistory,setMoreHistory]=useState(true);
-  const historyVersion = market.historyVersion[config.symbol] ?? 0;
-  const source = `${config.symbol}/${config.timeframe}/${market.feed}/${historyVersion}`;
-  const loadedSource = useRef<string>();
-  const [history,setHistory]=useState<Candle[]>([]), [comparison,setComparison]=useState<Candle[]>([]), [error,setError]=useState(''), [loading,setLoading]=useState(true);
+  const compared = useChartHistory(session.market, market, config.compare, config.timeframe);
+  const primary = useChartHistory(session.market, market, config.symbol, config.timeframe, compared.loadOlder);
+  const {history, loading, loadingOlder, moreHistory, loadOlder, source, ready} = primary;
+  const comparison = compared.history;
+  const error = primary.error || (compared.error && `Compare ${config.compare}: ${compared.error}`);
   const [hover,setHover]=useState<Candle>(), [replay,setReplay]=useState<number | null>(null), [playing,setPlaying]=useState(false), [speed,setSpeed]=useState(2), [now,setNow]=useState(Date.now());
   const [menu,setMenu]=useState<MenuSpec>();
   useLayoutEffect(()=>setMenu(undefined),[config.symbol,config.type,config.timeframe]);
   const [selected,setSelected]=useState<string>(), [note,setNote]=useState(''), [anchor,setAnchor]=useState<Drawing>();
   useEffect(()=>{ const timer=setInterval(()=>setNow(Date.now()),1000); return()=>clearInterval(timer); },[]);
-  useLayoutEffect(()=>{ setReplay(null); setPlaying(false); replayChanged(false); setSelected(undefined); setHover(undefined); setHoverTime(undefined); },[config.symbol,config.timeframe,historyVersion]);
+  useLayoutEffect(()=>{ setReplay(null); setPlaying(false); replayChanged(false); setSelected(undefined); setHover(undefined); setHoverTime(undefined); },[source]);
   useLayoutEffect(()=>{
     input.current?.cancel();setSelected(undefined);setAnchor(undefined);
   },[config.symbol,config.type,config.timeframe,locked,hidden]);
@@ -79,51 +78,17 @@ export function ChartPane({ session, config, active, maximized, tool, magnet, li
     if(tool!=='Cursor')setSelected(undefined);
   },[tool]);
   useLayoutEffect(()=>{if(!active){input.current?.cancel();setSelected(undefined);setAnchor(undefined);}},[active]);
-  useEffect(()=>{
-    const controller=new AbortController(); let busy=false,first=Infinity;
-    setHistory([]);setError('');setLoading(true);setLoadingOlder(false);setMoreHistory(true);
-    identity.current='';loadedSource.current=undefined;
-    let initial=true, showingCache=false;
-    const load=async(older=false)=>{ if(busy)return;busy=true;if(older)setLoadingOlder(true);
-      try {
-        const bars=await session.market.bars(config.symbol,config.timeframe,controller.signal,older,initial?cached=>{
-          // Show the saved candles while catching up. Analysis waits for the broker refresh.
-          showingCache=true;setHistory(candles(cached));
-        }:undefined);
-        if(!controller.signal.aborted){
-        const next=bars.length?Date.parse(bars[0].t):Infinity;if(older)setMoreHistory(next<first);first=next;
-        loadedSource.current = source;showingCache=false;
-        setHistory(liveCandle(candles(bars),session.market.model.quotes[config.symbol],config.timeframe));setError('');
-        if(older)await loadOlderComparison.current?.();}}
-      catch(e){if(!controller.signal.aborted)setError((showingCache?'Showing cached candles. ':'')+(e instanceof Error?e.message:'Chart history unavailable.'));}
-      finally{if(!controller.signal.aborted){setLoading(false);setLoadingOlder(false);}busy=false;initial=false;}
-    };
-    const older=()=>load(true);loadOlder.current=older;
-    void load();const timer=setInterval(()=>void load(),30_000);
-    return()=>{controller.abort();clearInterval(timer);if(loadOlder.current===older)loadOlder.current=undefined;};
-  },[session,source]);
-  useEffect(()=>{
-    setComparison([]);if(!config.compare)return;const controller=new AbortController();
-    const load=(older=false)=>session.market.bars(config.compare,config.timeframe,controller.signal,older).then(b=>{if(!controller.signal.aborted)setComparison(candles(b));}).catch(e=>{if(!controller.signal.aborted)setError(`Compare: ${e instanceof Error?e.message:'data unavailable'}`);});
-    const older=()=>load(true);loadOlderComparison.current=older;
-    void load();const timer=setInterval(()=>void load(),30_000);
-    return()=>{controller.abort();clearInterval(timer);if(loadOlderComparison.current===older)loadOlderComparison.current=undefined;};
-  },[session,config.compare,config.timeframe,market.feed,market.historyVersion[config.compare]]);
-  useEffect(()=>{
-    if(!quote)return;
-    setHistory(previous=>liveCandle(previous,quote,config.timeframe));
-  },[quote?.price,quote?.timestamp,config.symbol,config.timeframe]);
   const visibleHistory=useMemo(()=>config.extended||INTERVALS.find(t=>t.value===config.timeframe)!.seconds>=86400?history:history.filter(regularCandle),[history,config.timeframe,config.extended]);
   const replayLength=visibleHistory.length;
   const bars=useMemo(()=>replay===null?visibleHistory:visibleHistory.slice(0,replay),[visibleHistory,replay]);
-  const projected = useProjection(session, config, bars, loadedSource.current === source && !loading && !error, replay !== null);
+  const projected = useProjection(session, config, bars, ready, replay !== null);
   const {projection} = projected;
   dataRef.current=bars;
   // Only the active pane supplies analysis. Never label the previous load's
   // candles with a new symbol, timeframe or feed while its request is pending.
   useLayoutEffect(() => {
-    if (active) publishBars(loadedSource.current === source && !loading && !error && replay === null ? bars : null);
-  }, [active, source, bars, loading, error, replay, publishBars]);
+    if (active) publishBars(ready && replay === null ? bars : null);
+  }, [active, bars, ready, replay, publishBars]);
   useEffect(()=>{
     if(!playing || replay===null)return;
     const timer=setInterval(()=>setReplay(value=>{if(value===null)return null;if(value>=replayLength){setPlaying(false);return value;}return value+1;}),1000/speed);
@@ -244,7 +209,7 @@ export function ChartPane({ session, config, active, maximized, tool, magnet, li
       if(r.compare && (!config.compare||config.compare!==r.compareSymbol)){r.chart.removeSeries(r.compare);r.compare=undefined;r.chart.applyOptions({leftPriceScale:{visible:false}});}
       let comparisonBars:Candle[]=[];
       if(config.compare && comparison.length){if(!r.compare){r.compare=r.chart.addSeries(LineSeries,{color:'#d65a00',lineWidth:2,title:config.compare,priceScaleId:'left',priceLineVisible:false});r.chart.applyOptions({leftPriceScale:{mode:PriceScaleMode.Percentage,visible:true}});}r.compareSymbol=config.compare;
-        comparisonBars=liveCandle(comparison,comparisonQuote,config.timeframe).filter(b=>(config.extended||INTERVALS.find(t=>t.value===config.timeframe)!.seconds>=86400||regularCandle(b))&&(!bars.length||b.time<=bars.at(-1)!.time));
+        comparisonBars=comparison.filter(b=>(config.extended||interval>=86400||regularCandle(b))&&(!bars.length||b.time<=bars.at(-1)!.time));
         r.data.write(r.compare,comparisonBars.map(b=>({time:timestamp(b.time),value:b.close})));
       }else if(r.compare)r.data.write(r.compare,[]);
       const previousSteps=times.current.length-observed.current.length;
@@ -254,7 +219,7 @@ export function ChartPane({ session, config, active, maximized, tool, magnet, li
       if(r.calendar)r.data.write(r.calendar,future.map(time=>({time:timestamp(time)})));
       r.projectionLayer.update(projection);
       times.current=future.length?[...real,...future]:real;
-      const key=`${config.symbol}:${config.timeframe}:${config.type}`;
+      const key=`${source}:${config.type}`;
       if(bars.length&&identity.current!==key){if(!link.views.align(config.id))r.chart.timeScale().setVisibleLogicalRange({from:Math.max(0,real.length-100),to:times.current.length+4});identity.current=key;}
       else if(previousSteps!==future.length && real.length && (future.length || rightOffset>=0)){
         const from=prior && rightOffset>=0 && prior.from<real.length-1 ? prior.from : Math.max(0,real.length-100);
@@ -268,11 +233,11 @@ export function ChartPane({ session, config, active, maximized, tool, magnet, li
     });
     // Data can advance the time window while range notifications are muted (including rolling history).
     link.views.changed(config.id);
-  },[bars,projection,config.type,config.indicators,hideStudies,comparison,config.compare,comparisonQuote?.price,comparisonQuote?.timestamp]);
+  },[source,bars,projection,config.type,config.indicators,hideStudies,comparison,config.compare]);
   useEffect(()=>{
     const interval=INTERVALS.find(t=>t.value===config.timeframe)!.seconds;
     runtime.current?.layer.update(hidden?[]:config.drawings.filter(d=>d.symbol===config.symbol),bars,times.current,interval);
-  },[hidden,config.drawings,config.symbol,config.timeframe,config.type,bars,projection,comparison,config.compare,comparisonQuote?.timestamp]);
+  },[hidden,config.drawings,config.symbol,config.timeframe,config.type,bars,projection,comparison,config.compare]);
   useEffect(()=>{
     const r=runtime.current;if(!r)return;for(const l of r.lines)r.main.removePriceLine(l);r.lines=[];
     if(replay!==null||hideOrders)return;
@@ -282,7 +247,7 @@ export function ChartPane({ session, config, active, maximized, tool, magnet, li
   },[portfolio.positions,portfolio.orders,replay,hideOrders,config.symbol,config.type]);
   // Match the exact candle set that the panel analyzed. Pane activation and
   // timeframe changes can otherwise briefly show the previous chart's levels.
-  const analyzed = active && !loading && !error && replay === null && loadedSource.current === source && setup?.bars === bars;
+  const analyzed = active && ready && replay === null && setup?.bars === bars;
   const plot = analyzed ? setup.plot : null;
   const matches = analyzed ? setup.matches : undefined;
   useEffect(() => { runtime.current?.setupLayer.update(plot, matches); }, [plot, matches, config.type, session, config.id]);
@@ -321,7 +286,7 @@ export function ChartPane({ session, config, active, maximized, tool, magnet, li
   const forecast = projection && hoverTime && hoverTime>projection.anchor ? projection.points.find(p=>p.time===hoverTime) : undefined;
   const last=hover??bars.at(-1), seconds=INTERVALS.find(t=>t.value===config.timeframe)!.seconds;
   const remaining=last?Math.ceil(last.time+seconds-now/1000):0;
-  const saveImage=()=>{try{const canvas=runtime.current?.chart.takeScreenshot(true);if(!canvas)return;const link=document.createElement('a');link.download=`paca-${config.symbol}-${config.timeframe}.png`;link.href=canvas.toDataURL('image/png');link.click();}catch(e){setError(`PNG export: ${e instanceof Error?e.message:'unavailable'}`);}};
+  const saveImage=()=>{try{const canvas=runtime.current?.chart.takeScreenshot(true);if(!canvas)return;const link=document.createElement('a');link.download=`paca-${config.symbol}-${config.timeframe}.png`;link.href=canvas.toDataURL('image/png');link.click();}catch(e){notice(`PNG export: ${e instanceof Error?e.message:'unavailable'}`);}};
   const toggle=(instance:IndicatorInstance)=>change({indicators:config.indicators.map(i=>i.id===instance.id?{...i,hidden:!i.hidden}:i)});
   return <section class={`chart-pane ${active?'active':''}`} aria-label={`${config.symbol} chart`} data-chart-id={config.id} onPointerDown={activate}>
     <div class="chart-heading"><button class="chart-symbol" onClick={activate}>{config.symbol}</button><span>{INTERVALS.find(t=>t.value===config.timeframe)?.label}</span><span class="chart-source">{market.feed.toUpperCase()}</span>
@@ -362,7 +327,7 @@ export function ChartPane({ session, config, active, maximized, tool, magnet, li
     <div class="chart-bottom"><button aria-pressed={replay!==null} onClick={()=>{const next=replay===null?Math.max(1,Math.floor(replayLength*.7)):null;setReplay(next);setPlaying(false);replayChanged(next!==null);}} disabled={!replayLength||loading||loadingOlder}>{replay===null?'Replay':'Exit replay'}</button>
       {replay!==null?<><button onClick={()=>setPlaying(!playing)}>{playing?'Pause':'Play'}</button><button aria-label="Next candle" onClick={()=>setReplay(Math.min(replayLength,replay+1))}>Step</button><input aria-label="Replay position" type="range" min="1" max={replayLength} value={replay} onInput={e=>setReplay(Number(e.currentTarget.value))}/><select aria-label="Replay speed" value={speed} onChange={e=>setSpeed(Number(e.currentTarget.value))}>{[.5,1,2,5,10].map(s=><option value={s}>{s}×</option>)}</select><span>{replay}/{replayLength}</span></>
         :<><span class="chart-live-price">{config.type==='Heikin Ashi'?'Synthetic OHLC · ':''}{money(market.quotes[config.symbol]?.price)}{remaining>0&&remaining<=seconds&&seconds<86400?` · ${Math.floor(remaining/60)}:${String(remaining%60).padStart(2,'0')}`:''}</span><button onClick={()=>{link.views.lead(config.id);latest();}}>Latest</button></>}
-      {replay===null&&<><span class="bar-count" title="Loaded candles">{history.length.toLocaleString()} bars</span><button aria-label={`Load older history for ${config.symbol}`} title="Load an earlier batch of candles" disabled={loading||loadingOlder||!moreHistory||!history.length} onClick={()=>void loadOlder.current?.()}>{loadingOlder?'Loading…':moreHistory?'Earlier':'All available'}</button><button aria-label={`Fit loaded history for ${config.symbol}`} title="Fit all loaded candles" disabled={!bars.length} onClick={()=>{link.views.lead(config.id);runtime.current?.chart.timeScale().fitContent();}}>All</button></>}
+      {replay===null&&<><span class="bar-count" title="Loaded candles">{history.length.toLocaleString()} bars</span><button aria-label={`Load older history for ${config.symbol}`} title="Load an earlier batch of candles" disabled={loading||loadingOlder||!moreHistory||!history.length} onClick={()=>void loadOlder()}>{loadingOlder?'Loading…':moreHistory?'Earlier':'All available'}</button><button aria-label={`Fit loaded history for ${config.symbol}`} title="Fit all loaded candles" disabled={!bars.length} onClick={()=>{link.views.lead(config.id);runtime.current?.chart.timeScale().fitContent();}}>All</button></>}
       <span class="chart-timezone">New York</span></div>
   </section>;
 }

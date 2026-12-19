@@ -40,6 +40,47 @@ async function setupTrade(page: Page, standalone = false, count = 30, configure?
   return { broker, setup, fill, risk, qty, limit, stop };
 }
 
+test('a failed comparison leaves primary analysis available and clears when removed', async ({page}) => {
+  const {broker, fill} = await setupTrade(page);
+  const primary = page.locator('[data-chart-id="chart-1"]');
+  const plot = primary.getByRole('img', {name: /Proposed trade for SPY/});
+  await expect(plot).toHaveCount(1);
+  await page.route('**/v2/stocks/IWM/bars?*', route =>
+    route.fulfill({status:422, json:{message:'Comparison unavailable'}}));
+  await page.getByLabel('Compare symbol').fill('IWM');
+  await page.getByRole('button', {name:'Compare', exact:true}).click();
+  const warning = primary.locator('.chart-error');
+  await expect(warning).toContainText('Compare');
+  await expect(plot).toHaveCount(1);
+  await expect(fill).toBeEnabled();
+  await page.getByRole('button', {name:'Remove comparison'}).click();
+  await expect(warning).toHaveCount(0);
+  await expect(plot).toHaveCount(1);
+  expect(broker.errors).toEqual([]);
+});
+
+test('an export failure preserves analysis but a failed primary history request blocks it', async ({page}) => {
+  const {broker, setup} = await setupTrade(page);
+  const primary = page.locator('[data-chart-id="chart-1"]');
+  const plot = primary.getByRole('img', {name: /Proposed trade for SPY/});
+  await expect(plot).toHaveCount(1);
+  await page.evaluate(() => {
+    HTMLCanvasElement.prototype.toDataURL = () => { throw new Error('Export unavailable'); };
+  });
+  await primary.getByRole('button', {name: 'Save SPY chart'}).click();
+  await expect(page.locator('.workspace-notice')).toContainText('Export unavailable');
+  await expect(plot).toHaveCount(1);
+
+  await page.route('**/v2/stocks/SPY/bars?*', route =>
+    route.fulfill({status:422, json:{message:'Chart unavailable'}}));
+  await page.getByLabel('Chart timeframe').selectOption('1Min');
+  await expect(primary.locator('.chart-error')).toBeVisible();
+  await expect(plot).toHaveCount(0);
+  await expect(setup).toContainText('Waiting for chart data');
+  expect(broker.writes).toEqual([]);
+  expect(broker.errors).toEqual([]);
+});
+
 test('the active pane and timeframe drive an editable setup without sending orders', async ({ page }, info) => {
   const { broker, setup, fill, risk, qty, limit, stop } = await setupTrade(page, true);
   await expect(risk).toHaveValue('1');
