@@ -29,25 +29,30 @@ test('earlier pages extend beyond 10,000 bars without moving the viewport or dro
   await page.reload();await unlock(page);await broker.connected(page);
   await page.getByRole('button',{name:'1 chart',exact:true}).click();await expect(page.locator('.chart-overlay')).toHaveCount(0);
   const state=()=>page.evaluate(()=>{
-    const chart=(window as unknown as Observed).historyCharts['chart-1'],data=chart.panes()[0].getSeries()[0].data(),range=chart.timeScale().getVisibleLogicalRange()!;
+    const chart=(window as unknown as Observed).historyCharts?.['chart-1'];
+    const data=chart?.panes()[0]?.getSeries()[0]?.data(),range=chart?.timeScale().getVisibleLogicalRange();
+    if(!data?.length||!range)return null;
     const first=Number(data[0].time);return {count:data.length,first,from:first+range.from*300,to:first+range.to*300,last:data.at(-1) as CandlestickData};
   });
-  expect((await state()).count).toBe(10_000);
+  const first=Date.parse(bars.at(-10_000)!.t)/1000;
+  await expect.poll(state).toMatchObject({count:10_000,first});
   await page.locator('.sync-menu summary').click();await page.getByLabel('View range',{exact:true}).uncheck();await page.locator('.sync-menu summary').click();
-  await page.evaluate(()=>(window as unknown as Observed).historyCharts['chart-1'].timeScale().setVisibleLogicalRange({from:200,to:300}));
-  await page.waitForTimeout(100);const before=await state();
-  await page.getByRole('button',{name:'Load older history for SPY',exact:true}).click();
-  await expect.poll(async()=>(await state()).count).toBe(20_000);
-  const after=await state();expect(after.from).toBeCloseTo(before.from,1);expect(after.to).toBeCloseTo(before.to,1);
-  await page.getByRole('button',{name:'Load older history for SPY',exact:true}).click();
-  await expect.poll(async()=>(await state()).count).toBe(25_000);
-  await page.getByRole('button',{name:'Load older history for SPY',exact:true}).click();
-  await expect(page.getByRole('button',{name:'Load older history for SPY',exact:true})).toBeDisabled();
+  const range={from:200,to:300};
+  await page.evaluate(range=>(window as unknown as Observed).historyCharts['chart-1'].timeScale().setVisibleLogicalRange(range),range);
+  // The chart applies range changes on a later frame. Check the same timestamps after each prepend.
+  const viewport={from:expect.closeTo(first+range.from*300,1),to:expect.closeTo(first+range.to*300,1)};
+  const earlier=page.getByRole('button',{name:'Load older history for SPY',exact:true});
+  await expect.poll(state).toMatchObject({count:10_000,...viewport});
+  for(const count of [20_000,25_000]){
+    await earlier.click();
+    await expect.poll(state).toMatchObject({count,...viewport});
+  }
+  await earlier.click();
+  await expect(earlier).toBeDisabled();
   expect(olderRequests).toBe(2);
   await page.getByRole('button',{name:'Fit loaded history for SPY',exact:true}).click();
-  await expect.poll(async()=>{const fitted=await state();return fitted.from<=fitted.first&&fitted.to>=Number(fitted.last.time);}).toBe(true);
+  await expect.poll(async()=>{const fitted=await state();return fitted&&fitted.from<=fitted.first&&fitted.to>=Number(fitted.last.time);}).toBe(true);
   broker.tradePrice=105;await broker.advance(page,300_000);
-  await expect.poll(async()=>(await state()).count).toBe(25_001);
-  const live=await state();expect(live.first).toBe(Date.parse(bars[0].t)/1000);expect(live.last.close).toBe(105);
+  await expect.poll(state).toMatchObject({count:25_001,first:Date.parse(bars[0].t)/1000,last:{close:105}});
   expect(broker.errors).toEqual([]);expect(broker.writes).toEqual([]);
 });
