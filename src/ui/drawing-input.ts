@@ -1,6 +1,7 @@
 import type { IChartApi, ISeriesApi, Logical, SeriesType } from 'lightweight-charts';
 import type { Candle } from '../charting/types';
 import type { ChartConfig, ChartPoint, Drawing, DrawingTool } from '../charting/workspace';
+import { translatePrice } from '../charting/bars-pattern';
 import { defaultDrawingColor } from '../charting/drawing-colors';
 import { cursorTool, freehand, pathTool, pointsNeeded, positionTool, textTool } from '../charting/tools';
 import { dragPosition, positionLevels, positionPoints, type PositionHandle } from '../charting/position-drawing';
@@ -58,7 +59,7 @@ export function attachDrawingInput({element, chart, main, layer, state, bars, ti
     if(!data.length||!ts.length||price===null||price<=0||!Number.isFinite(position))return;
     const tool=activeTool(),{magnet}=state();
     const time=timeAtIndex(freehand(tool)&&!magnet?position:Math.round(position),ts,interval());
-    if(!magnet)return {time,price};
+    if(!magnet||time>data.at(-1)!.time)return {time,price};
     const lo=candleIndex(data,time);
     const bar=lo&&time-data[lo-1].time<data[lo].time-time?data[lo-1]:data[lo];
     const value=[bar.open,bar.high,bar.low,bar.close].sort((a,b)=>Math.abs(a-price)-Math.abs(b-price))[0];
@@ -195,8 +196,12 @@ export function attachDrawingInput({element, chart, main, layer, state, bars, ti
       const shift=indexAtTime(point.time,ts,step)-indexAtTime(origin.time,ts,step);
       const shiftTime=(time:number)=>timeAtIndex(indexAtTime(time,ts,step)+shift,ts,step);
       const next=drag.handle?dragPosition(drawing.tool,drawing.points,drag.handle,point.price-origin.price,shiftTime):
-        drawing.points.map((p,i)=>index>=0?(i===index?point:p):{
-          price:p.price+point.price-origin.price,time:shiftTime(p.time)
+        drawing.points.map((p,i)=>{
+          if(index>=0)return i===index?point:p;
+          // A pattern's first two anchors select the source, only the copy travels.
+          const pattern=drawing.tool==='Bars pattern';
+          if(pattern&&i<2)return p;
+          return {price:translatePrice(p.price,origin.price,point.price,pattern&&state().config.scale==='log'),time:shiftTime(p.time)};
         });
       if(!next||next.some(p=>p.price<=0))return;
       layer.preview(drag.preview={...drawing,points:next});consume(event);

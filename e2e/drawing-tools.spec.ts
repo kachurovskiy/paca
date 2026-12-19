@@ -4,13 +4,15 @@ import { VaultCipher } from '../src/core/vault';
 import type { Workspace } from '../src/charting/workspace';
 import { DRAWING_TOOLS, freehand, pointsNeeded, pathTool, textTool } from '../src/charting/tools';
 
-async function setup(page:Page){
+async function setup(page:Page, wideRange=false){
   const broker=new BrokerFixture();
   await broker.install(page);
   await page.route('**/v2/stocks/*/bars?*',route=>route.fulfill({json:{
     bars:Array.from({length:200},(_,i)=>{
+      const t=new Date(broker.now-(200-i)*300_000).toISOString();
+      if(wideRange&&i<180)return {t,o:10,c:11,h:12,l:9,v:10000};
       const o=100+Math.sin(i/6),c=o+Math.sin(i)*.45;
-      return {t:new Date(broker.now-(200-i)*300_000).toISOString(),o,c,h:Math.max(o,c)+.2,l:Math.min(o,c)-.2,v:10000};
+      return {t,o,c,h:Math.max(o,c)+.2,l:Math.min(o,c)-.2,v:10000};
     }),next_page_token:null
   }}));
   await broker.connected(page);
@@ -22,6 +24,37 @@ async function setup(page:Page){
   const tool=page.getByLabel('Drawing tool',{exact:true});
   return {broker,x,y,tool};
 }
+
+test('a raised log bars pattern keeps its wick height and moving a wick leaves the source intact',async({page},info)=>{
+  const {broker,x,y,tool}=await setup(page,true);
+  await page.getByLabel('Price scale',{exact:true}).selectOption('log');
+  await tool.selectOption('Bars pattern');
+  await page.mouse.click(x(.15),y(.78));
+  await page.mouse.click(x(.34),y(.78));
+  await page.mouse.click(x(.53),y(.3));
+  await expect(tool).toHaveValue('Cursor');
+  const salt=await page.evaluate(()=>JSON.parse(localStorage.getItem('paca.vault.1')!).salt);
+  const cipher=await VaultCipher.derive(PASSWORD,Uint8Array.from(Buffer.from(salt,'base64')));
+  const points=async()=>{
+    const saved=await page.evaluate(()=>localStorage.getItem('paca.vault.1.workspace'));
+    if(!saved)return;
+    return (await cipher.open(JSON.parse(saved),'paca.vault.1.workspace') as Workspace).charts[0].drawings[0]?.points;
+  };
+  await expect.poll(points).toHaveLength(3);
+  const initial=(await points())!;
+  await page.locator('.chart-canvas').screenshot({path:info.outputPath('log-pattern.png')});
+  // Grab the upper half of a copied wick, far enough above the open to miss a flattened copy.
+  await page.mouse.move(x(.61),y(.27));await page.mouse.down();
+  await page.mouse.move(x(.68),y(.59),{steps:10});await page.mouse.up();
+  await expect.poll(points).not.toEqual(initial);
+  const moved=(await points())!;
+  expect(moved.slice(0,2)).toEqual(initial.slice(0,2));
+  expect(moved[2].time).toBeGreaterThan(initial[2].time);
+  expect(moved[2].price).toBeLessThan(initial[2].price*.5);
+  await page.keyboard.press('Control+z');
+  await expect.poll(points).toEqual(initial);
+  expect(broker.errors).toEqual([]);
+});
 
 test('drawing gestures create selectable, undoable objects and the eraser uses the painted line',async({page})=>{
   const {broker,x,y,tool}=await setup(page);

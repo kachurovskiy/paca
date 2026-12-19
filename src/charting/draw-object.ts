@@ -1,3 +1,4 @@
+import { translatePrice } from './bars-pattern';
 import { measurement, priceChange } from './measurement';
 import { volumeProfile } from './volume-profile';
 import type { Candle } from './types';
@@ -11,6 +12,7 @@ export type DrawingHit = { drawing: Drawing } & (
   { path: Path2D; points: XY[]; radius: number } | { positionHit: ReturnType<typeof drawPosition> }
 );
 interface DrawingSpace {
+  logarithmic: boolean;
   width: number; height: number; bars: Candle[]; times: readonly number[]; interval: number;
   index(time: number): number;
   priceY(price: number): number | null;
@@ -280,10 +282,11 @@ export function drawObject(ctx:CanvasRenderingContext2D, d:Drawing, p:XY[], spac
     case 'Bars pattern': {
       const lo=Math.min(index(start.time),index(end.time)),hi=Math.max(index(start.time),index(end.time));
       const first=timeX(bars[lo].time);if(first===null)break;
-      const offset=third.price-bars[lo].open;
+      // The first source open sits at the destination, including in the drag preview.
+      const copyY=(price:number)=>priceY(translatePrice(price,bars[lo].open,third.price,space.logarithmic));
       for(let i=lo;i<=hi;i++){
         const bar=bars[i],px=timeX(bar.time);if(px===null)continue;
-        const high=priceY(bar.high+offset),low=priceY(bar.low+offset),open=priceY(bar.open+offset),close=priceY(bar.close+offset);
+        const high=copyY(bar.high),low=copyY(bar.low),open=copyY(bar.open),close=copyY(bar.close);
         if(high===null||low===null||open===null||close===null)continue;
         const at=c.x+px-first;
         line(at,high,at,low);line(at-3,open,at,open);line(at,close,at+3,close);
