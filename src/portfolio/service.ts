@@ -8,13 +8,18 @@ import { aggregateTickerHistory } from './tickers';
 export interface PortfolioModel {
   account: Account | null; positions: readonly Position[]; orders: readonly Order[]; clock: MarketClock | null;
   syncedAt: number | null; error: string; history: PortfolioHistory | null; historyError: string;
-  activities: readonly TradeActivity[]; activitiesComplete: boolean; activitiesError: string;
+  loadingActivities: boolean; activities: readonly TradeActivity[]; activitiesComplete: boolean; activitiesError: string;
 }
 export class Portfolio {
   model: PortfolioModel = { account: null, positions: [], orders: [], clock: null, syncedAt: null, error: '',
-    history: null, historyError: '', activities: [], activitiesComplete: false, activitiesError: '' };
+    history: null, historyError: '', loadingActivities: false, activities: [], activitiesComplete: false, activitiesError: '' };
   private disposed = false;
-  private loadingActivities = false;
+  private cachedHistory?: {
+    activities: readonly TradeActivity[];
+    timeZone: string;
+    trades: ReturnType<typeof reconstructTrades>;
+    summary: ReturnType<typeof aggregateTradeHistory>;
+  };
   private historyRequest = 0;
   private listeners = new Set<() => void>();
   private readonly unwatchAccount: () => void;
@@ -45,7 +50,8 @@ export class Portfolio {
     catch (error) { if (request === this.historyRequest) this.publish({ history: null, historyError: error instanceof Error ? error.message : 'Performance unavailable.' }); }
   }
   async history(): Promise<void> {
-    if (this.disposed || this.loadingActivities) return; this.loadingActivities = true;
+    if (this.disposed || this.model.loadingActivities) return;
+    this.publish({ loadingActivities: true });
     const values = new Map<string, TradeActivity>();
     try {
       let pageToken: string | undefined, complete = false;
@@ -56,14 +62,19 @@ export class Portfolio {
         if (result.nextPageToken === pageToken) throw new Error('History cursor repeated; import is incomplete.');
         pageToken = result.nextPageToken;
       }
-      this.publish({ activities: [...values.values()], activitiesComplete: complete, activitiesError: complete ? '' : 'History exceeded the page limit; results are partial.' });
-    } catch (error) { this.publish({ activities: [...values.values()], activitiesComplete: false, activitiesError: error instanceof Error ? error.message : 'Trade history unavailable.' }); }
-    finally { this.loadingActivities = false; }
+      this.publish({ loadingActivities: false, activities: [...values.values()], activitiesComplete: complete, activitiesError: complete ? '' : 'History exceeded the page limit; results are partial.' });
+    } catch (error) { this.publish({ loadingActivities: false, activities: [...values.values()], activitiesComplete: false, activitiesError: error instanceof Error ? error.message : 'Trade history unavailable.' }); }
   }
   projection(timeZone: string) {
-    const trades = this.model.activitiesComplete ? reconstructDirectionalTrades(this.model.activities) : reconstructTrades(this.model.activities);
+    // Each import replaces the activity array. Account refreshes only change ticker marks.
+    const { activities, activitiesComplete } = this.model;
+    if (this.cachedHistory?.activities !== activities || this.cachedHistory.timeZone !== timeZone) {
+      const trades = activitiesComplete ? reconstructDirectionalTrades(activities) : reconstructTrades(activities);
+      this.cachedHistory = { activities, timeZone, trades, summary: aggregateTradeHistory(trades, timeZone) };
+    }
+    const { trades, summary } = this.cachedHistory;
     const fresh = this.model.syncedAt !== null && this.now() - this.model.syncedAt <= 30_000;
-    return { trades, summary: aggregateTradeHistory(trades, timeZone), complete: this.model.activitiesComplete,
+    return { trades, summary, complete: activitiesComplete,
       tickers: aggregateTickerHistory(trades.trades, symbol => fresh ? this.model.positions.find(position => position.symbol === symbol)?.currentPrice : null) };
   }
   dispose(): void { this.disposed = true; this.unwatchAccount(); this.listeners.clear(); this.historyRequest++; }

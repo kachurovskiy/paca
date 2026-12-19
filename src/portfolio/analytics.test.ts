@@ -1,13 +1,62 @@
 import { describe, expect, it } from 'vitest';
 import { aggregateTradeHistory } from './analytics';
-import { reconstructTrades } from './trades';
+import { reconstructDirectionalTrades, reconstructTrades } from './trades';
 import type { TradeActivity } from '../core/types';
 
 function fill(id: string, side: 'buy' | 'sell', qty: number, price: number, transactionTime: string, orderId = id, symbol = 'AAPL'): TradeActivity {
   return { id, orderId, symbol, side, qty, price, transactionTime, type: 'fill' };
 }
 
+const emptySummary = {
+  days: [], months: [], periods: { day: [], week: [], month: [], quarter: [], year: [] },
+  total: { realizedPl: 0, closedTrades: 0, wins: 0, losses: 0, breakeven: 0, activeDays: 0,
+    winRate: null, profitFactor: null, averageTrade: null, bestDay: null, worstDay: null },
+};
+
 describe('trade history analytics', () => {
+  it('weights outcomes by closed trades and keeps partial exits out of win rates', () => {
+    const history = reconstructDirectionalTrades([
+      fill('open', 'buy', 2, 100, '2025-12-30T14:00:00Z'),
+      fill('partial', 'sell', 1, 120, '2025-12-31T14:00:00Z'),
+      fill('close', 'sell', 1, 90, '2026-01-01T14:00:00Z'),
+      fill('short', 'sell', 1, 100, '2026-01-02T13:00:00Z'),
+      fill('cover', 'buy', 1, 104, '2026-01-02T14:00:00Z'),
+      fill('scratch', 'buy', 1, 100, '2026-01-02T15:00:00Z'),
+      fill('flat', 'sell', 1, 100, '2026-01-02T16:00:00Z'),
+      fill('open-short', 'sell', 2, 105, '2026-01-05T13:00:00Z'),
+      fill('part-cover', 'buy', 1, 95, '2026-01-05T14:00:00Z'),
+    ]);
+    const { periods, total } = aggregateTradeHistory(history, 'UTC');
+    expect(periods.day.map(d => d.winRate)).toEqual([null, 100, 0, null]);
+    expect(periods.week).toMatchObject([
+      { start: '2025-12-29', winRate: 100/3, realizedPl: 6, profitFactor: 2.5, averageTrade: 2, exits: 4, activeDays: 3 },
+      { start: '2026-01-05', winRate: null, realizedPl: 10, closedTrades: 0, profitFactor: null, averageTrade: null },
+    ]);
+    expect(periods.year).toMatchObject([
+      { start: '2025-01-01', winRate: null, realizedPl: 20 },
+      { start: '2026-01-01', winRate: 100/3, realizedPl: -4, averageTrade: 2 },
+    ]);
+    expect(total).toEqual({ closedTrades: 3, wins: 1, losses: 1, breakeven: 1, winRate: 100/3,
+      averageTrade: 2, profitFactor: 2.5, realizedPl: 16, activeDays: 4, bestDay: 20, worstDay: -10 });
+  });
+
+  it('uses local trading dates at Sunday, quarter and DST boundaries without inventing idle periods', () => {
+    const history = reconstructTrades([
+      fill('buy', 'buy', 4, 100, '2026-03-06T15:00:00Z'),
+      fill('sunday', 'sell', 1, 102, '2026-03-09T03:59:00Z'),
+      fill('monday', 'sell', 1, 98, '2026-03-09T04:01:00Z'),
+      fill('march', 'sell', 1, 101, '2026-04-01T03:50:00Z'),
+      fill('april', 'sell', 1, 101, '2026-04-01T04:00:00Z'),
+    ]);
+    const { periods } = aggregateTradeHistory(history, 'America/New_York');
+    expect(periods.week.map(w => w.start)).toEqual(['2026-03-02','2026-03-09','2026-03-30']);
+    expect(periods.quarter).toMatchObject([
+      { start: '2026-01-01', realizedPl: 1, winRate: null, activeDays: 3 },
+      { start: '2026-04-01', realizedPl: 1, winRate: 100, activeDays: 1 },
+    ]);
+    expect(periods.month.map(m => m.start)).toEqual(['2026-03-01','2026-04-01']);
+  });
+
   it('attributes partial exits to their sell dates and trade outcomes to the final close month', () => {
     const history = reconstructTrades([
       fill('buy', 'buy', 4, 100, '2026-01-02T15:00:00Z'),
@@ -99,8 +148,8 @@ describe('trade history analytics', () => {
       fill('open', 'buy', 1, 100, '2026-03-01T15:00:00Z'),
     ]);
     expect(history.realizedExits).toEqual([]);
-    expect(aggregateTradeHistory(history, 'UTC')).toEqual({ days: [], months: [] });
-    expect(aggregateTradeHistory(reconstructTrades([]), 'UTC')).toEqual({ days: [], months: [] });
+    expect(aggregateTradeHistory(history, 'UTC')).toEqual(emptySummary);
+    expect(aggregateTradeHistory(reconstructTrades([]), 'UTC')).toEqual(emptySummary);
   });
 
   it('includes only the matched portion of an oversell', () => {
@@ -161,6 +210,6 @@ describe('trade history analytics', () => {
     ]);
     history.realizedExits[0].soldAt = 'invalid';
     history.trades[0].closedAt = 'invalid';
-    expect(aggregateTradeHistory(history, 'UTC')).toEqual({ days: [], months: [] });
+    expect(aggregateTradeHistory(history, 'UTC')).toEqual(emptySummary);
   });
 });
