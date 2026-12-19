@@ -79,6 +79,6 @@ export function drawPosition(ctx: CanvasRenderingContext2D, drawing: Drawing, st
       if (dy <= distance) { nearest = line.key; distance = dy; }
     }
     if (nearest) return nearest;
-    if (x >= left && x <= right && y > Math.min(target, stop) && y < Math.max(target, stop)) return 'move';
+    return x >= left && x <= right && y > Math.min(target, stop) && y < Math.max(target, stop) ? 'move' : undefined;
   };
 }

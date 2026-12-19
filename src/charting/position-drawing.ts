@@ -48,5 +48,5 @@ export function dragPosition(tool: DrawingTool, points: readonly ChartPoint[], h
   } else if (handle !== 'start' && handle !== 'end') {
     levels[handle] += delta;
   }
-  if (validPosition(tool, levels)) return positionPoints(start, end, levels);
+  return validPosition(tool, levels) ? positionPoints(start, end, levels) : undefined;
 }

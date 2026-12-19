@@ -14,12 +14,12 @@ async function start(page: Page, standalone: boolean, heldRequests: number[]) {
   broker.activities = fills(202);
   await broker.install(page, standalone);
   const cursors: (string | null)[] = [], held = new Map<number, Route>();
-  await page.route('**/v2/account/activities/FILL?*', route => {
+  await page.route('**/v2/account/activities/FILL?*', async route => {
     const query = new URL(route.request().url()).searchParams;
     expect(query.get('direction')).toBe('asc');
     const request = cursors.push(query.get('page_token'));
     if (heldRequests.includes(request)) held.set(request, route);
-    else return route.fallback();
+    else await route.fallback();
   });
   await broker.connected(page);
   expect(cursors).toEqual([]);

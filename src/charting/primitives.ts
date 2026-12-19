@@ -53,7 +53,7 @@ export class DrawingLayer implements ISeriesPrimitive {
   get hasPositions() { return this.positionHits.length > 0; }
   positionHandle(x: number, y: number) {
     // Avoid testing every line and brush stroke on hover outside position drawings.
-    if(this.positionHits.some(test=>test(x,y)))return this.hit(x,y)?.handle;
+    return this.positionHits.some(test=>test(x,y)) ? this.hit(x,y)?.handle : undefined;
   }
   private tester?: CanvasRenderingContext2D;
   hit(x:number,y:number) {
@@ -70,6 +70,7 @@ export class DrawingLayer implements ISeriesPrimitive {
       ctx.lineWidth=2*radius;
       if(point>=0||ctx.isPointInStroke(path,x,y))return {drawing,point};
     }
+    return undefined;
   }
   constructor(private drawings: Drawing[], private bars: Candle[]) {}
   attached(value: SeriesAttachedParameter) { this.api=value; }

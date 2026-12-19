@@ -124,7 +124,8 @@ Open `http://127.0.0.1:5173`.
 
 ```sh
 npm test          # Unit tests with synthetic data; no credentials
-npm run build    # Type-check and generate docs/index.html
+npm run typecheck # Check application, test and config types without writing files
+npm run build     # Type-check and generate docs/index.html
 npm run preview  # Preview the production build
 npx playwright install --with-deps chromium
 npm run test:e2e  # Broker HTTP/WebSockets intercepted; no real orders
