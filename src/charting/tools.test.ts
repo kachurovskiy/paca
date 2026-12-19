@@ -1,6 +1,6 @@
 import { expect, test } from 'vitest';
 import { DRAWING_TOOLS, pointsNeeded } from './tools';
-import { initialWorkspace, readWorkspace } from './workspace';
+import { initialWorkspace, readWorkspace, shareDrawings, workspaceForStorage } from './workspace';
 
 test('drawing tools round-trip their anchors and reject unfinished gestures',()=>{
   const workspace=initialWorkspace(['SPY']);
@@ -17,4 +17,21 @@ test('drawing tools round-trip their anchors and reject unfinished gestures',()=
     {...completed[0],tool:'Elliott impulse wave',points:[]}
   ];
   expect(readWorkspace({get:()=>workspace},[]).charts[0].drawings).toEqual(completed);
+});
+
+test('layout sync merges independent drawings by ID and restores one copy per symbol',()=>{
+  const workspace=initialWorkspace(['SPY','QQQ']);
+  for(const chart of workspace.charts.slice(0,2)){
+    chart.drawings=[{id:chart.id,symbol:chart.symbol,tool:'Horizontal',points:[{time:100,price:50}],color:'#123456'}];
+  }
+  workspace.syncDrawings=true;
+  workspace.charts=shareDrawings(workspace.charts);
+  const stored=workspaceForStorage(workspace);
+  expect(stored.charts.flatMap(c=>c.drawings)).toHaveLength(2);
+  const restored=readWorkspace({get:()=>stored},[]);
+  expect(restored.syncDrawings).toBe(true);
+  for(const chart of restored.charts){
+    expect(chart.drawings.map(d=>d.symbol)).toEqual(['SPY','QQQ']);
+  }
+  expect(shareDrawings(restored.charts)[0].drawings).toHaveLength(2);
 });

@@ -48,6 +48,9 @@ for (const standalone of [false,true]) test((standalone?'standalone':'developmen
   await click(box.width*.5,box.height-9);
   await page.keyboard.press('Escape');
   await expect(menu).toHaveCount(0);
+  await click(box.width*.4,box.height*.4);
+  await target.click({position:{x:40,y:100}});
+  await expect(menu).toHaveCount(0);
   await click(box.width*.5,box.height-9);
   await page.locator('[data-chart-id="chart-1"] .chart-symbol').click();
   await expect(menu).toHaveCount(0);

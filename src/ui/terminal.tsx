@@ -3,7 +3,7 @@ import type { Session } from '../app/session';
 import type { Vault } from '../core/vault';
 import type { Position } from '../core/types';
 import { isWorkingOrder } from '../core/orders';
-import { CHART_TYPES, DRAWING_TOOLS, INTERVALS, crossed, readWorkspace, validSymbol, type ChartConfig, type DrawingTool, type PriceAlert } from '../charting/workspace';
+import { CHART_TYPES, DRAWING_TOOLS, INTERVALS, crossed, readWorkspace, shareDrawings, workspaceForStorage, validSymbol, type ChartConfig, type DrawingTool, type PriceAlert } from '../charting/workspace';
 import { toolHint } from '../charting/tools';
 import { DrawingHistory } from '../charting/drawing-history';
 import { ChartLink, ChartPane } from './chart-pane';
@@ -13,21 +13,21 @@ import { QuickTrade } from './quick-trade';
 import { UncertainOrders } from './uncertain-orders';
 import { money, number, useFeature } from './hooks';
 import { Pnl, EmptyRow } from './controls';
-import { Icon, type IconName } from './icons';
+import { DrawingRail, initialControls, toolIcon } from './drawing-rail';
+import { Icon } from './icons';
 import { Watchlist } from './watchlist';
 
-const toolIcons:Partial<Record<DrawingTool,IconName>>={'Cursor':'cursor','Horizontal':'horizontal','Vertical':'vertical','Trend line':'trend','Ray':'ray','Rectangle':'rectangle','Fibonacci':'fibonacci','Measure':'measure','Long position':'long','Short position':'short','Anchored VWAP':'wave','Text':'text'};
 
 export function TerminalView({session,vault,symbols,changeWatchlist}:{session:Session;vault:Vault;symbols:string[];changeWatchlist:(symbols:string[])=>void}){
   const market=useFeature(session.market),portfolio=useFeature(session.portfolio),trading=useFeature(session.trading);
-  const [workspace,setWorkspace]=useState(()=>readWorkspace(vault,symbols)),[maximized,setMaximized]=useState<string>(),[tool,setTool]=useState<DrawingTool>('Cursor'),[magnet,setMagnet]=useState(false);
+  const [workspace,setWorkspace]=useState(()=>readWorkspace(vault,symbols)),[maximized,setMaximized]=useState<string>(),[tool,setTool]=useState<DrawingTool>('Cursor'),[controls,setControls]=useState(initialControls);
   const [dialog,setDialog]=useState<string>(),[alertDialog,setAlertDialog]=useState(false),[alertPrice,setAlertPrice]=useState(''),[direction,setDirection]=useState<PriceAlert['direction']>('crossing');
   const [ticker,setTicker]=useState(''),[compare,setCompare]=useState(''),[notice,setNotice]=useState(''),[tab,setTab]=useState<'positions'|'orders'|'alerts'>('positions');
   const [replays,setReplays]=useState<Record<string,boolean>>({}),[sidebar,setSidebar]=useState(true),[dock,setDock]=useState(true),[objects,setObjects]=useState(false);
   const tickerInput=useRef<HTMLInputElement>(null);
   const history=useRef(new DrawingHistory()).current;
   useEffect(()=>{const shortcut=(event:KeyboardEvent)=>{
-    if(event.defaultPrevented||event.isComposing||document.querySelector('[role=dialog],[role=alertdialog],dialog[open]'))return;
+    if(event.defaultPrevented||event.isComposing||document.querySelector('[role=dialog],[role=alertdialog],[role=menu],dialog[open]'))return;
     if((event.ctrlKey||event.metaKey)&&!event.altKey&&['z','y'].includes(event.key.toLowerCase())){
       if(event.target instanceof HTMLElement&&event.target.closest('input,textarea,[contenteditable]'))return;
       event.preventDefault();
@@ -39,11 +39,16 @@ export function TerminalView({session,vault,symbols,changeWatchlist}:{session:Se
   };addEventListener('keydown',shortcut);return()=>removeEventListener('keydown',shortcut);},[workspace]);
   const link=useRef(new ChartLink()),prices=useRef(new Map<string,number>()),closePosition=useRef<(p:Position)=>Promise<void>>(),commandBusy=useRef(false);
   const visible=workspace.charts.slice(0,workspace.count),active=visible.find(c=>c.id===workspace.active)??visible[0];
+  const owner=(chart:ChartConfig)=>workspace.syncDrawings?{...chart,id:'shared'}:chart;
+  const selectTool=(next:DrawingTool)=>{
+    setTool(next);
+    if(next!=='Cursor'&&controls.hideDrawings)setControls({...controls,hideDrawings:false});
+  };
   useLayoutEffect(()=>{link.current.views.configure(workspace.syncViewRange,active.id);},[workspace.syncViewRange,active.id]);
   const current=useRef(workspace);current.current=workspace;
   useEffect(()=>{setTicker(active.symbol);setCompare(active.compare);},[active.id,active.symbol,active.compare]);
-  useEffect(()=>{const timer=setTimeout(()=>{void vault.set('workspace',workspace).catch(()=>setNotice('Workspace could not be saved. Check browser storage.'));},250);return()=>clearTimeout(timer);},[workspace,vault]);
-  useEffect(()=>()=>{void vault.set('workspace',current.current).catch(()=>{});},[vault]);
+  useEffect(()=>{const timer=setTimeout(()=>{void vault.set('workspace',workspaceForStorage(workspace)).catch(()=>setNotice('Workspace could not be saved. Check browser storage.'));},250);return()=>clearTimeout(timer);},[workspace,vault]);
+  useEffect(()=>()=>{void vault.set('workspace',workspaceForStorage(current.current)).catch(()=>{});},[vault]);
   const watched=[...new Set([...symbols,...visible.flatMap(c=>[c.symbol,c.compare].filter(Boolean)),...workspace.alerts.filter(a=>!a.triggeredAt).map(a=>a.symbol)])].join(',');
   useEffect(()=>{session.watch(watched.split(','));},[session,watched]);
   useEffect(()=>{
@@ -58,13 +63,14 @@ export function TerminalView({session,vault,symbols,changeWatchlist}:{session:Se
     if(fired.size)setWorkspace(w=>({...w,alerts:w.alerts.map(a=>fired.has(a.id)?{...a,triggeredAt:new Date().toISOString()}:a)}));
   },[market.quotes,workspace.alerts]);
   const apply=(id:string,patch:Partial<ChartConfig>)=>setWorkspace(w=>({...w,charts:w.charts.map(c=>c.id===id?{...c,...patch}:{...c,
+    ...(w.syncDrawings&&patch.drawings?{drawings:patch.drawings}:{}),
     ...(w.syncSymbol&&patch.symbol?{symbol:patch.symbol}:{}),...(w.syncTimeframe&&patch.timeframe?{timeframe:patch.timeframe}:{})})}));
   const update=(id:string,patch:Partial<ChartConfig>)=>{
-    if(patch.drawings)history.record(workspace.charts.find(c=>c.id===id)!,patch.drawings);
+    if(patch.drawings)history.record(owner(workspace.charts.find(c=>c.id===id)!),patch.drawings);
     apply(id,patch);
   };
   const step=(direction:'undo'|'redo')=>{
-    const drawings=history.step(active,direction);
+    const drawings=history.step(owner(active),direction);
     if(drawings)apply(active.id,{drawings});
   };
   const choose=(symbol:string)=>{update(active.id,{symbol});setTicker(symbol);};
@@ -82,16 +88,21 @@ export function TerminalView({session,vault,symbols,changeWatchlist}:{session:Se
       <button class="icon-button" aria-label="Toggle watchlist and trading" aria-pressed={sidebar} title="Watchlist and trading" onClick={()=>setSidebar(!sidebar)}><Icon name="sidebar"/></button>
       <button class="icon-button" aria-label="Focus charts" aria-pressed={!sidebar&&!dock} title="Focus charts" onClick={()=>{const focus=sidebar||dock;setSidebar(!focus);setDock(!focus);}}><Icon name={!sidebar&&!dock?"collapse":"expand"}/></button>
     </div>
-    <div class="drawing-rail" role="toolbar" aria-label="Chart annotations">
-      {(Object.keys(toolIcons) as DrawingTool[]).map(t=><button key={t} class="icon-button" aria-label={`${t} tool`} title={`${t}${t==='Cursor'?' (Esc)':''}`} aria-pressed={tool===t} onClick={()=>setTool(t)}><Icon name={toolIcons[t]??'trend'} size={21}/></button>)}
-      <span class="rail-divider"/>
-      <button class="icon-button" aria-label="Magnet" aria-pressed={magnet} title="Snap drawings to OHLC" onClick={()=>setMagnet(!magnet)}><Icon name="magnet" size={21}/></button>
-      <button class="icon-button" aria-label="Undo drawing" title="Undo drawing (Ctrl+Z)" disabled={!history.can(active,'undo')} onClick={()=>step('undo')}><Icon name="undo" size={20}/></button>
-      <button class="icon-button" aria-label="Redo drawing" title="Redo drawing (Ctrl+Shift+Z)" disabled={!history.can(active,'redo')} onClick={()=>step('redo')}><Icon name="redo" size={20}/></button>
-      <div class="toolbar-spacer"/>
-      <button class="icon-button" aria-label="Object tree" aria-pressed={objects&&sidebar} title="Drawings and studies" onClick={()=>{setObjects(!objects);setSidebar(true);}}><Icon name="layers" size={21}/></button>
-    </div>
-    <div class="drawing-toolbar"><select aria-label="Drawing tool" value={tool} onChange={e=>setTool(e.currentTarget.value as DrawingTool)}>{DRAWING_TOOLS.map(t=><option>{t}</option>)}</select>
+    <DrawingRail tool={tool} select={selectTool} controls={controls} setControls={setControls}
+      synced={workspace.syncDrawings} sync={()=>{
+        history.clear();
+        setWorkspace(w=>({...w,syncDrawings:!w.syncDrawings,charts:w.syncDrawings?w.charts:shareDrawings(w.charts)}));
+      }}
+      objects={objects&&sidebar} toggleObjects={()=>{setObjects(!objects||!sidebar);setSidebar(true);}}
+      drawingCount={active.drawings.filter(d=>d.symbol===active.symbol).length} studyCount={active.indicators.length}
+      remove={(drawings,studies)=>update(active.id,{
+        ...(drawings?{drawings:active.drawings.filter(d=>d.symbol!==active.symbol)}:{}),
+        ...(studies?{indicators:[]}:{}),
+      })}/>
+    <div class="drawing-toolbar">
+      <button class="icon-button" aria-label="Undo drawing" title="Undo drawing (Ctrl+Z)" disabled={!history.can(owner(active),'undo')} onClick={()=>step('undo')}><Icon name="undo" size={17}/></button>
+      <button class="icon-button" aria-label="Redo drawing" title="Redo drawing (Ctrl+Shift+Z)" disabled={!history.can(owner(active),'redo')} onClick={()=>step('redo')}><Icon name="redo" size={17}/></button>
+      <select aria-label="Drawing tool" value={tool} onChange={e=>selectTool(e.currentTarget.value as DrawingTool)}>{DRAWING_TOOLS.map(t=><option>{t}</option>)}</select>
       <span class="drawing-hint">{toolHint(tool)}</span>
       <div class="toolbar-spacer"/>
       <form class="compare-form" onSubmit={e=>{e.preventDefault();const value=compare.trim().toUpperCase();if(!value||validSymbol(value))update(active.id,{compare:value});else setNotice('Enter a valid comparison symbol.');}}><input aria-label="Compare symbol" placeholder="Compare symbol" value={compare} onInput={e=>setCompare(e.currentTarget.value)}/><button>Compare</button>{active.compare&&<button type="button" aria-label="Remove comparison" onClick={()=>update(active.id,{compare:''})}><Icon name="close" size={14}/></button>}</form>
@@ -99,14 +110,15 @@ export function TerminalView({session,vault,symbols,changeWatchlist}:{session:Se
       <select aria-label="Price scale" value={active.scale} onChange={e=>update(active.id,{scale:e.currentTarget.value as ChartConfig['scale']})}><option value="normal">Linear</option><option value="log">Log</option><option value="percent">Percent</option><option value="indexed">Indexed to 100</option></select>
     </div>
     <ChartGrid count={maximized?1:workspace.count} split={maximized?undefined:workspace.splits[String(workspace.count)]} change={split=>setWorkspace(w=>({...w,splits:{...w.splits,[w.count]:split}}))}>
-      {visible.filter(c=>!maximized||c.id===maximized).map(c=><ChartPane key={c.id} session={session} config={c} active={active.id===c.id} maximized={maximized===c.id} tool={tool} done={()=>setTool('Cursor')} magnet={magnet} link={link.current} syncCrosshair={workspace.syncCrosshair}
+      {visible.filter(c=>!maximized||c.id===maximized).map(c=><ChartPane key={c.id} session={session} config={c} active={active.id===c.id} maximized={maximized===c.id} tool={tool} done={()=>{if(!controls.keep||tool.startsWith('Zoom'))setTool('Cursor');}}
+        magnet={controls.magnet} hidden={controls.hideDrawings} locked={controls.locked} hideStudies={controls.hideStudies} hideOrders={controls.hideOrders} link={link.current} syncCrosshair={workspace.syncCrosshair}
         notice={setNotice} alert={price=>{setAlertPrice(String(price));setAlertDialog(true);}}
         activate={()=>setWorkspace(w=>w.active===c.id?w:{...w,active:c.id})} maximize={()=>{setWorkspace(w=>({...w,active:c.id}));setMaximized(maximized?undefined:c.id);}}
         change={patch=>update(c.id,patch)} indicators={()=>{setDialog(c.id);setWorkspace(w=>({...w,active:c.id}));}} replayChanged={replaying=>setReplays(r=>({...r,[c.id]:replaying}))}/>) }
     </ChartGrid>
     {sidebar&&<aside class="workspace-sidebar">
       {objects?<section class="object-tree"><div class="section-heading"><h2>Object tree</h2><button class="icon-button" aria-label="Back to watchlist" onClick={()=>setObjects(false)}><Icon name="close"/></button></div><div class="object-tree-symbol">{active.symbol}<span>{active.drawings.filter(d=>d.symbol===active.symbol).length} drawings · {active.indicators.length} studies</span></div>
-        <div class="object-list">{active.drawings.filter(d=>d.symbol===active.symbol).map(d=><div key={d.id}><Icon name={toolIcons[d.tool]??'trend'}/><span>{d.text||d.tool}<small>{money(d.points[0]?.price)}</small></span><button class="icon-button" aria-label={`Delete ${d.tool} drawing`} onClick={()=>update(active.id,{drawings:active.drawings.filter(v=>v.id!==d.id)})}><Icon name="trash" size={15}/></button></div>)}
+        <div class="object-list">{active.drawings.filter(d=>d.symbol===active.symbol).map(d=><div key={d.id}><Icon name={toolIcon(d.tool)}/><span>{d.text||d.tool}<small>{money(d.points[0]?.price)}</small></span><button class="icon-button" aria-label={`Delete ${d.tool} drawing`} onClick={()=>update(active.id,{drawings:active.drawings.filter(v=>v.id!==d.id)})}><Icon name="trash" size={15}/></button></div>)}
         {!active.drawings.some(d=>d.symbol===active.symbol)&&<p class="watchlist-empty">Choose a drawing tool on the left, then click the chart.</p>}</div>
         <button class="manage-studies" onClick={()=>setDialog(active.id)}><Icon name="indicators"/>Manage {active.indicators.length} studies</button>
       </section>:<Watchlist symbols={symbols} quotes={market.quotes} selected={active.symbol} choose={choose} change={changeWatchlist} notice={setNotice}/>}

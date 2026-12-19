@@ -23,6 +23,8 @@ export class DrawingHistory {
     return stack;
   }
 
+  clear() { this.stacks.clear(); }
+
   can(chart: Chart, direction: keyof Stack) { return this.stack(chart)[direction].length > 0; }
 
   record(chart: Chart, drawings: Drawing[]) {

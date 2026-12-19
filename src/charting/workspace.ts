@@ -88,12 +88,12 @@ export interface ChartPoint { time: number; price: number }
 export interface Drawing { id: string; symbol: string; tool: DrawingTool; points: ChartPoint[]; color: string; text?: string }
 export interface PriceAlert { id: string; symbol: string; price: number; direction: 'crossing' | 'up' | 'down'; triggeredAt?: string; createdAt: string }
 export interface ChartConfig { id: string; symbol: string; timeframe: Timeframe; type: ChartType; scale: 'normal' | 'log' | 'percent' | 'indexed'; inverted?: boolean; extended: boolean; indicators: IndicatorInstance[]; drawings: Drawing[]; compare: string }
-export interface Workspace { version: 1; count: number; active: string; syncSymbol: boolean; syncTimeframe: boolean; syncCrosshair: boolean; syncViewRange: boolean; charts: ChartConfig[]; alerts: PriceAlert[]; splits: Record<string,{columns:number[];rows:number[]}> }
+export interface Workspace { version: 1; count: number; active: string; syncDrawings: boolean; syncSymbol: boolean; syncTimeframe: boolean; syncCrosshair: boolean; syncViewRange: boolean; charts: ChartConfig[]; alerts: PriceAlert[]; splits: Record<string,{columns:number[];rows:number[]}> }
 export const validSymbol = (symbol: string) => /^[A-Z][A-Z0-9.-]{0,14}$/.test(symbol);
 export const newIndicator = (type: string): IndicatorInstance => ({ id: crypto.randomUUID(), type, params: defaultParams(type) });
 export function initialWorkspace(symbols: string[]): Workspace {
   const defaults = [...new Set([...symbols, 'SPY', 'QQQ', 'NVDA', 'AAPL', 'TSLA', 'AMD'])];
-  return { version: 1, count: 4, active: 'chart-1', syncSymbol: false, syncTimeframe: false, syncCrosshair: true, syncViewRange: true, alerts: [], splits: {},
+  return { version: 1, count: 4, active: 'chart-1', syncDrawings: false, syncSymbol: false, syncTimeframe: false, syncCrosshair: true, syncViewRange: true, alerts: [], splits: {},
     charts: Array.from({ length: 6 }, (_, i) => ({ id: `chart-${i+1}`, symbol: defaults[i], timeframe: '5Min', type: 'Candles', scale: 'normal', extended: true, compare: '',
       indicators: [newIndicator('volume'), newIndicator('vwap')], drawings: [] })) };
 }
@@ -131,10 +131,24 @@ export function readWorkspace(vault: Pick<Vault, 'get'>, symbols: string[]): Wor
     const weights=(value:unknown):value is number[]=>Array.isArray(value)&&value.length>0&&value.length<=3&&value.every(n=>typeof n==='number'&&Number.isFinite(n)&&n>=.05&&n<=1)&&Math.abs(value.reduce((sum,n)=>sum+n,0)-1)<.001;
     if(/^[1-6]$/.test(key)&&record(split)&&weights(split.columns)&&weights(split.rows))splits[key]={columns:split.columns,rows:split.rows};
   }
-  return { ...base, charts, alerts, splits, count: typeof saved.count === 'number' && Number.isInteger(saved.count) && saved.count >= 1 && saved.count <= 6 ? saved.count : base.count,
+  return { ...base, syncDrawings:saved.syncDrawings===true, charts:saved.syncDrawings===true?shareDrawings(charts):charts, alerts, splits, count: typeof saved.count === 'number' && Number.isInteger(saved.count) && saved.count >= 1 && saved.count <= 6 ? saved.count : base.count,
     active: charts.some(c => c.id === saved.active) ? String(saved.active) : base.active, syncSymbol: saved.syncSymbol === true, syncTimeframe: saved.syncTimeframe === true, syncCrosshair: saved.syncCrosshair !== false, syncViewRange: saved.syncViewRange !== false };
 }
 export function crossed(alert: Pick<PriceAlert,'price'|'direction'>, previous: number, current: number): boolean {
   const up = previous < alert.price && current >= alert.price, down = previous > alert.price && current <= alert.price;
   return alert.direction === 'up' ? up : alert.direction === 'down' ? down : up || down;
+}
+
+/** Merge by identity when linking layouts. Every pane still filters by its own symbol. */
+export function shareDrawings(charts: ChartConfig[]): ChartConfig[] {
+  const unique = new Map<string,Drawing>();
+  for (const chart of charts) for (const drawing of chart.drawings) unique.set(drawing.id,drawing);
+  const drawings = [...unique.values()];
+  return charts.map(chart=>({...chart, drawings}));
+}
+
+export function workspaceForStorage(workspace: Workspace): Workspace {
+  if (!workspace.syncDrawings) return workspace;
+  // Store a shared drawing collection only once in the encrypted layout.
+  return {...workspace, charts:workspace.charts.map((chart,i)=>i?{...chart,drawings:[]}:chart)};
 }

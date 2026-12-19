@@ -70,3 +70,45 @@ test('each drawing instrument completes its gesture and renders in the chart',as
   }
   expect(broker.writes).toEqual([]);
 });
+
+test('group shortcuts, repeat, lock, visibility, sync and bulk removal work together',async({page},info)=>{
+  const {broker,x,y,tool}=await setup(page);
+  const button=(name:string)=>page.getByRole('button',{name,exact:true});
+  const price=page.locator('.object-list small');
+  await button('Stay in drawing mode').click();
+  await button('Trend tools').click();
+  await page.screenshot({path:info.outputPath('rail-menu.png')});
+  await page.getByRole('menuitemcheckbox',{name:'Horizontal line',exact:true}).click();
+  await page.mouse.click(x(.3),y(.5));
+  await page.mouse.click(x(.5),y(.25));
+  await expect(price).toHaveCount(2);
+  await expect(tool).toHaveValue('Horizontal');
+  await page.keyboard.press('Escape');
+  await expect(button('Horizontal tool')).toBeVisible();
+  await button('Lock all drawings').click();
+  await page.mouse.click(x(.3),y(.5));
+  await expect(page.locator('.drawing-edit')).toHaveCount(0);
+  await button('Lock all drawings').click();
+  await button('Hide options').click();
+  await page.getByRole('menuitemcheckbox',{name:'Hide indicators',exact:true}).click();
+  await expect(page.locator('.indicator-legend>span')).toHaveCount(0);
+  await button('Hide options').click();
+  await page.getByRole('menuitemcheckbox',{name:'Hide indicators',exact:true}).click();
+  await expect(page.locator('.indicator-legend>span')).toHaveCount(2);
+  await button('2 charts').click();
+  await page.locator('[data-chart-id="chart-2"] .chart-symbol').click();
+  await page.getByLabel('Chart ticker').fill('SPY');
+  await page.getByLabel('Chart ticker').press('Enter');
+  await expect(price).toHaveCount(0);
+  await button('Sync drawings in layout').click();
+  await expect(price).toHaveCount(2);
+  await button('Remove options').click();
+  await page.getByRole('menuitem',{name:'Remove drawings (2)'}).click();
+  await expect(price).toHaveCount(0);
+  await page.locator('[data-chart-id="chart-1"] .chart-symbol').click();
+  await expect(price).toHaveCount(0);
+  await page.keyboard.press('Control+z');
+  await expect(price).toHaveCount(2);
+  await expect(page.locator('.indicator-legend>span')).toHaveCount(4);
+  expect(broker.errors).toEqual([]);expect(broker.writes).toEqual([]);
+});

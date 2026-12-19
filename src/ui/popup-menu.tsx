@@ -6,6 +6,7 @@ import './popup-menu.css';
 export interface MenuItem {
   label: string;
   icon?: IconName;
+  stamp?: string;
   checked?: boolean;
   shortcut?: string;
   disabled?: boolean;
@@ -31,7 +32,13 @@ export function PopupMenu({ menu, close }: { menu: MenuSpec; close: () => void }
     node.style.top = place(menu.y, node.offsetHeight, innerHeight);
     (items[0] ?? node).focus({preventScroll: true});
     const outside = (e: Event) => {
-      if (e.target instanceof Node && !node.contains(e.target) && !menu.anchor?.contains(e.target)) close();
+      if (!(e.target instanceof Node) || node.contains(e.target)) return;
+      if (menu.anchor instanceof HTMLButtonElement && menu.anchor.contains(e.target)) return;
+      close();
+      if (e instanceof PointerEvent && e.button===0 && menu.anchor?.contains(e.target)) {
+        e.preventDefault();
+        e.stopPropagation();
+      }
     };
     const key = (e: KeyboardEvent) => {
       if (e.key === 'Tab') { close(); return; }
@@ -71,7 +78,7 @@ export function PopupMenu({ menu, close }: { menu: MenuSpec; close: () => void }
         <button key={item.label} role={item.checked === undefined ? 'menuitem' : 'menuitemcheckbox'}
           aria-checked={item.checked} disabled={item.disabled} class={item.danger ? 'danger' : ''}
           onClick={() => { close(); item.run(); }}>
-          <span>{item.icon && <Icon name={item.icon}/>}</span>{item.label}
+          <span>{item.stamp ?? (item.icon && <Icon name={item.icon}/>)}</span>{item.label}
           {item.checked ? <Icon name="check" size={16}/> : item.shortcut && <kbd>{item.shortcut}</kbd>}
         </button>)}</div>)}
   </div>, document.body);

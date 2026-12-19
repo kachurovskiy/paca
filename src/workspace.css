@@ -164,3 +164,26 @@ svg{flex-shrink:0}
 .chart-canvas[data-tool="Zoom in"] canvas{cursor:zoom-in}
 .chart-canvas[data-tool="Zoom out"] canvas{cursor:zoom-out}
 .zoom-selection{position:absolute;background:#2962ff26;border:1px solid #6394ff;pointer-events:none;z-index:4}
+.drawing-rail {gap:2px;min-height:0}
+.drawing-rail .rail-group {width:100%;display:flex;align-items:center;position:relative;flex-shrink:0}
+.drawing-rail .icon-button {flex:none;width:34px;height:33px;min-height:33px;color:#d1d4dc}
+.drawing-rail .rail-group>.icon-button {margin-left:4px}
+.drawing-rail .rail-more {display:grid;place-items:center;position:absolute;right:0;top:2px;bottom:2px;width:13px;border:0;padding:0;min-height:0;border-radius:3px;background:transparent;color:#787b86}
+.drawing-rail .rail-more:hover,.drawing-rail .rail-more[aria-expanded=true]{background:#363a45;color:#e0e3eb}
+.rail-divider {margin:5px 0}
+.rail-section {margin-top:12px}
+.rail-section:before {content:'';position:absolute;width:28px;height:1px;background:var(--line);top:-7px;left:calc(50% - 14px)}
+.drawing-toolbar .icon-button {padding:3px 4px;flex-shrink:0}
+.drawing-toolbar .icon-button+.icon-button {margin-left:-5px}
+@media(max-height:810px),(max-width:760px){
+  .drawing-rail {gap:1px;padding-block:4px}
+  .drawing-rail .icon-button {width:30px;min-height:29px;height:29px}
+  .drawing-rail .rail-group>.icon-button {margin-left:2px}
+  .drawing-rail .rail-more {width:12px}
+  .rail-divider{margin:3px 0}.rail-section{margin-top:7px}.rail-section:before{top:-4px}
+}
+@media(max-width:760px){
+  .drawing-toolbar {overflow-x:auto;scrollbar-width:none}
+  .drawing-toolbar select {max-width:108px;flex:none}
+  .drawing-toolbar .icon-button+.icon-button{margin-left:0}
+}

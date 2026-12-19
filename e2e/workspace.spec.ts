@@ -21,7 +21,8 @@ test('drawing rail, object tree, focus mode and responsive workspace remain usab
   await page.getByRole('button',{name:'6 charts',exact:true}).click();
   await expect(page.locator('[data-chart-id="chart-1"]').getByRole('button',{name:'Load older history for SPY',exact:true})).toBeInViewport();
   await page.getByRole('button',{name:'1 chart',exact:true}).click();
-  await page.getByRole('button',{name:'Horizontal tool',exact:true}).click();
+  await page.getByRole('button',{name:'Trend tools',exact:true}).click();
+  await page.getByRole('menuitemcheckbox',{name:'Horizontal line',exact:true}).click();
   const box=(await page.locator('.chart-canvas').boundingBox())!;
   await page.mouse.click(box.x+box.width*.55,box.y+box.height*.35);
   await page.getByRole('button',{name:'Object tree',exact:true}).click();
