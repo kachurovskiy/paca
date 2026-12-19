@@ -1,3 +1,4 @@
+import { measurement, priceChange } from './measurement';
 import { volumeProfile } from './volume-profile';
 import type { Candle } from './types';
 import type { Drawing } from './workspace';
@@ -6,7 +7,7 @@ import { freehand, patterns, pitchfork, stamps } from './tools';
 interface XY { x: number; y: number }
 export interface DrawingHit { drawing: Drawing; path: Path2D; points: XY[]; radius: number }
 interface DrawingSpace {
-  width: number; height: number; bars: Candle[];
+  width: number; height: number; bars: Candle[]; times: readonly number[]; interval: number;
   index(time: number): number;
   priceY(price: number): number | null;
   timeX(time: number): number | null;
@@ -45,8 +46,6 @@ export function drawObject(ctx:CanvasRenderingContext2D, d:Drawing, p:XY[], spac
     for(const sign of [-1,1])line(b.x,b.y,b.x-11*Math.cos(angle+sign*.45),b.y-11*Math.sin(angle+sign*.45));
   };
   const elapsed = Math.abs(index(end.time)-index(start.time));
-  const priceChange = delta.toFixed(2)+' ('+((end.price/start.price-1)*100).toFixed(2)+'%)';
-  const dateChange = elapsed+' bars · '+Math.round(Math.abs(end.time-start.time)/60)+'m';
   let fill=false, radius=8;
   ctx.save();
   ctx.strokeStyle=ctx.fillStyle=d.color;
@@ -93,12 +92,37 @@ export function drawObject(ctx:CanvasRenderingContext2D, d:Drawing, p:XY[], spac
       break;
     case 'Vertical': line(x,0,x,h);break;
     case 'Ray': case 'Extended line':ray(a,b,tool==='Extended line');break;
-    case 'Info line': case 'Measure': case 'Date range': case 'Price range': case 'Date and price range': {
+    case 'Measure': {
+      const {price,span}=measurement(start,end,space.times,space.interval);
+      const color=d.color!=='#e7b763'?d.color:delta<0?'#d82d43':'#2962ff';
+      const midX=x+dx/2, midY=y+dy/2;
+      ctx.fillStyle=color+'30';ctx.fillRect(x,y,dx,dy);
+      ctx.strokeStyle=color;ctx.lineWidth=1.5;
+      if(Math.abs(dx)>16)arrow({x,y:midY},{x:x2,y:midY});
+      else line(x,midY,x2,midY);
+      if(Math.abs(dy)>16)arrow({x:midX,y},{x:midX,y:y2});
+      else line(midX,y,midX,y2);
+      ctx.font='600 12px "DM Sans Variable",system-ui';
+      const width=Math.max(16,Math.min(w-6,Math.ceil(Math.max(ctx.measureText(price).width,ctx.measureText(span).width))+20));
+      const height=44;
+      const above=top-height-9,below=Math.max(y,y2)+9;
+      const preferred=dy<=0 ? (above>=3?above:below) : (below+height<h?below:above);
+      const bx=Math.max(3,Math.min(w-width-3,midX-width/2));
+      const by=Math.max(3,Math.min(h-height-3,preferred));
+      ctx.fillStyle=color;ctx.beginPath();ctx.roundRect(bx,by,width,height,5);ctx.fill();
+      ctx.fillStyle='#fff';ctx.textAlign='center';
+      ctx.fillText(price,bx+width/2,by+17,width-10);
+      ctx.fillText(span,bx+width/2,by+33,width-10);
+      textHit.rect(bx,by,width,height);
+      break;
+    }
+    case 'Info line': case 'Date range': case 'Price range': case 'Date and price range': {
       if(tool!=='Info line'){ path.rect(x,y,dx,dy);fill=true; }
       if(tool==='Price range')arrow(a,{x,y:y2});
       else if(tool==='Date range')arrow(a,{x:x2,y});
       else arrow(a,b);
-      const value=tool==='Date range'?dateChange:tool==='Price range'?priceChange:priceChange+' · '+dateChange;
+      const {price,span}=measurement(start,end,space.times,space.interval);
+      const value=tool==='Date range'?span:tool==='Price range'?price:price+' · '+span;
       text(value,Math.max(4,Math.min(w-ctx.measureText(value).width-5,left+4)),Math.max(14,top-6));
       break;
     }
@@ -300,7 +324,7 @@ export function drawObject(ctx:CanvasRenderingContext2D, d:Drawing, p:XY[], spac
     }
     case 'Forecast': case 'Arrow':
       arrow(a,b);
-      if(tool==='Forecast')text(end.price.toFixed(2)+' · '+priceChange,x2+5,y2-5);
+      if(tool==='Forecast')text(end.price.toFixed(2)+' · '+priceChange(start.price,end.price),x2+5,y2-5);
       break;
     case 'Arrow up': case 'Arrow down':
       ctx.lineWidth=3;arrow({x,y:y+(tool==='Arrow up'?24:-24)},a);break;

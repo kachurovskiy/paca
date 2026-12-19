@@ -74,7 +74,7 @@ export class DrawingLayer implements ISeriesPrimitive {
     target.useMediaCoordinateSpace(({ context: ctx, mediaSize }) => {
       const priceY=(price:number)=>api.series.priceToCoordinate(price);
       const timeX=(time:number)=>ts.timeToCoordinate(time as UTCTimestamp);
-      const space={...mediaSize,bars:this.bars,priceY,timeX,index};
+      const space={...mediaSize,bars:this.bars,times:this.times,interval:this.interval,priceY,timeX,index};
       const render=this.draft?[...this.drawings.filter(d=>d.id!==this.draft!.id),this.draft]:this.drawings;
       for(const d of render){
         const points=d.points.flatMap(point=>{
