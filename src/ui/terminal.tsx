@@ -1,6 +1,7 @@
 import { useEffect, useLayoutEffect, useRef, useState } from 'preact/hooks';
 import type { Session } from '../app/session';
 import type { Vault } from '../core/vault';
+import type { Candle } from '../charting/types';
 import type { Position } from '../core/types';
 import { isWorkingOrder } from '../core/orders';
 import { CHART_TYPES, DRAWING_TOOLS, INTERVALS, crossed, readWorkspace, shareDrawings, workspaceForStorage, validSymbol, type ChartConfig, type DrawingTool, type PriceAlert } from '../charting/workspace';
@@ -24,6 +25,7 @@ export function TerminalView({session,vault,symbols,changeWatchlist}:{session:Se
   const [dialog,setDialog]=useState<string>(),[alertDialog,setAlertDialog]=useState(false),[alertPrice,setAlertPrice]=useState(''),[direction,setDirection]=useState<PriceAlert['direction']>('crossing');
   const [ticker,setTicker]=useState(''),[compare,setCompare]=useState(''),[notice,setNotice]=useState(''),[tab,setTab]=useState<'positions'|'orders'|'alerts'>('positions');
   const [replays,setReplays]=useState<Record<string,boolean>>({}),[sidebar,setSidebar]=useState(true),[dock,setDock]=useState(true),[objects,setObjects]=useState(false);
+  const [activeBars, setActiveBars] = useState<readonly Candle[] | null>(null);
   const tickerInput=useRef<HTMLInputElement>(null);
   const history=useRef(new DrawingHistory()).current;
   useEffect(()=>{const shortcut=(event:KeyboardEvent)=>{
@@ -110,7 +112,7 @@ export function TerminalView({session,vault,symbols,changeWatchlist}:{session:Se
       <select aria-label="Price scale" value={active.scale} onChange={e=>update(active.id,{scale:e.currentTarget.value as ChartConfig['scale']})}><option value="normal">Linear</option><option value="log">Log</option><option value="percent">Percent</option><option value="indexed">Indexed to 100</option></select>
     </div>
     <ChartGrid count={maximized?1:workspace.count} split={maximized?undefined:workspace.splits[String(workspace.count)]} change={split=>setWorkspace(w=>({...w,splits:{...w.splits,[w.count]:split}}))}>
-      {visible.filter(c=>!maximized||c.id===maximized).map(c=><ChartPane key={c.id} session={session} config={c} active={active.id===c.id} maximized={maximized===c.id} tool={tool} done={()=>{if(!controls.keep||tool.startsWith('Zoom'))setTool('Cursor');}}
+      {visible.filter(c=>!maximized||c.id===maximized).map(c=><ChartPane key={c.id} publishBars={setActiveBars} session={session} config={c} active={active.id===c.id} maximized={maximized===c.id} tool={tool} done={()=>{if(!controls.keep||tool.startsWith('Zoom'))setTool('Cursor');}}
         magnet={controls.magnet} hidden={controls.hideDrawings} locked={controls.locked} hideStudies={controls.hideStudies} hideOrders={controls.hideOrders} link={link.current} syncCrosshair={workspace.syncCrosshair}
         notice={setNotice} alert={price=>{setAlertPrice(String(price));setAlertDialog(true);}}
         activate={()=>setWorkspace(w=>w.active===c.id?w:{...w,active:c.id})} maximize={()=>{setWorkspace(w=>({...w,active:c.id}));setMaximized(maximized?undefined:c.id);}}
@@ -123,7 +125,8 @@ export function TerminalView({session,vault,symbols,changeWatchlist}:{session:Se
         <button class="manage-studies" onClick={()=>setDialog(active.id)}><Icon name="indicators"/>Manage {active.indicators.length} studies</button>
       </section>:<Watchlist symbols={symbols} quotes={market.quotes} selected={active.symbol} choose={choose} change={changeWatchlist} notice={setNotice}/>}
       <div class="symbol-overview"><div><span class={`ticker-mark tone-${active.symbol.charCodeAt(0)%5}`}>{active.symbol[0]}</span><strong>{active.symbol}</strong><span>US EQUITY · {market.feed.toUpperCase()}</span></div><div class="symbol-price">{money(market.quotes[active.symbol]?.price)}<span class={(market.quotes[active.symbol]?.changePercent??0)>=0?'positive':'negative'}>{market.quotes[active.symbol]?.changePercent!=null?`${market.quotes[active.symbol].changePercent!>=0?'+':''}${market.quotes[active.symbol].changePercent!.toFixed(2)}%`:'—'}</span></div></div>
-      <QuickTrade session={session} symbol={active.symbol} replaying={!!replays[active.id]} notice={setNotice} onCloseReady={fn=>{closePosition.current=fn;}}/>
+      <QuickTrade session={session} chart={active} bars={activeBars} riskPercent={workspace.riskPercent}
+        changeRisk={riskPercent=>setWorkspace(w=>({...w,riskPercent}))} replaying={!!replays[active.id]} notice={setNotice} onCloseReady={fn=>{closePosition.current=fn;}}/>
     </aside>}
     <section class={`trading-dock ${dock?'':'collapsed'}`}><div class="dock-tabs">{(['positions','orders','alerts'] as const).map(t=><button aria-pressed={tab===t} onClick={()=>{setTab(t);setDock(true);}}>{t} <span>{t==='positions'?portfolio.positions.length:t==='orders'?working.length:workspace.alerts.filter(a=>!a.triggeredAt).length}</span></button>)}<div class="toolbar-spacer"/><span class="dock-broker">ALPACA</span><button onClick={()=>void act(()=>session.trading.reconcile())}>Reconcile</button><button class="icon-button" aria-label={dock?'Collapse trading panel':'Expand trading panel'} title={dock?'Collapse trading panel':'Expand trading panel'} onClick={()=>setDock(!dock)}><Icon name="chevron"/></button></div>
       <UncertainOrders trading={session.trading}/>

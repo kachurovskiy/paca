@@ -29,7 +29,8 @@ const timeLabel=new Intl.DateTimeFormat('en-US',{timeZone:'America/New_York',hou
 const dateLabel=new Intl.DateTimeFormat('en-US',{timeZone:'America/New_York',month:'short',day:'numeric'});
 const crosshairLabel=new Intl.DateTimeFormat('en-US',{timeZone:'America/New_York',month:'short',day:'numeric',hour:'2-digit',minute:'2-digit'});
 
-export function ChartPane({ session, config, active, maximized, tool, magnet, link, syncCrosshair, change, activate, maximize, indicators, replayChanged, alert, notice, done, hidden=false, locked=false, hideStudies=false, hideOrders=false }: {
+export function ChartPane({ session, config, active, maximized, tool, magnet, link, syncCrosshair, publishBars, change, activate, maximize, indicators, replayChanged, alert, notice, done, hidden=false, locked=false, hideStudies=false, hideOrders=false }: {
+  publishBars: (bars: readonly Candle[] | null) => void;
   done: () => void; hidden?: boolean; locked?: boolean; hideStudies?: boolean; hideOrders?: boolean;
   alert: (price:number) => void; notice: (message:string) => void;
   session: Session; config: ChartConfig; active: boolean; maximized: boolean; tool: DrawingTool; magnet: boolean; link: ChartLink; syncCrosshair: boolean;
@@ -43,6 +44,8 @@ export function ChartPane({ session, config, active, maximized, tool, magnet, li
   const times=useRef<number[]>([]);
   const loadOlder=useRef<()=>Promise<void>>(),loadOlderComparison=useRef<()=>Promise<void>>();
   const [loadingOlder,setLoadingOlder]=useState(false),[moreHistory,setMoreHistory]=useState(true);
+  const source = `${config.symbol}/${config.timeframe}/${market.feed}`;
+  const loadedSource = useRef<string>();
   const [history,setHistory]=useState<Candle[]>([]), [comparison,setComparison]=useState<Candle[]>([]), [error,setError]=useState(''), [loading,setLoading]=useState(true);
   const [hover,setHover]=useState<Candle>(), [replay,setReplay]=useState<number | null>(null), [playing,setPlaying]=useState(false), [speed,setSpeed]=useState(2), [now,setNow]=useState(Date.now());
   const [menu,setMenu]=useState<MenuSpec>();
@@ -60,6 +63,7 @@ export function ChartPane({ session, config, active, maximized, tool, magnet, li
     const load=async(older=false)=>{ if(busy)return;busy=true;if(older)setLoadingOlder(true);
       try {const bars=await session.market.bars(config.symbol,config.timeframe,controller.signal,older);if(!controller.signal.aborted){
         const next=bars.length?Date.parse(bars[0].t):Infinity;if(older)setMoreHistory(next<first);first=next;
+        loadedSource.current = source;
         setHistory(liveCandle(candles(bars),session.market.model.quotes[config.symbol],config.timeframe));setError('');
         if(older)await loadOlderComparison.current?.();}}
       catch(e){if(!controller.signal.aborted)setError(e instanceof Error?e.message:'Chart history unavailable.');}
@@ -84,6 +88,11 @@ export function ChartPane({ session, config, active, maximized, tool, magnet, li
   const replayLength=visibleHistory.length;
   const bars=useMemo(()=>replay===null?visibleHistory:visibleHistory.slice(0,replay),[visibleHistory,replay]);
   dataRef.current=bars;
+  // Only the active pane supplies analysis. Never label the previous load's
+  // candles with a new symbol, timeframe or feed while its request is pending.
+  useLayoutEffect(() => {
+    if (active) publishBars(loadedSource.current === source && !loading && !error && replay === null ? bars : null);
+  }, [active, source, bars, loading, error, replay, publishBars]);
   useEffect(()=>{
     if(!playing || replay===null)return;
     const timer=setInterval(()=>setReplay(value=>{if(value===null)return null;if(value>=replayLength){setPlaying(false);return value;}return value+1;}),1000/speed);

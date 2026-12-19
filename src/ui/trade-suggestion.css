@@ -1,0 +1,20 @@
+.trade-suggestion {
+  margin:2px 0 12px;padding:10px;border:1px solid var(--line);border-radius:6px;
+  background:var(--page);font-size:.75rem;font-variant-numeric:tabular-nums
+}
+.setup-heading,.setup-direction,.setup-risk,.setup-actions,.trade-suggestion dl {
+  display:flex;align-items:center;justify-content:space-between;gap:4px 8px;flex-wrap:wrap
+}
+.setup-heading strong,.setup-direction strong {font-size:.8125rem}
+.setup-heading label {display:flex;align-items:center;gap:4px;font-size:inherit}
+.setup-heading input {width:5em;text-align:right;font-size:.8125rem;min-height:26px;padding:3px 4px}
+.setup-direction {margin-top:8px;padding-top:8px;border-top:1px solid var(--line)}
+.trade-suggestion dl {margin:8px 0}
+.trade-suggestion dt,.trade-suggestion span,.trade-suggestion p {color:var(--muted)}
+.trade-suggestion dd {font-size:.8125rem;margin:0;font-weight:650}
+.trade-suggestion p {margin:5px 0 0;font-size:inherit;line-height:1.4}
+.trade-suggestion summary {margin-top:6px;color:var(--accent-text);cursor:pointer}
+.setup-actions {margin-top:8px}
+.setup-actions button {flex:1;min-height:29px;padding:4px 8px}
+.setup-actions button:first-child {color:var(--accent-text);background:var(--selected);border-color:#b9ccff}
+.ticket-risk {display:flex;align-items:center;justify-content:space-between;font-size:.75rem;margin-bottom:8px}
