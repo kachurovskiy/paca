@@ -48,11 +48,18 @@ export class DrawingLayer implements ISeriesPrimitive {
   private interval = 60;
   preview(value?: Drawing) { this.draft=value; this.api?.requestUpdate(); }
   private hits: DrawingHit[] = [];
+  hasPositions = false;
   private tester?: CanvasRenderingContext2D;
   hit(x:number,y:number) {
     const ctx=this.tester??=document.createElement('canvas').getContext('2d')!;
     for(let i=this.hits.length-1;i>=0;i--){
-      const {drawing,points,path,radius}=this.hits[i];
+      const hit=this.hits[i];
+      if('positionHit' in hit){
+        const handle=hit.positionHit(x,y);
+        if(handle)return {drawing:hit.drawing,point:-1,handle};
+        continue;
+      }
+      const {drawing,points,path,radius}=hit;
       const point=freehand(drawing.tool)?-1:points.findIndex(p=>Math.hypot(x-p.x,y-p.y)<=radius);
       ctx.lineWidth=2*radius;
       if(point>=0||ctx.isPointInStroke(path,x,y))return {drawing,point};
@@ -67,7 +74,7 @@ export class DrawingLayer implements ISeriesPrimitive {
     this.api?.requestUpdate();
   }
   private draw(target: CanvasRenderingTarget2D) {
-    this.hits=[];
+    this.hits=[];this.hasPositions=false;
     const api=this.api; if (!api || !this.bars.length) return;
     const ts=api.chart.timeScale();
     const index=(time: number) => { let lo=0,hi=this.bars.length-1; while(lo<hi) { const mid=(lo+hi)>>1; if (this.bars[mid].time<time) lo=mid+1; else hi=mid; } return lo; };
@@ -83,7 +90,10 @@ export class DrawingLayer implements ISeriesPrimitive {
         });
         if(points.length!==d.points.length)continue;
         const hit=drawObject(ctx,d,points,space);
-        if(d!==this.draft)this.hits.push(hit);
+        if(d!==this.draft){
+          this.hits.push(hit);
+          if('positionHit' in hit)this.hasPositions=true;
+        }
       }
     });
   }

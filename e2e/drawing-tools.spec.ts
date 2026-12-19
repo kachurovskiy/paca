@@ -130,3 +130,47 @@ test('a drag places both anchors and the context menu targets just the clicked d
   await expect(items).toHaveCount(2);
   expect(broker.errors).toEqual([]);expect(broker.writes).toEqual([]);
 });
+
+test('position grips edit individual prices, resize time and move both zones with undo',async({page},info)=>{
+  const {broker,x,y,tool}=await setup(page);
+  const canvas=page.locator('.chart-canvas');
+  const drag=async(a:number,b:number,c:number,d:number)=>{
+    await page.mouse.move(x(a),y(b));
+    await page.mouse.down();
+    await page.mouse.move(x(c),y(d),{steps:8});
+    await page.mouse.up();
+  };
+  const grip=async(a:number,b:number,type:string)=>{
+    await expect(async()=>{
+      await page.mouse.move(x(a),y(b));
+      await expect(canvas).toHaveAttribute('data-position-grip',type,{timeout:250});
+    }).toPass({timeout:3000});
+  };
+  await tool.selectOption('Long position');
+  await drag(.25,.49,.64,.32);
+  await expect(page.locator('.drawing-edit')).toBeVisible();
+  const price=page.locator('.object-list small'),initial=await price.innerText();
+  await grip(.35,.66,'price');
+  await drag(.35,.66,.42,.59);
+  await grip(.35,.59,'price');
+  await grip(.35,.32,'price');
+  await page.screenshot({path:info.outputPath('position-edit.png')});
+  await page.keyboard.press('Control+z');
+  await grip(.35,.66,'price');
+  await drag(.35,.32,.37,.24);
+  await grip(.35,.24,'price');
+  await grip(.35,.66,'price');
+  await drag(.35,.49,.35,.45);
+  await expect(price).not.toHaveText(initial);
+  await grip(.35,.24,'price');
+  await grip(.35,.66,'price');
+  await grip(.64,.45,'time');
+  await drag(.64,.45,.75,.50);
+  await grip(.75,.45,'time');
+  await grip(.7,.57,'move');
+  await drag(.7,.57,.72,.62);
+  await grip(.7,.5,'price');
+  await grip(.7,.71,'price');
+  await grip(.7,.29,'price');
+  expect(broker.errors).toEqual([]);expect(broker.writes).toEqual([]);
+});

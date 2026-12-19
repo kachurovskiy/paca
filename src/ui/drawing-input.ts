@@ -2,7 +2,8 @@ import type { IChartApi, ISeriesApi, Logical, SeriesType } from 'lightweight-cha
 import type { Candle } from '../charting/types';
 import type { ChartConfig, ChartPoint, Drawing, DrawingTool } from '../charting/workspace';
 import { defaultDrawingColor } from '../charting/drawing-colors';
-import { cursorTool, freehand, pathTool, pointsNeeded, textTool } from '../charting/tools';
+import { cursorTool, freehand, pathTool, pointsNeeded, positionTool, textTool } from '../charting/tools';
+import { dragPosition, positionLevels, positionPoints, type PositionHandle } from '../charting/position-drawing';
 import { measurement } from '../charting/measurement';
 import { indexAtTime, timeAtIndex } from '../charting/view-range';
 import type { DrawingLayer } from '../charting/primitives';
@@ -66,17 +67,24 @@ export function attachDrawingInput({element, chart, main, layer, state, bars, ti
   };
 
   let points:ChartPoint[]=[];
-  let drag:{drawing:Drawing;point:number;origin:ChartPoint;preview?:Drawing}|undefined;
+  let drag:{drawing:Drawing;point:number;handle?:PositionHandle;origin:ChartPoint;preview?:Drawing}|undefined;
   let zoom:{x:number;y:number;box:HTMLElement}|undefined;
   let pointer:number|undefined;
   let start:{x:number;y:number}|undefined;
+  const clearGrip=()=>{delete element.dataset.positionGrip;};
   const cancel=()=>{
+    clearGrip();
     if(pointer!==undefined&&element.hasPointerCapture(pointer))element.releasePointerCapture(pointer);
     ruler?.readout.remove();ruler=undefined;
     pointer=undefined;start=undefined;zoom?.box.remove();zoom=undefined;drag=undefined;points=[];layer.preview();
   };
   const make=(points:ChartPoint[]):Drawing=>{
     const tool=activeTool();
+    if(positionTool(tool)&&points.length===2){
+      const [a,b]=points,ts=times(),step=interval();
+      const end=a.time===b.time?timeAtIndex(indexAtTime(a.time,ts,step)+18,ts,step):b.time;
+      points=positionPoints(a.time,end,positionLevels(tool,points));
+    }
     return {id:'preview',symbol:state().config.symbol,tool,points,color:defaultDrawingColor(tool)};
   };
   const show=(drawing:Drawing)=>{
@@ -97,6 +105,7 @@ export function attachDrawingInput({element, chart, main, layer, state, bars, ti
     cancel();
     if(textTool(drawing.tool)){annotate(drawing);return;}
     s.change({drawings:[...s.config.drawings,drawing]});
+    if(positionTool(drawing.tool)&&!s.locked&&!s.hidden)select(drawing.id);
     s.done();
   };
   const preview=(point:ChartPoint)=>{
@@ -162,7 +171,18 @@ export function attachDrawingInput({element, chart, main, layer, state, bars, ti
   };
   const move=(event:PointerEvent)=>{
     if(pointer!==undefined&&pointer!==event.pointerId)return;
-    if(!drag&&!zoom&&!points.length)return;
+    if(!drag&&!zoom&&!points.length){
+      let handle: PositionHandle | undefined;
+      if(layer.hasPositions&&!event.buttons&&!event.shiftKey&&!state().locked&&!state().hidden&&cursorTool(activeTool())){
+        const {x,y}=coordinates(event);
+        handle=layer.hit(x,y)?.handle;
+      }
+      if(handle){
+        const grip=handle==='move'?'move':handle==='start'||handle==='end'?'time':'price';
+        if(element.dataset.positionGrip!==grip)element.dataset.positionGrip=grip;
+      }else if(element.dataset.positionGrip)clearGrip();
+      return;
+    }
     const {x,y}=coordinates(event);
     if(zoom){
       const size=chart.paneSize(0),toX=Math.max(0,Math.min(x,size.width)),toY=Math.max(0,Math.min(y,size.height));
@@ -174,10 +194,12 @@ export function attachDrawingInput({element, chart, main, layer, state, bars, ti
     if(drag){
       const {origin,drawing,point:index}=drag,ts=times(),step=interval();
       const shift=indexAtTime(point.time,ts,step)-indexAtTime(origin.time,ts,step);
-      const next=drawing.points.map((p,i)=>index>=0?(i===index?point:p):{
-        price:p.price+point.price-origin.price,time:timeAtIndex(indexAtTime(p.time,ts,step)+shift,ts,step)
-      });
-      if(next.some(p=>p.price<=0))return;
+      const shiftTime=(time:number)=>timeAtIndex(indexAtTime(time,ts,step)+shift,ts,step);
+      const next=drag.handle?dragPosition(drawing.tool,drawing.points,drag.handle,point.price-origin.price,shiftTime):
+        drawing.points.map((p,i)=>index>=0?(i===index?point:p):{
+          price:p.price+point.price-origin.price,time:shiftTime(p.time)
+        });
+      if(!next||next.some(p=>p.price<=0))return;
       layer.preview(drag.preview={...drawing,points:next});consume(event);
     }else if(freehand(activeTool())){
       points.push(point);layer.preview(make(points));consume(event);
@@ -234,6 +256,7 @@ export function attachDrawingInput({element, chart, main, layer, state, bars, ti
   window.addEventListener('keydown',key,true);
   element.addEventListener('pointerdown',down,true);
   element.addEventListener('pointermove',move,true);
+  element.addEventListener('pointerleave',clearGrip);
   element.addEventListener('pointerup',up,true);
   element.addEventListener('pointercancel',up,true);
   element.addEventListener('wheel',lead,{capture:true,passive:true});
@@ -242,6 +265,7 @@ export function attachDrawingInput({element, chart, main, layer, state, bars, ti
     window.removeEventListener('keydown',key,true);
     element.removeEventListener('pointerdown',down,true);
     element.removeEventListener('pointermove',move,true);
+    element.removeEventListener('pointerleave',clearGrip);
     element.removeEventListener('pointerup',up,true);
     element.removeEventListener('pointercancel',up,true);
     element.removeEventListener('wheel',lead,true);

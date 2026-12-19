@@ -151,6 +151,9 @@ svg{flex-shrink:0}
   .trading-dock{grid-column:1/-1;grid-row:4;height:190px;width:auto;max-height:none;order:unset}.trading-dock.collapsed{height:39px}.dock-tabs{overflow-x:auto;gap:0}.dock-tabs button{font-size:.8125rem}.dock-broker{display:none}.section-heading>span{display:inline}.quick-sides{grid-template-columns:1fr 1fr}.quote-spread>span{display:inline}.session-footer{font-size:.6875rem;gap:8px}.chart-attribution{margin-left:0}.chart-heading{gap:4px}.chart-source{display:none}.chart-ohlc{gap:5px}.chart-actions button{min-width:22px}.indicator-legend button{font-size:.6875rem}
 }
 .chart-canvas{position:relative}
+.chart-canvas[data-position-grip="price"] canvas{cursor:ns-resize!important}
+.chart-canvas[data-position-grip="time"] canvas{cursor:ew-resize!important}
+.chart-canvas[data-position-grip="move"] canvas{cursor:move!important}
 .chart-canvas[data-tool="Dot"] canvas{cursor:url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' width='12' height='12'%3E%3Ccircle cx='6' cy='6' r='4' fill='%232962ff' stroke='white'/%3E%3C/svg%3E") 6 6,crosshair}
 .chart-canvas[data-tool="Arrow cursor"] canvas{cursor:default}
 .chart-canvas[data-tool="Eraser"] canvas{cursor:cell}

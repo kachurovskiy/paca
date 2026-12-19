@@ -61,7 +61,11 @@ export function ChartPane({ session, config, active, maximized, tool, magnet, li
   useLayoutEffect(()=>{ setReplay(null); setPlaying(false); replayChanged(false); setSelected(undefined); setHover(undefined); setHoverTime(undefined); },[config.symbol,config.timeframe]);
   useLayoutEffect(()=>{
     input.current?.cancel();setSelected(undefined);setAnchor(undefined);
-  },[tool,config.symbol,config.type,config.timeframe,locked,hidden]);
+  },[config.symbol,config.type,config.timeframe,locked,hidden]);
+  useLayoutEffect(()=>{
+    input.current?.cancel();setAnchor(undefined);
+    if(tool!=='Cursor')setSelected(undefined);
+  },[tool]);
   useLayoutEffect(()=>{if(!active){input.current?.cancel();setSelected(undefined);setAnchor(undefined);}},[active]);
   useEffect(()=>{
     const controller=new AbortController(); let busy=false,first=Infinity;

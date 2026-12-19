@@ -3,10 +3,13 @@ import { volumeProfile } from './volume-profile';
 import type { Candle } from './types';
 import type { Drawing } from './workspace';
 import { drawingColor } from './drawing-colors';
-import { freehand, patterns, pitchfork, stamps } from './tools';
+import { drawPosition } from './draw-position';
+import { freehand, patterns, pitchfork, positionTool, stamps } from './tools';
 
 interface XY { x: number; y: number }
-export interface DrawingHit { drawing: Drawing; path: Path2D; points: XY[]; radius: number }
+export type DrawingHit = { drawing: Drawing } & (
+  { path: Path2D; points: XY[]; radius: number } | { positionHit: ReturnType<typeof drawPosition> }
+);
 interface DrawingSpace {
   width: number; height: number; bars: Candle[]; times: readonly number[]; interval: number;
   index(time: number): number;
@@ -26,6 +29,7 @@ export function drawObject(ctx:CanvasRenderingContext2D, d:Drawing, p:XY[], spac
   const [start,end=start,third=end] = d.points, delta=end.price-start.price;
   const left=Math.min(x,x2), right=Math.max(x,x2), top=Math.min(y,y2);
   const tool=d.tool, stamp=stamps[tool], labels=patterns[tool];
+  if(positionTool(tool))return {drawing:d,positionHit:drawPosition(ctx,d,x,x2,w,priceY)};
   const path = new Path2D();
   const line = (x1:number,y1:number,x2:number,y2:number) => {
     path.moveTo(x1,y1);path.lineTo(x2,y2);
@@ -249,17 +253,6 @@ export function drawObject(ctx:CanvasRenderingContext2D, d:Drawing, p:XY[], spac
         if(tool==='Cyclic lines')line(px,0,px,h);
         else {path.moveTo(px,h);path.arc(px+step/2,h,step/2,Math.PI,tau);}
       }
-      break;
-    }
-    case 'Long position': case 'Short position': {
-      const risk=Math.abs(delta),target=start.price+(tool==='Long position'?risk:-risk),stop=2*start.price-target;
-      const ty=priceY(target),sy=priceY(stop);
-      if(ty===null||sy===null)break;
-      ctx.fillStyle='#26a69a30';ctx.fillRect(left,y,right-left,ty-y);
-      ctx.fillStyle='#ef535030';ctx.fillRect(left,y,right-left,sy-y);
-      ctx.fillStyle=d.color;line(left,y,right,y);
-      text('Entry '+start.price.toFixed(2)+' · R/R 1:1',left+4,y-4);
-      text('Target '+target.toFixed(2),left+4,ty-3);text('Stop '+stop.toFixed(2),left+4,sy-3);
       break;
     }
     case 'Fixed range volume profile': case 'Anchored volume profile': {
