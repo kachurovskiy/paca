@@ -112,8 +112,9 @@ export class Portfolio {
     }
     const { trades, summary } = this.cachedHistory;
     const fresh = this.model.syncedAt !== null && this.now() - this.model.syncedAt <= 30_000;
+    const marks = new Map(fresh ? this.model.positions.map(p => [p.symbol, p.currentPrice]) : []);
     return { trades, summary, complete: activitiesComplete,
-      tickers: aggregateTickerHistory(trades.trades, symbol => fresh ? this.model.positions.find(position => position.symbol === symbol)?.currentPrice : null) };
+      tickers: aggregateTickerHistory(trades.trades, symbol => marks.get(symbol)) };
   }
   dispose(): void { this.disposed = true; this.pauseHistory(); this.unwatchAccount(); this.listeners.clear(); this.historyRequest++; }
 }

@@ -5,7 +5,7 @@ export interface HistoryTrade {
   side?: 'long' | 'short';
   id: string;
   symbol: string;
-  /** Earliest contributing buy order; simultaneous orders may share a trade. */
+  /** Earliest contributing entry order; simultaneous orders may share a trade. */
   buyOrderId: string;
   openedAt: string;
   lastActivityAt: string;
@@ -21,20 +21,11 @@ export interface HistoryTrade {
   realizedPl: number;
 }
 
-/** A complete fill history can identify shorts: apply the same FIFO engine with sides inverted. */
-export function reconstructDirectionalTrades(activities: readonly TradeActivity[]): ReconstructedTradeHistory {
-  const longs = reconstructTrades(activities);
-  const shorts = reconstructTrades(activities.map(fill => ({ ...fill, side: fill.side === 'buy' ? 'sell' : 'buy' })));
-  return {
-    trades: [...longs.trades.map(trade => ({ ...trade, side: 'long' as const })),
-      ...shorts.trades.map(trade => ({ ...trade, id: `short:${trade.id}`, side: 'short' as const, realizedPl: -trade.realizedPl }))]
-      .sort((a,b) => compareTimes(b.lastActivityAt,a.lastActivityAt) || compareText(a.id,b.id)),
-    realizedExits: [...longs.realizedExits,...shorts.realizedExits.map(exit => ({ ...exit, tradeId: `short:${exit.tradeId}`, realizedPl: -exit.realizedPl }))],
-    unmatchedSellQty: 0, unmatchedSellCount: 0, excludedOptionCount: longs.excludedOptionCount,
-  };
-}
+/** Complete imports include shorts. Partial imports leave unmatched sells unpriced. */
+export const reconstructDirectionalTrades = (activities: readonly TradeActivity[]) => reconstruct(activities, true);
+export const reconstructTrades = (activities: readonly TradeActivity[]) => reconstruct(activities, false);
 
-/** The matched long portion of one sell fill, grouped by its assembled trade. */
+/** The matched portion of one closing fill, grouped by its assembled trade. */
 export interface HistoryRealizedExit {
   id: string;
   tradeId: string;
@@ -59,14 +50,14 @@ interface TradeTotals {
   exitValue: number;
 }
 
-interface BuyLot {
+interface EntryLot {
   totals: TradeTotals;
   qty: number;
   price: number;
 }
 
 interface Inventory {
-  lots: BuyLot[];
+  lots: EntryLot[];
   firstLot: number;
   shortQty: number;
 }
@@ -87,14 +78,14 @@ function compareText(a: string, b: string): number {
 // as shares or guess their multiplier.
 const optionSymbol = /^[A-Z][A-Z0-9.]* *\d{6}[CP]\d{8}$/i;
 
-function buyOrderKey(fill: TradeActivity): string {
-  return JSON.stringify([fill.symbol, fill.orderId]);
+function entryKey(fill: TradeActivity): string {
+  return (fill.side === 'sell' ? 'short:' : '') + JSON.stringify([fill.symbol, fill.orderId]);
 }
 
-/** Connect partial orders and simultaneous buys before assigning any exits. */
-function groupBuyOrders(fills: readonly TradeActivity[]): Map<string, TradeActivity> {
+/** Connect partial orders and simultaneous entries before assigning any exits. */
+function groupEntries(fills: readonly TradeActivity[], complete: boolean): Map<string, TradeActivity> {
   const balances = new Map<string, number>();
-  const firstBuys = new Map<string, TradeActivity>();
+  const firstEntries = new Map<string, TradeActivity>();
   const parents = new Map<string, string>();
   const sequence = new Map<string, number>();
   const atTime = new Map<string, string>();
@@ -114,20 +105,20 @@ function groupBuyOrders(fills: readonly TradeActivity[]): Map<string, TradeActiv
     const qty = quantity(fill.qty);
     const balance = quantity((balances.get(fill.symbol) ?? 0) + (fill.side === 'buy' ? qty : -qty));
     balances.set(fill.symbol, balance);
-    // A buy used entirely to cover an unmatched sell contributes no long lot.
-    if (fill.side !== 'buy' || balance <= 0) continue;
-    const id = buyOrderKey(fill);
+    // A reversal contributes only its opening portion to the new direction.
+    if (fill.side === 'buy' ? balance <= 0 : !complete || balance >= 0) continue;
+    const id = entryKey(fill);
     if (!parents.has(id)) {
       parents.set(id, id);
-      firstBuys.set(id, fill);
+      firstEntries.set(id, fill);
       sequence.set(id, sequence.size);
     }
-    const instant = JSON.stringify([fill.symbol, Date.parse(fill.transactionTime), subMillisecond(fill.transactionTime)]);
+    const instant = JSON.stringify([fill.symbol, fill.side, Date.parse(fill.transactionTime), subMillisecond(fill.transactionTime)]);
     const previous = atTime.get(instant);
     if (previous) {
       const a = root(previous);
       const b = root(id);
-      // Keep the earliest contributing buy as the stable trade identity, even
+      // Keep the earliest contributing entry as the stable trade identity, even
       // when a later partial fill connects two previously separate groups.
       if (sequence.get(a)! < sequence.get(b)!) parents.set(b, a);
       else parents.set(a, b);
@@ -136,19 +127,24 @@ function groupBuyOrders(fills: readonly TradeActivity[]): Map<string, TradeActiv
     }
   }
 
-  return new Map([...parents.keys()].map(id => [id, firstBuys.get(root(id))!]));
+  return new Map([...parents.keys()].map(id => [id, firstEntries.get(root(id))!]));
 }
 
-/** Reconstruct supported long trades from executed fills, using FIFO before fees. */
-export function reconstructTrades(activities: readonly TradeActivity[]): ReconstructedTradeHistory {
+/** Match each fill to opposing lots first, opening any remainder in its own direction. */
+function reconstruct(activities: readonly TradeActivity[], complete: boolean): ReconstructedTradeHistory {
   const seen = new Set<string>();
   const trades = new Map<string, TradeTotals>();
-  const realizedExits: HistoryRealizedExit[] = [];
+  const realizedExits: HistoryRealizedExit[] = [], covers: HistoryRealizedExit[] = [];
   const inventories = new Map<string, Inventory>();
   let unmatchedSellQty = 0;
   let unmatchedSellCount = 0;
   let excludedOptionCount = 0;
-  const fills = [...activities].sort((a, b) => compareTimes(a.transactionTime, b.transactionTime) || compareText(a.id, b.id)).filter(fill => {
+  // Sort once for both directions and reuse parsed times when ordering the result.
+  const times = new Map<string, number>();
+  for (const {transactionTime: at} of activities) times.set(at, Date.parse(at));
+  const compare = (a: string, b: string) => a === b ? 0 : times.get(a)! - times.get(b)! || compareTimes(a,b);
+  const chronological = [...activities].sort((a,b) => compare(a.transactionTime, b.transactionTime) || compareText(a.id, b.id));
+  const fills = chronological.filter(fill => {
     if (seen.has(fill.id)) return false;
     seen.add(fill.id);
     if (!(quantity(fill.qty) > 0)) return false;
@@ -158,7 +154,7 @@ export function reconstructTrades(activities: readonly TradeActivity[]): Reconst
     }
     return true;
   });
-  const buyGroups = groupBuyOrders(fills);
+  const entryGroups = groupEntries(fills, complete);
 
   for (const fill of fills) {
     let remaining = quantity(fill.qty);
@@ -168,66 +164,38 @@ export function reconstructTrades(activities: readonly TradeActivity[]): Reconst
       inventories.set(fill.symbol, inventory);
     }
 
-    if (fill.side === 'buy') {
-      // An earlier unmatched sell can be a short sale (or missing historical
-      // inventory). Exclude its subsequent cover rather than inventing a long
-      // position or assigning a fabricated entry price to that earlier sell.
+    const buying = fill.side === 'buy';
+    if (buying && inventory.shortQty > 0) {
+      // Partial imports cannot assign a cost basis to a prior unmatched sale.
       const covered = Math.min(remaining, inventory.shortQty);
       remaining = quantity(remaining - covered);
       inventory.shortQty = quantity(inventory.shortQty - covered);
       if (!remaining) continue;
-
-      const firstBuy = buyGroups.get(buyOrderKey(fill))!;
-      const id = buyOrderKey(firstBuy);
-      let totals = trades.get(id);
-      if (!totals) {
-        totals = {
-          trade: {
-            id, symbol: fill.symbol, buyOrderId: firstBuy.orderId,
-            openedAt: fill.transactionTime, lastActivityAt: fill.transactionTime,
-            lastSoldAt: null, closedAt: null, qty: 0, openQty: 0, soldQty: 0,
-            entryPrice: 0, exitPrice: null, openCostBasis: 0,
-            realizedCostBasis: 0, realizedPl: 0,
-          },
-          entryValue: 0,
-          exitValue: 0,
-        };
-        trades.set(id, totals);
-      }
-      const trade = totals.trade;
-      trade.qty = quantity(trade.qty + remaining);
-      trade.openQty = quantity(trade.openQty + remaining);
-      totals.entryValue += remaining * fill.price;
-      trade.entryPrice = totals.entryValue / trade.qty;
-      trade.openCostBasis = totals.entryValue - trade.realizedCostBasis;
-      trade.lastActivityAt = fill.transactionTime;
-      trade.closedAt = null;
-      // Keep individual fill lots: a later fill of this order must not alter
-      // the basis of shares already sold, or jump ahead of another buy order.
-      inventory.lots.push({ totals, qty: remaining, price: fill.price });
-      continue;
     }
 
     const fillExits = new Map<string, HistoryRealizedExit>();
     while (remaining > 0 && inventory.firstLot < inventory.lots.length) {
       const lot = inventory.lots[inventory.firstLot];
-      const sold = Math.min(remaining, lot.qty);
       const trade = lot.totals.trade;
+      const covering = trade.side === 'short';
+      if (buying !== covering) break;
+      const sold = Math.min(remaining, lot.qty);
+      const profit = sold * (covering ? lot.price - fill.price : fill.price - lot.price);
       let exit = fillExits.get(trade.id);
       if (!exit) {
         exit = { id: fill.id, tradeId: trade.id, symbol: fill.symbol, soldAt: fill.transactionTime, qty: 0, costBasis: 0, realizedPl: 0 };
         fillExits.set(trade.id, exit);
-        realizedExits.push(exit);
+        (covering ? covers : realizedExits).push(exit);
       }
       exit.qty = quantity(exit.qty + sold);
       exit.costBasis += sold * lot.price;
-      exit.realizedPl += sold * (fill.price - lot.price);
+      exit.realizedPl += profit;
       remaining = quantity(remaining - sold);
       lot.qty = quantity(lot.qty - sold);
       trade.openQty = quantity(trade.openQty - sold);
       trade.soldQty = quantity(trade.soldQty + sold);
       trade.realizedCostBasis += sold * lot.price;
-      trade.realizedPl += sold * (fill.price - lot.price);
+      trade.realizedPl += profit;
       lot.totals.exitValue += sold * fill.price;
       trade.exitPrice = lot.totals.exitValue / trade.soldQty;
       trade.openCostBasis = trade.openQty ? lot.totals.entryValue - trade.realizedCostBasis : 0;
@@ -240,17 +208,49 @@ export function reconstructTrades(activities: readonly TradeActivity[]): Reconst
       inventory.lots = [];
       inventory.firstLot = 0;
     }
-    if (remaining > 0) {
+    if (!remaining) continue;
+    if (!complete && !buying) {
       unmatchedSellQty = quantity(unmatchedSellQty + remaining);
       unmatchedSellCount++;
       inventory.shortQty = quantity(inventory.shortQty + remaining);
+      continue;
     }
+
+    const firstEntry = entryGroups.get(entryKey(fill))!;
+    const id = entryKey(firstEntry);
+    let totals = trades.get(id);
+    if (!totals) {
+      totals = {
+        trade: {
+          id, symbol: fill.symbol, buyOrderId: firstEntry.orderId,
+          openedAt: fill.transactionTime, lastActivityAt: fill.transactionTime,
+          lastSoldAt: null, closedAt: null, qty: 0, openQty: 0, soldQty: 0,
+          entryPrice: 0, exitPrice: null, openCostBasis: 0,
+          realizedCostBasis: 0, realizedPl: 0,
+        },
+        entryValue: 0,
+        exitValue: 0,
+      };
+      if (complete) totals.trade.side = buying ? 'long' : 'short';
+      trades.set(id, totals);
+    }
+    const trade = totals.trade;
+    trade.qty = quantity(trade.qty + remaining);
+    trade.openQty = quantity(trade.openQty + remaining);
+    totals.entryValue += remaining * fill.price;
+    trade.entryPrice = totals.entryValue / trade.qty;
+    trade.openCostBasis = totals.entryValue - trade.realizedCostBasis;
+    trade.lastActivityAt = fill.transactionTime;
+    trade.closedAt = null;
+    // Keep individual fill lots: a later fill of this order must not alter
+    // the basis of shares already sold, or jump ahead of another entry order.
+    inventory.lots.push({ totals, qty: remaining, price: fill.price });
   }
 
   return {
     trades: [...trades.values()].map(({ trade }) => trade)
-      .sort((a, b) => compareTimes(b.lastActivityAt, a.lastActivityAt) || compareText(a.id, b.id)),
-    realizedExits,
+      .sort((a, b) => compare(b.lastActivityAt, a.lastActivityAt) || compareText(a.id, b.id)),
+    realizedExits: realizedExits.concat(covers),
     unmatchedSellQty,
     unmatchedSellCount,
     excludedOptionCount,

@@ -14,3 +14,18 @@ it('splits a reversal fill without counting it twice',()=>{
   expect(history.trades).toHaveLength(2);expect(history.realizedExits.reduce((sum,e)=>sum+e.realizedPl,0)).toBe(-10);
   expect(history.trades.map(t=>t.qty).sort()).toEqual([2,3]);
 });
+
+it('nets consecutive reversals in FIFO order and keeps simultaneous entries in opposite directions separate', () => {
+  const opening = fill('buy',3,100,1);
+  const reverse = fill('sell',6,110,2);
+  const cover = {...fill('buy',5,90,3), transactionTime:reverse.transactionTime};
+  const closing = fill('sell',2,80,4);
+  const result = reconstructDirectionalTrades([closing, reverse, cover, opening, reverse]);
+  expect(result.trades.map(t => [t.side, t.qty, t.openQty, t.realizedPl])).toEqual([
+    ['long',2,0,-20], ['long',3,0,30], ['short',3,0,60]
+  ]);
+  expect(result.realizedExits.map(e => [e.id,e.qty,e.realizedPl])).toEqual([
+    ['f2',3,30], ['f4',2,-20], ['f3',3,60]
+  ]);
+  for (const exit of result.realizedExits) expect(result.trades.some(trade => trade.id === exit.tradeId)).toBe(true);
+});

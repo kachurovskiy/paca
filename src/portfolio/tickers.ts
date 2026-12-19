@@ -22,7 +22,7 @@ export interface TickerSummary {
 const profitEpsilon = 1e-8;
 const cleanProfit = (value: number): number => Math.abs(value) <= profitEpsilon ? 0 : value;
 
-/** Summarize reconstructed long trades by ticker, retaining partial exits. */
+/** Summarize reconstructed long and short trades by ticker, retaining partial exits. */
 export function aggregateTickerHistory(
   trades: readonly HistoryTrade[],
   priceForSymbol: (symbol: string) => number | null | undefined,
