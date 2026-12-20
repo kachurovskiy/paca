@@ -9,6 +9,7 @@ export interface MarketReads {
 }
 
 export interface MarketStream {
+  watchBitcoin?(listener: Pick<StreamHandlers, 'onTrade' | 'onStatus'>): () => void;
   addListener(handlers: Partial<StreamHandlers>): () => void;
   setOwnerSubscriptions(owner: string, subscriptions: OwnerSubscriptions): void;
   removeOwner(owner: string): void;

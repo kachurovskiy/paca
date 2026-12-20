@@ -1,4 +1,5 @@
 import { isTimestamp } from '../core/time';
+import { BITCOIN, type ChartFeed } from '../core/chart-symbol';
 import { validSymbol } from '../core/stock';
 import type { OwnerSubscriptions, StatusCapability, StockFeed, StreamChannel, StreamHandlers, StreamStatus } from '../core/stream';
 import type { Credentials } from '../core/types';
@@ -18,17 +19,19 @@ function sameSubscriptions(a: Subscription, b: Subscription): boolean {
   return CHANNELS.every(channel => a[channel].size === b[channel].size && [...a[channel]].every(symbol => b[channel].has(symbol)));
 }
 
-function symbols(values: string[]): Set<string> {
+function symbols(values: string[], feed: ChartFeed): Set<string> {
   const result = new Set(values.map(value => value.trim().toUpperCase()));
-  if (!result.size || [...result].some(value => !validSymbol(value))) throw new Error('Choose at least one valid US stock or ETF symbol for the stream.');
+  if (feed === 'crypto') {
+    if (result.size !== 1 || !result.has(BITCOIN)) throw new Error('Choose BTC/USD for the crypto stream.');
+  } else if (!result.size || [...result].some(value => !validSymbol(value))) throw new Error('Choose at least one valid US stock or ETF symbol for the stream.');
   return result;
 }
 
-/** Authenticated stock data. Readiness requires a server subscription acknowledgment. */
+/** Authenticated market data. Readiness requires a server subscription acknowledgment. */
 export class AlpacaStream {
   private keyId: string;
   private secretKey: string;
-  private feed: StockFeed;
+  private feed: ChartFeed;
   private socket: WebSocket | null = null;
   private desired = new Set<string>();
   private owners = new Map<string, Subscription>();
@@ -47,21 +50,27 @@ export class AlpacaStream {
   private retryTimer: ReturnType<typeof setTimeout> | undefined;
   private waiters: { resolve: () => void; reject: (error: Error) => void }[] = [];
 
-  constructor(credentials: Credentials, private readonly handlers: StreamHandlers, feed: StockFeed = 'sip') {
+  constructor(credentials: Credentials, private readonly handlers: StreamHandlers, feed: ChartFeed = 'sip') {
     if (!credentials.keyId.trim() || !credentials.secretKey.trim() || /[\r\n]/.test(credentials.keyId + credentials.secretKey)) throw new Error('Enter a valid Alpaca key and secret for real-time data.');
-    if (!validFeed(feed)) throw new Error('Choose a supported stock-data feed.');
+    if (feed !== 'crypto' && !validFeed(feed)) throw new Error('Choose a supported stock-data feed.');
     this.keyId = credentials.keyId.trim();
     this.secretKey = credentials.secretKey.trim();
     this.feed = feed;
   }
 
   private get overnight(): boolean { return this.feed === 'boats'; }
-  private get endpoint(): string { return `wss://stream.data.alpaca.markets/${this.overnight ? 'v1beta1' : 'v2'}/${this.feed}`; }
+  private get endpoint(): string {
+    if (this.feed === 'crypto') return 'wss://stream.data.alpaca.markets/v1beta3/crypto/us';
+    return `wss://stream.data.alpaca.markets/${this.overnight ? 'v1beta1' : 'v2'}/${this.feed}`;
+  }
+  private accepts(value: unknown): value is string {
+    return this.feed === 'crypto' ? value === BITCOIN : validSymbol(value);
+  }
 
   /** Session transitions retain consumers but require a fresh authenticated subscription on the new feed. */
   setFeed(feed: StockFeed): void {
     if (this.disposed) throw new Error('This stream is closed.');
-    if (!validFeed(feed)) throw new Error('Choose a supported stock-data feed.');
+    if (this.feed === 'crypto' || !validFeed(feed)) throw new Error('Choose a supported stock-data feed.');
     if (feed === this.feed) return;
     this.feed = feed;
     this.clearTimers();
@@ -75,7 +84,7 @@ export class AlpacaStream {
 
   async connect(values?: string[]): Promise<void> {
     if (this.disposed) throw new Error('This stream is closed. Create a new connection.');
-    if (values) this.desired = symbols(values);
+    if (values) this.desired = symbols(values, this.feed);
     else if (!this.owners.size) throw new Error('Register subscriptions before connecting.');
     const ready = new Promise<void>((resolve, reject) => this.waiters.push({ resolve, reject }));
     if (!this.active) {
@@ -89,7 +98,7 @@ export class AlpacaStream {
   /** Applies subscription differences. Events remain gated until the new complete set is acknowledged. */
   setSymbols(values: string[]): void {
     if (this.disposed) throw new Error('This stream is closed.');
-    const desired = symbols(values);
+    const desired = symbols(values, this.feed);
     if (desired.size === this.desired.size && [...desired].every(value => this.desired.has(value))) return;
     this.desired = desired;
     if (this.authenticated) {
@@ -103,7 +112,7 @@ export class AlpacaStream {
     if (this.disposed) throw new Error('This stream is closed.');
     if (!owner.trim()) throw new Error('A stream subscription owner is required.');
     const next = emptySubscription();
-    for (const channel of CHANNELS) next[channel] = values[channel]?.length ? symbols(values[channel]!) : new Set();
+    for (const channel of CHANNELS) next[channel] = values[channel]?.length ? symbols(values[channel]!, this.feed) : new Set();
     if (!this.overnight && this.statusCapabilities.get(owner) === 'unsupported') next.statuses.clear();
     const previous = this.owners.get(owner);
     if (previous && sameSubscriptions(next, previous)) return;
@@ -150,17 +159,22 @@ export class AlpacaStream {
     return desired;
   }
 
-  dispose(): void {
-    if (this.disposed) return;
-    this.disposed = true;
+  disconnect(): void {
     this.active = false;
+    this.retryCount = 0;
     this.clearTimers();
     this.closeSocket();
     this.rejectWaiters('The real-time connection was closed.');
+    this.report('disconnected', 'Real-time data disconnected.');
+  }
+
+  dispose(): void {
+    if (this.disposed) return;
+    this.disposed = true;
+    this.disconnect();
     this.keyId = ''; this.secretKey = '';
     this.desired.clear();
     this.owners.clear(); this.ownerErrors.clear(); this.statusCapabilities.clear();
-    this.report('disconnected', 'Real-time data disconnected.');
     this.listeners.clear();
   }
 
@@ -303,7 +317,7 @@ export class AlpacaStream {
     if (frame.T === 'c' || frame.T === 'x') return;
     if (!['t', 'q', 'b', 'u', 's'].includes(String(frame.T))) { this.fail('Alpaca returned an unexpected real-time message type.'); return; }
     if (!this.authenticated) return;
-    if (!validSymbol(frame.S) || !isTimestamp(frame.t)) { this.fail('Alpaca returned invalid real-time price or timestamp data.'); return; }
+    if (!this.accepts(frame.S) || !isTimestamp(frame.t)) { this.fail('Alpaca returned invalid real-time price or timestamp data.'); return; }
     const channel: Channel = frame.T === 't' ? 'trades' : frame.T === 'q' ? 'quotes' : frame.T === 'u' ? 'updatedBars' : frame.T === 's' ? 'statuses' : 'bars';
     if (!this.subscriptions[channel].has(frame.S)) return;
     if (!(!['updatedBars', 'statuses'].includes(channel) && this.desired.has(frame.S)) && ![...this.owners.values()].some(owner => owner[channel].has(frame.S as string))) return;
@@ -317,7 +331,7 @@ export class AlpacaStream {
     }
     if (frame.T === 't') {
       if (!isPrice(frame.p)) { this.fail('Alpaca returned an invalid real-time trade price.'); return; }
-      if (!updatesTradePrice(this.feed, frame.z, frame.c)) return;
+      if (this.feed !== 'crypto' && !updatesTradePrice(this.feed, frame.z, frame.c)) return;
       const trade = { symbol: frame.S, price: frame.p, timestamp: frame.t };
       if (mainReady) this.handlers.onTrade(trade);
       for (const listener of this.listeners) listener.onTrade?.(trade);
@@ -350,7 +364,7 @@ export class AlpacaStream {
         if (expected > 0) return this.fail(`Alpaca did not confirm the requested ${this.feed.toUpperCase()} ${channel} subscription.`);
         continue;
       }
-      if (!Array.isArray(values) || !values.every(validSymbol)) {
+      if (!Array.isArray(values) || !values.every(value => this.accepts(value))) {
         return this.fail(`Alpaca returned an invalid symbol list for the ${this.feed.toUpperCase()} ${channel} subscription.`);
       }
       confirmed[channel] = new Set(values);

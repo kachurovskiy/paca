@@ -1,4 +1,4 @@
-import { validSymbol } from '../core/stock';
+import { chartFeed, chartSymbol, validChartSymbol } from '../core/chart-symbol';
 import type { MarketReads } from '../broker/reads';
 import type { Bar, Timeframe } from '../core/types';
 import type { StockFeed } from '../core/stream';
@@ -14,8 +14,8 @@ const cancelled = () => new DOMException('Chart request cancelled.', 'AbortError
 const time = (bar: Bar) => Date.parse(bar.t);
 const same = (a: Bar, b: Bar) => a.o === b.o && a.h === b.h && a.l === b.l && a.c === b.c && a.v === b.v;
 const normalized = (ticker: string) => {
-  const symbol = ticker.trim().toUpperCase();
-  if (!validSymbol(symbol)) throw new Error('Invalid chart history request.');
+  const symbol = chartSymbol(ticker);
+  if (!validChartSymbol(symbol)) throw new Error('Invalid chart history request.');
   return symbol;
 };
 
@@ -30,7 +30,8 @@ export class ChartHistory {
 
   async getBars(ticker: string, timeframe: Timeframe, options: Options = {}): Promise<Bar[]> {
     if (this.disposed) throw new Error('This chart session is closed.');
-    const symbol = normalized(ticker), {feed = 'sip', signal, onCached} = options;
+    const symbol = normalized(ticker), {signal, onCached} = options;
+    const feed = chartFeed(symbol, options.feed ?? 'sip');
     if (!Object.hasOwn(CHART_LOOKBACK, timeframe)) throw new Error('Invalid chart history request.');
     const key = [symbol, timeframe, feed].join(':');
     if (signal?.aborted) throw cancelled();
@@ -46,7 +47,7 @@ export class ChartHistory {
       if (options.older && !pending.older) return this.getBars(symbol, timeframe, options);
       return bars;
     }
-    const controller = new AbortController(), listeners = [notify], series = {symbol, timeframe, feed};
+    const controller = new AbortController(), listeners = [notify], series: Series = {symbol, timeframe, feed};
     const alive = () => { if (this.disposed || controller.signal.aborted) throw cancelled(); };
     const load = async () => {
       const clearing = this.clearing.get(symbol);
@@ -154,10 +155,12 @@ export class ChartHistory {
     this.clearing.set(symbol, clearing);
     try { await clearing; } finally { this.clearing.delete(symbol); }
   }
-  clear(): void {
-    this.cache.clear();
-    for (const request of this.requests.values()) request.controller.abort();
-    this.requests.clear();
+  clear(stocksOnly = false): void {
+    const remove = (key: string) => !stocksOnly || !key.endsWith(':crypto');
+    for (const key of this.cache.keys()) if (remove(key)) this.cache.delete(key);
+    for (const [key, request] of this.requests) if (remove(key)) {
+      request.controller.abort(); this.requests.delete(key);
+    }
   }
   dispose(): void { this.disposed = true; this.clear(); }
 }

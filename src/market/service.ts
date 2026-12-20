@@ -1,3 +1,4 @@
+import { BITCOIN, chartSymbol } from '../core/chart-symbol';
 import { dailyChange } from '../core/stock';
 import { nextDate } from '../core/exchange-session';
 import type { MarketReads, MarketStream } from '../broker/reads';
@@ -9,7 +10,7 @@ import { ChartHistory } from './chart-history';
 import { isOvernightTime } from '../core/trading-session';
 
 export interface MarketModel { quotes: Readonly<Record<string, Quote>>; status: string; error: string; feed: StockFeed;
-  historyVersion: Readonly<Record<string, number>>; cacheWarning?: string }
+  historyVersion: Readonly<Record<string, number>>; cacheWarning?: string; bitcoinLive?: boolean }
 export class Market {
   private disposed = false;
   private authenticated = false;
@@ -23,6 +24,8 @@ export class Market {
   private readonly displayTimer: ReturnType<typeof setInterval>;
   private readonly pollTimer: ReturnType<typeof setInterval>;
   private polling = false;
+  private stopBitcoin?: () => void;
+  private bitcoinPending = false;
   private dirty = false;
   private readonly charts: ChartHistory;
   model: MarketModel;
@@ -72,10 +75,12 @@ export class Market {
   private expectedFeed(): StockFeed { return isOvernightTime(this.now()) ? 'boats' : 'sip'; }
   private syncFeed(): void {
     const feed = this.expectedFeed(); if (this.disposed || feed === this.feed) return;
-    this.generation++; this.authenticated = false; this.facts.clear(); this.quotes = {}; this.charts.clear();
+    this.generation++; this.authenticated = false; this.facts.clear(); this.charts.clear(true);
+    const spot = this.quotes[BITCOIN];
+    this.quotes = spot ? {[BITCOIN]:spot} : {};
     this.pending = new Set(this.symbols);
 
-    this.model = { ...this.model, quotes: {}, status: 'connecting', error: '', feed }; this.publish(); this.routeFeed(feed);
+    this.model = { ...this.model, quotes: {...this.quotes}, status: 'connecting', error: '', feed }; this.publish(); this.routeFeed(feed);
   }
   private empty(symbol: string): ExecutionQuote { return { symbol, price: null, bid: null, ask: null, tradeAt: null, quoteAt: null, receivedAt: 0, feed: this.feed }; }
   ready(): boolean { return !this.disposed && this.authenticated && this.feed === this.expectedFeed(); }
@@ -84,8 +89,32 @@ export class Market {
   private publish(): void { if (!this.disposed) for (const listener of this.listeners) listener(); }
   watch(symbols: string[]): void {
     if (this.disposed) return;
-    const next = new Set(symbols);
-    if (next.size === this.symbols.size && symbols.every(s => this.symbols.has(s))) return;
+    const next = new Set(symbols.map(chartSymbol));
+    const bitcoin = next.delete(BITCOIN);
+    if (bitcoin && !this.stopBitcoin) {
+      this.stopBitcoin = this.stream.watchBitcoin?.({
+        onStatus: status => {
+          this.model = {...this.model, bitcoinLive:status === 'ready'};
+          this.dirty = true;
+        },
+        onTrade: trade => {
+          // Display only. Crypto prices never enter the stock execution book.
+          const prev = this.quotes[BITCOIN];
+          if (prev && Date.parse(prev.timestamp) > Date.parse(trade.timestamp)) return;
+          const previousClose = prev?.previousClose ?? null;
+          this.quotes[BITCOIN] = {...(prev ?? {bid:null, ask:null, volume:null, high:null, low:null}),
+            ...trade, previousClose, ...dailyChange(trade.price, previousClose)};
+          this.dirty = true;
+        },
+      });
+      void this.refreshBitcoin();
+    } else if (!bitcoin && this.stopBitcoin) {
+      this.stopBitcoin();
+      this.stopBitcoin = undefined;
+      delete this.quotes[BITCOIN];
+      this.dirty = true;
+    }
+    if (next.size === this.symbols.size && [...next].every(s => this.symbols.has(s)) && next.size) return;
     const sorted = [...next].sort();
     this.stream.setOwnerSubscriptions('market', { trades: sorted, quotes: sorted });
     for (const symbol of this.symbols) if (!next.has(symbol)) {
@@ -98,7 +127,22 @@ export class Market {
     this.symbols = next;
     void this.drainSnapshots();
   }
+  private async refreshBitcoin() {
+    const owner = this.stopBitcoin;
+    if (!owner || this.bitcoinPending || this.disposed) return;
+    this.bitcoinPending = true;
+    try {
+      const snapshot = (await this.reads.getSnapshots([BITCOIN]))[BITCOIN];
+      if (!snapshot || owner !== this.stopBitcoin || this.disposed) return;
+      const prev = this.quotes[BITCOIN];
+      const {price, timestamp} = prev && Date.parse(prev.timestamp) >= Date.parse(snapshot.timestamp) ? prev : snapshot;
+      this.quotes[BITCOIN] = {...snapshot, price, timestamp, ...dailyChange(price, snapshot.previousClose)};
+      this.dirty = true;
+    } catch { /* Leave the live BTC price and the independent equity feed intact. */ }
+    finally { this.bitcoinPending = false; }
+  }
   async refresh(): Promise<void> {
+    void this.refreshBitcoin();
     if (this.polling || this.disposed) return;
     for (const symbol of this.symbols) this.pending.add(symbol);
     await this.drainSnapshots();
@@ -144,11 +188,11 @@ export class Market {
   async bars(symbol: string, timeframe: Timeframe, signal: AbortSignal, older = false, onCached?: (bars: Bar[]) => void): Promise<Bar[]> {
     const feed = this.feed;
     const bars = await this.charts.getBars(symbol, timeframe, { signal, older, feed, onCached });
-    if (this.disposed || signal.aborted || feed !== this.feed) throw new DOMException('Chart request cancelled.', 'AbortError');
+    if (this.disposed || signal.aborted || (symbol !== BITCOIN && feed !== this.feed)) throw new DOMException('Chart request cancelled.', 'AbortError');
     return bars;
   }
   async clearCandleCache(ticker: string): Promise<void> {
-    const symbol = ticker.trim().toUpperCase();
+    const symbol = chartSymbol(ticker);
     await this.charts.clearSymbol(symbol);
     if (this.disposed) return;
     const versions = this.model.historyVersion;
@@ -159,6 +203,7 @@ export class Market {
     this.disposed = true; clearInterval(this.displayTimer); clearInterval(this.pollTimer);
     this.charts.dispose();
 
+    this.stopBitcoin?.();
     this.unsubscribe(); this.stream.removeOwner('market'); this.listeners.clear(); this.facts.clear();
   }
 }

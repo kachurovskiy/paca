@@ -1,5 +1,6 @@
 import { useCallback, useEffect, useRef, useState } from 'preact/hooks';
 import type { IChartApi, UTCTimestamp } from 'lightweight-charts';
+import { chartFeed } from '../core/chart-symbol';
 import { candles, liveCandle } from '../charting/data';
 import type { Candle } from '../charting/types';
 import type { Timeframe } from '../core/types';
@@ -11,7 +12,7 @@ const initial = { history: [] as Candle[], loading: true, loadingOlder: false, m
 export function useChartHistory(market: Market, model: MarketModel, symbol: string, timeframe: Timeframe,
   extendComparison?: () => Promise<void> | undefined) {
   const version = model.historyVersion[symbol] ?? 0;
-  const source = `${symbol}/${timeframe}/${model.feed}/${version}`;
+  const source = `${symbol}/${timeframe}/${chartFeed(symbol,model.feed)}/${version}`;
   const [state, setState] = useState({...initial, source});
   const older = useRef<() => Promise<void>>();
   const loadOlder = useCallback(() => older.current?.(), []);

@@ -1,3 +1,4 @@
+import { BITCOIN } from '../core/chart-symbol';
 import { type StockFeed } from '../core/stream';
 import type { Credentials } from '../core/types';
 import { AlpacaApi } from './alpaca';
@@ -10,18 +11,28 @@ import { ApiActivity } from '../core/api-activity';
 export function createBroker(credentials: Credentials, feed: StockFeed = 'sip') {
   const activity = new ApiActivity();
   const api = new AlpacaApi(credentials, activity);
-  const socket = new AlpacaStream(credentials, { onStatus: () => {}, onTrade: () => {}, onQuote: () => {} }, feed);
+  const handlers = { onStatus: () => {}, onTrade: () => {}, onQuote: () => {} };
+  const socket = new AlpacaStream(credentials, handlers, feed);
+  const bitcoin = new AlpacaStream(credentials, handlers, 'crypto');
   const account: AccountReads = Object.freeze({ getAccount: api.getAccount.bind(api), getAsset: api.getAsset.bind(api), getPositions: api.getPositions.bind(api),
     getOrders: api.getOrders.bind(api), getOrder: api.getOrder.bind(api), getOrderByClientOrderId: api.getOrderByClientOrderId.bind(api),
     getTradeActivities: api.getTradeActivities.bind(api), getClock: api.getClock.bind(api) });
   const market: MarketReads = Object.freeze({ getSnapshots: api.getSnapshots.bind(api),
     getTradingDates: api.getTradingDates.bind(api), getBars: api.getBars.bind(api), getPortfolioHistory: api.getPortfolioHistory.bind(api) });
   const mutations: BrokerMutations = Object.freeze({ submitOrder: api.submitOrder.bind(api), cancelOrder: api.cancelOrder.bind(api) });
-  const stream: MarketStream = Object.freeze({ addListener: socket.addListener.bind(socket),
+  const stream: MarketStream = Object.freeze<MarketStream>({
+    watchBitcoin(listener) {
+      const unsubscribe = bitcoin.addListener(listener);
+      bitcoin.setOwnerSubscriptions('market', {trades:[BITCOIN]});
+      // Connection failures are reported through onStatus. Stocks stay connected.
+      void bitcoin.connect().catch(() => {});
+      return () => { unsubscribe(); bitcoin.disconnect(); };
+    },
+    addListener: socket.addListener.bind(socket),
     setOwnerSubscriptions: socket.setOwnerSubscriptions.bind(socket), removeOwner: socket.removeOwner.bind(socket) });
   return { activity, account, market, mutations, stream,
     routeFeed: socket.setFeed.bind(socket),
     connect: () => socket.connect(),
-    stopReads: () => { api.abortReads(); socket.dispose(); },
+    stopReads: () => { api.abortReads(); socket.dispose(); bitcoin.dispose(); },
     dispose: () => api.dispose() };
 }

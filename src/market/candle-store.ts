@@ -1,10 +1,10 @@
 import { accountKey, type AccountScope } from '../core/account';
 import { CHART_LOOKBACK, lowerBound, validatedBarTime } from '../core/bar-history';
 import type { Database } from '../core/database';
-import type { StockFeed } from '../core/stream';
+import type { ChartFeed } from '../core/chart-symbol';
 import type { Bar, Timeframe } from '../core/types';
 
-export interface Series { symbol: string; timeframe: Timeframe; feed: StockFeed }
+export interface Series { symbol: string; timeframe: Timeframe; feed: ChartFeed }
 export interface CandleWindow { bars: Bar[]; checkedAt: number; exhausted: boolean }
 
 interface Header { key: string; scope: string; count: number; checkedAt: number; exhausted: boolean }
@@ -22,7 +22,7 @@ export class CandleStore {
     this.account = accountKey(account);
   }
   private scope({symbol, timeframe, feed}: Series) {
-    return JSON.stringify(['candles-v1', this.account, symbol, timeframe, feed, 'split']);
+    return JSON.stringify(['candles-v1', this.account, symbol, timeframe, feed, feed === 'crypto' ? 'raw' : 'split']);
   }
   async load(series: Series): Promise<CandleWindow | undefined> {
     const scope = this.scope(series);
@@ -62,7 +62,7 @@ export class CandleStore {
   async clear(symbol: string) {
     const scopes: string[] = [];
     for (const timeframe of Object.keys(CHART_LOOKBACK) as Timeframe[]) {
-      for (const feed of ['sip', 'boats'] as const) scopes.push(this.scope({symbol, timeframe, feed}));
+      for (const feed of ['sip', 'boats', 'crypto'] as const) scopes.push(this.scope({symbol, timeframe, feed}));
     }
     await this.db.commitCandles(scopes, []);
   }

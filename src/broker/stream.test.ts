@@ -85,6 +85,25 @@ describe('AlpacaStream', () => {
     expect(handlers.onStatus).toHaveBeenLastCalledWith('ready', expect.any(String));
   });
 
+  it('keeps Bitcoin trades independent of stock symbols, tapes and conditions', async () => {
+    await expect(make().connect(['BTC/USD'])).rejects.toThrow('valid US stock');
+    const crypto = new AlpacaStream(credentials, handlers, 'crypto');
+    streams.push(crypto);
+    await expect(crypto.connect(['BTC'])).rejects.toThrow('BTC/USD');
+    const pending = crypto.connect(['BTC/USD']);
+    const socket = latestSocket();
+    expect(socket.url).toBe('wss://stream.data.alpaca.markets/v1beta3/crypto/us');
+    authenticate(socket);
+    socket.receive(acknowledgment(['BTC/USD']));
+    await pending;
+    socket.receive([{T:'t', S:'BTC/USD', p:60000, t:timestamp, s:.001, tks:'B'}]);
+    expect(handlers.onTrade).toHaveBeenCalledWith({symbol:'BTC/USD',price:60000,timestamp});
+    crypto.disconnect();
+    expect(socket.readyState).toBe(MockSocket.CLOSED);
+    await ready(crypto, ['BTC/USD']);
+    expect(latestSocket()).not.toBe(socket);
+  });
+
   it('rejects invalid symbols and unsupported delayed feeds without opening a socket', async () => {
     await expect(make().connect(['*'])).rejects.toThrow('valid US stock');
     for (const feed of ['delayed_sip', 'overnight']) {
