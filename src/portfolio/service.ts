@@ -3,6 +3,7 @@ import type { MarketReads } from '../broker/reads';
 import type { Account, AccountObservation, MarketClock, Order, Period, PortfolioHistory, Position, TradeActivity } from '../core/types';
 import { reconstructTrades, reconstructDirectionalTrades } from './trades';
 import { aggregateTradeHistory } from './analytics';
+import { tradeEntries } from './entry-analysis';
 import type { HistoryStore } from './history-store';
 import { aggregateTickerHistory } from './tickers';
 
@@ -31,6 +32,7 @@ export class Portfolio {
     timeZone: string;
     trades: ReturnType<typeof reconstructTrades>;
     summary: ReturnType<typeof aggregateTradeHistory>;
+    analysis?: ReturnType<typeof tradeEntries>;
   };
   private historyRequest = 0;
   private importController?: AbortController;
@@ -106,14 +108,16 @@ export class Portfolio {
 
   projection(timeZone: string) {
     const { activities, activitiesComplete } = this.model;
-    if (this.cachedHistory?.activities !== activities || this.cachedHistory.timeZone !== timeZone) {
+    if (this.cachedHistory?.activities !== activities || this.cachedHistory.timeZone !== timeZone ||
+        !!this.cachedHistory.analysis !== activitiesComplete) {
       const trades = activitiesComplete ? reconstructDirectionalTrades(activities) : reconstructTrades(activities);
-      this.cachedHistory = { activities, timeZone, trades, summary: aggregateTradeHistory(trades, timeZone) };
+      this.cachedHistory = { activities, timeZone, trades, summary: aggregateTradeHistory(trades, timeZone),
+        analysis: activitiesComplete ? tradeEntries(trades.trades) : undefined };
     }
-    const { trades, summary } = this.cachedHistory;
+    const { trades, summary, analysis } = this.cachedHistory;
     const fresh = this.model.syncedAt !== null && this.now() - this.model.syncedAt <= 30_000;
     const marks = new Map(fresh ? this.model.positions.map(p => [p.symbol, p.currentPrice]) : []);
-    return { trades, summary, complete: activitiesComplete,
+    return { trades, summary, analysis, complete: activitiesComplete,
       tickers: aggregateTickerHistory(trades.trades, symbol => marks.get(symbol)) };
   }
   dispose(): void { this.disposed = true; this.pauseHistory(); this.unwatchAccount(); this.listeners.clear(); this.historyRequest++; }

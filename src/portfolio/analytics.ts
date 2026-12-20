@@ -57,7 +57,7 @@ const emptyTotals = (): Totals => ({
 
 // Keep fractional-share precision while treating floating-point noise as flat.
 const profitEpsilon = 1e-8;
-const cleanProfit = (value: number): number => Math.abs(value) <= profitEpsilon ? 0 : value;
+export const cleanProfit = (value: number): number => Math.abs(value) <= profitEpsilon ? 0 : value;
 
 function stats(totals: Totals): TradeStats {
   const { wins, losses, breakeven, grossProfit, grossLoss, closedPl, bestDay, worstDay, activeDays } = totals;
