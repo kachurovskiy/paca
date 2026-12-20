@@ -1,3 +1,4 @@
+import { BITCOIN } from '../core/chart-symbol';
 import { validatedBarTime } from '../core/bar-history';
 import type { Bar, Quote, Timeframe } from '../core/types';
 import type { Candle } from './types';
@@ -52,13 +53,16 @@ export function candles(bars: Bar[]): Candle[] {
 /** Only a real trade can extend a live candle; missing historical bars remain missing. */
 export function liveCandle(bars: Candle[], quote: Quote | undefined, timeframe: Timeframe): Candle[] {
   const last=bars.at(-1), seconds=INTERVALS.find(t=>t.value===timeframe)!.seconds;
-  if(!last || !quote || !Number.isFinite(quote.price) || quote.price<=0 || seconds>=86400) return bars;
+  const continuous=quote?.symbol===BITCOIN;
+  if(!last || !quote || !Number.isFinite(quote.price) || quote.price<=0 || (!continuous&&seconds>=86400)) return bars;
   const tradeTime=Date.parse(quote.timestamp)/1000;
   if(!Number.isFinite(tradeTime) || tradeTime<last.time) return bars;
   // Respect the broker's aggregation origin (especially 45-minute/multi-hour bars).
   // After a date boundary, wait for history to establish those bars' new origin/DST offset.
-  if((seconds===2700||seconds>3600)&&exchangeDate.format(tradeTime*1000)!==exchangeDate.format(last.time*1000))return bars;
-  const time=last.time+Math.floor((tradeTime-last.time)/seconds)*seconds;
+  if(!continuous&&(seconds===2700||seconds>3600)&&exchangeDate.format(tradeTime*1000)!==exchangeDate.format(last.time*1000))return bars;
+  const time=timeframe==='1Month' ? Date.UTC(new Date(tradeTime*1000).getUTCFullYear(),new Date(tradeTime*1000).getUTCMonth(),1)/1000
+    : last.time+Math.floor((tradeTime-last.time)/seconds)*seconds;
+  if(time<last.time)return bars;
   if(time===last.time) return quote.price===last.close?bars:[...bars.slice(0,-1),{...last,close:quote.price,high:Math.max(last.high,quote.price),low:Math.min(last.low,quote.price)}];
   return [...bars,{time,open:quote.price,high:quote.price,low:quote.price,close:quote.price,volume:0}];
 }

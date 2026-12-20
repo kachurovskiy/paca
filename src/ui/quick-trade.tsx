@@ -1,3 +1,4 @@
+import { BITCOIN } from '../core/chart-symbol';
 import { stockPosition } from '../core/stock';
 import { useEffect, useLayoutEffect, useRef, useState } from 'preact/hooks';
 import type { Session } from '../app/session';
@@ -46,13 +47,14 @@ export function QuickTrade({session,chart,setup,replaying,notice,onCloseReady}:{
   const working=portfolio.orders.some(o=>o.symbol===symbol&&isWorkingOrder(o.status));
   const entryWorking=hasOrderConflict({symbol,type,intent:position?.side==='short'?'open_short':'open_long',side:position?.side==='short'?'sell':'buy'},position,portfolio.orders,quote?.price);
   const protectedClose=!!stopsForFullClose(symbol,position,portfolio.orders)?.length;
-  const disabled=busy||!!position&&!stockPosition(position)||!allowed||!session.market.ready()||!!trading.hold||replaying;
+  const disabled=symbol===BITCOIN||busy||!!position&&!stockPosition(position)||!allowed||!session.market.ready()||!!trading.hold||replaying;
   const regular=tradingSession(portfolio.clock,setup.now)==='regular',entryDisabled=disabled||entryWorking||stopEnabled&&(!regular||extended);
   useLayoutEffect(()=>{setLimit('');setStopEnabled(false);setStopPrice('');setLast('');},[symbol]);
   const send=async(intent:NonNullable<ManualOrder['intent']>,closing?:Position,fraction=1)=>{
     if(sending.current)return;
     if(replaying){notice('Exit replay before trading.');return;}
     const ticker=closing?.symbol??symbol,side=intent==='open_long'?'buy':intent==='open_short'?'sell':closing?.side==='short'?'buy':'sell';
+    if(ticker===BITCOIN)return;
     if(!closing&&planSide&&side!==planSide){notice('Choose the direction shown in the ticket.');return;}
     const qty=closing?fraction===1?Math.abs(closing.qty):Math.floor(Math.abs(closing.qty)*fraction):Number(quantity);
     if(!Number.isFinite(qty)||qty<=0){notice('Enter a positive whole-share quantity.');return;}
@@ -74,6 +76,10 @@ export function QuickTrade({session,chart,setup,replaying,notice,onCloseReady}:{
       ||event.target instanceof HTMLElement&&event.target.closest('input,textarea,select,[contenteditable],dialog,[role=dialog]'))return;
     if(['l','s','x'].includes(event.key.toLowerCase())){event.preventDefault();const k=event.key.toLowerCase();if(k==='x'&&position)void send('close',position);else if(k==='l')void send('open_long');else if(k==='s')void send('open_short');}
   };addEventListener('keydown',key);return()=>removeEventListener('keydown',key);},[hotkeys,disabled,position,symbol,quantity,type,limit,duration,extended,stopEnabled,stopPrice,planSide]);
+  if(symbol===BITCOIN)return <section class="quick-trade" aria-label="Bitcoin market data">
+    <div class="section-heading"><h2>Bitcoin <strong>BTC/USD</strong></h2></div>
+    <p class="trade-help">Spot price in US dollars · {market.bitcoinLive?'Live':'Snapshots'} · Chart only</p>
+  </section>;
   return <section class="quick-trade" aria-label="Quick trade"><div class="section-heading"><h2>Trade <strong>{symbol}</strong></h2>
       <span class={`mode-badge ${session.environment}`}>{session.environment}</span>
       <button type="button" class="setup-trigger" aria-expanded={setup.open} onClick={setup.toggle}>Setup</button>

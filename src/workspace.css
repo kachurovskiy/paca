@@ -58,6 +58,8 @@ svg{flex-shrink:0}
 .chart-heading{padding:6px 8px 2px;min-height:34px;gap:8px;font-size:.8125rem}
 .chart-symbol{font-size:.9375rem;font-weight:650;color:var(--text)}
 .chart-source{font-size:.6875rem;color:var(--muted);letter-spacing:.05em}
+.chart-heading .spot-link{border:0;background:transparent;color:var(--accent);font-size:.75rem;min-height:22px;padding:2px 4px;white-space:nowrap}
+.chart-heading .spot-link:hover{background:var(--hover)}
 .chart-actions button{padding:3px;min-width:25px;min-height:25px;color:var(--muted)}
 .chart-ohlc{min-height:23px;font-size:.75rem;padding:1px 11px 5px;gap:10px;color:var(--muted)}
 .chart-ohlc b{color:var(--secondary)}

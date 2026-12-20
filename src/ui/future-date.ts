@@ -1,13 +1,22 @@
 import type { IChartApi, Logical } from 'lightweight-charts';
-import { tradingDate } from '../core/exchange-session';
+import { nextDate, tradingDate } from '../core/exchange-session';
 import { estimatedDate, type Cadence } from '../charting/projection';
 
-export const crosshairDate = new Intl.DateTimeFormat('en-US', {timeZone:'America/New_York',month:'short',day:'numeric',year:'numeric'});
-export const crosshairTime = new Intl.DateTimeFormat('en-US', {timeZone:'America/New_York',month:'short',day:'numeric',year:'numeric',hour:'2-digit',minute:'2-digit'});
+function labels(timeZone:string) {
+  const date = {timeZone,month:'short',day:'numeric'} as const;
+  return {
+    dateLabel:new Intl.DateTimeFormat('en-US',date),
+    timeLabel:new Intl.DateTimeFormat('en-US',{timeZone,hour:'2-digit',minute:'2-digit',hour12:false}),
+    crosshairDate:new Intl.DateTimeFormat('en-US',{...date,year:'numeric'}),
+    crosshairTime:new Intl.DateTimeFormat('en-US',{...date,year:'numeric',hour:'2-digit',minute:'2-digit'}),
+  };
+}
+const equity = labels('America/New_York'), utc = labels('UTC');
+export const chartLabels = (continuous:boolean) => continuous ? utc : equity;
 
 /** The chart paints its own date for known slots unless the cursor is hidden or a drawing owns the pointer. */
 export function attachFutureDate(element: HTMLElement, chart: IChartApi, timeline: () => readonly number[],
-  latest: () => number | undefined, interval: () => number) {
+  latest: () => number | undefined, interval: () => number, continuous: () => boolean) {
   const axis = chart.timeScale();
   const label = document.createElement('span');
   label.className = 'chart-future-date';
@@ -22,6 +31,7 @@ export function attachFutureDate(element: HTMLElement, chart: IChartApi, timelin
     if (known !== undefined && (known <= real || (!captured && tool !== 'Arrow cursor' && tool !== 'Dot'))) return hide();
     const x = axis.logicalToCoordinate(index);
     if (x === null || x < 0 || x > axis.width()) return hide();
+    const {crosshairDate,crosshairTime}=chartLabels(continuous());
     let text: string;
     if (known !== undefined) text = (interval() < 86400 ? crosshairTime : crosshairDate).format(known * 1000);
     else {
@@ -30,7 +40,8 @@ export function attachFutureDate(element: HTMLElement, chart: IChartApi, timelin
       if (seconds < 86400) text = 'Est. ' + crosshairTime.format((last + steps * seconds) * 1000);
       else {
         const cadence: Cadence = seconds === 86400 ? 'daily' : seconds === 604800 ? 'weekly' : 'monthly';
-        const date = estimatedDate(tradingDate(last * 1000), cadence, steps);
+        const start = continuous() ? new Date(last*1000).toISOString().slice(0,10) : tradingDate(last * 1000);
+        const date = continuous() && cadence==='daily' ? nextDate(start, steps) : estimatedDate(start, cadence, steps);
         text = 'Est. ' + crosshairDate.format(Date.parse(date + 'T12:00Z'));
       }
     }

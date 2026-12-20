@@ -4,6 +4,21 @@ import { candles, liveCandle, exchangeCalendarBars, regularCandle } from './data
 import type { Quote } from '../core/types';
 
 describe('chart workspace',()=>{
+  it('migrates the spot Bitcoin alias across saved charts, comparisons, drawings and alerts',()=>{
+    const saved=initialWorkspace(['BTCUSD','BTC']);
+    const chart=saved.charts[0];
+    chart.symbol='BTCUSD';
+    chart.projectionPreferences={BTCUSD:{showPast:true}};
+    chart.drawings=[{id:'one',symbol:'BTCUSD',tool:'Horizontal',points:[{price:60000,time:1}],color:'#eeeeee'}];
+    saved.charts[1].compare='BTCUSD';
+    saved.alerts=[{id:'alert',symbol:'BTCUSD',price:60000,direction:'crossing',createdAt:'2026-09-10'}];
+    const {charts,alerts}=readWorkspace({get:()=>saved},[]);
+    expect(charts[0].symbol).toBe('BTC/USD');
+    expect(charts[0].projectionPreferences?.['BTC/USD']?.showPast).toBe(true);
+    expect(charts[0].drawings[0].symbol).toBe('BTC/USD');
+    expect(charts[1].compare).toBe('BTC/USD');
+    expect(alerts[0].symbol).toBe('BTC/USD');
+  });
   it('keeps projections off by default and restores only supported per-pane horizons', () => {
     const saved = initialWorkspace(['SPY']);
     const restore = (projection: unknown) => readWorkspace({ get: () => ({ ...saved,

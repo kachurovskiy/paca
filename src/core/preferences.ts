@@ -1,4 +1,4 @@
-import { validSymbol } from './stock';
+import { chartSymbol, validChartSymbol } from './chart-symbol';
 import type { Credentials } from './types';
 import type { Vault } from './vault';
 
@@ -22,7 +22,7 @@ export function forgetCredentials(vault: Vault): Promise<void> { return vault.se
 export function watchlist(vault: Vault): string[] {
   try {
     const value = vault.get('watchlist');
-    if (Array.isArray(value) && value.every(validSymbol)) return [...new Set(value)];
+    if (Array.isArray(value) && value.every(validChartSymbol)) return [...new Set(value.map(chartSymbol))];
   } catch { /* Corrupt preferences reset; execution records never use this path. */ }
   return ['SPY', 'QQQ'];
 }

@@ -1,6 +1,6 @@
 import { useMemo, useRef, useState } from 'preact/hooks';
 import type { Quote } from '../core/types';
-import { validSymbol } from '../charting/workspace';
+import { BITCOIN, chartSymbol, validChartSymbol } from '../core/chart-symbol';
 import { number } from './hooks';
 import { Icon } from './icons';
 
@@ -11,8 +11,8 @@ export function Watchlist({symbols,quotes,selected,choose,change,notice}:{symbol
   const viewport=useRef<HTMLDivElement>(null);
   const sortQuotes = sort==='price'||sort==='change' ? quotes : undefined;
   const rows=useMemo(()=>{
-    const filter=query.trim().toUpperCase();
-    const values=symbols.filter(s=>s.includes(filter));
+    const filter=chartSymbol(query);
+    const values=symbols.filter(s=>s.includes(filter)||s.replace('/','').includes(filter));
     if(sort!=='manual')values.sort((a,b)=>{
       const difference=sort==='symbol'?a.localeCompare(b):sort==='price'?(sortQuotes?.[a]?.price??-Infinity)-(sortQuotes?.[b]?.price??-Infinity):(sortQuotes?.[a]?.changePercent??-Infinity)-(sortQuotes?.[b]?.changePercent??-Infinity);
       return (descending?-1:1)*difference;
@@ -23,8 +23,8 @@ export function Watchlist({symbols,quotes,selected,choose,change,notice}:{symbol
   const start=Math.min(Math.max(0,rows.length-24),Math.max(0,Math.floor(top/ROW)-4));
   const sortBy=(key:typeof sort)=>{setDescending(sort===key?!descending:false);setSort(key);};
   const addSymbols=()=>{
-    const incoming=add.toUpperCase().split(/[\s,;]+/).filter(Boolean);
-    if(!incoming.length||incoming.some(s=>!validSymbol(s))){notice('Enter valid symbols separated by commas or spaces.');return;}
+    const incoming=add.split(/[\s,;]+/).filter(Boolean).map(chartSymbol);
+    if(!incoming.length||incoming.some(s=>!validChartSymbol(s))){notice('Enter valid symbols separated by commas or spaces.');return;}
     const next=[...new Set([...symbols,...incoming])];change(next);setAdd('');
     notice(`${next.length-symbols.length} ${next.length-symbols.length===1?'symbol':'symbols'} added to your watchlist.`);
   };
@@ -34,10 +34,10 @@ export function Watchlist({symbols,quotes,selected,choose,change,notice}:{symbol
     <div class="watchlist-columns">{(['symbol','price','change'] as const).map((key,i)=><button onClick={()=>sortBy(key)} aria-label={`Sort by ${key}`} title={`Sort by ${key}`}>{['Symbol','Last','Chg%'][i]}{sort===key&&<span>{descending?' ↓':' ↑'}</span>}</button>)}</div>
     <div class="watchlist-items" ref={viewport} onScroll={e=>setTop(e.currentTarget.scrollTop)}>
       {start>0&&<div aria-hidden="true" style={{height:start*ROW}}/>}
-      {rows.slice(start,start+24).map(s=>{const q=quotes[s];return <div key={s} class={s===selected?'selected':''} style={{height:ROW}}><button aria-pressed={s===selected} onClick={()=>choose(s)}><strong><span class={`ticker-mark tone-${s.charCodeAt(0)%5}`} aria-hidden="true">{s[0]}</span>{s}</strong><span>{q?number(q.price):'—'}</span><span class={q?.changePercent==null?'neutral':q.changePercent>=0?'positive':'negative'}>{q?.changePercent!=null?`${q.changePercent>=0?'+':''}${q.changePercent.toFixed(2)}%`:'—'}</span></button><button aria-label={`Remove ${s} from watchlist`} title={`Remove ${s}`} onClick={()=>change(symbols.filter(v=>v!==s))}><Icon name="close" size={12}/></button></div>;})}
+      {rows.slice(start,start+24).map(s=>{const q=quotes[s];return <div key={s} class={s===selected?'selected':''} style={{height:ROW}}><button aria-pressed={s===selected} title={s===BITCOIN?'Bitcoin spot · 24/7':s==='BTC'?'Grayscale Bitcoin Mini Trust ETF · Use BTC/USD for spot Bitcoin':s} onClick={()=>choose(s)}><strong><span class={`ticker-mark tone-${s.charCodeAt(0)%5}`} aria-hidden="true">{s===BITCOIN?'₿':s[0]}</span>{s}</strong><span>{q?number(q.price):'—'}</span><span class={q?.changePercent==null?'neutral':q.changePercent>=0?'positive':'negative'}>{q?.changePercent!=null?`${q.changePercent>=0?'+':''}${q.changePercent.toFixed(2)}%`:'—'}</span></button><button aria-label={`Remove ${s} from watchlist`} title={`Remove ${s}`} onClick={()=>change(symbols.filter(v=>v!==s))}><Icon name="close" size={12}/></button></div>;})}
       {rows.length>start+24&&<div aria-hidden="true" style={{height:(rows.length-start-24)*ROW}}/>}
       {!rows.length&&<p class="watchlist-empty">{query?'No matching symbols':'Add your first symbol below.'}</p>}
     </div>
-    <form class="watchlist-add" onSubmit={e=>{e.preventDefault();addSymbols();}}><input id="watchlist-add" aria-label="Add ticker" placeholder="Add symbols: AAPL, NVDA…" value={add} onInput={e=>setAdd(e.currentTarget.value)}/><button aria-label="Add symbol" title="Add symbols"><Icon name="plus" size={16}/></button></form>
+    <form class="watchlist-add" onSubmit={e=>{e.preventDefault();addSymbols();}}><input id="watchlist-add" aria-label="Add ticker" placeholder="AAPL, BTC/USD, NVDA…" value={add} onInput={e=>setAdd(e.currentTarget.value)}/><button aria-label="Add symbol" title="Add symbols"><Icon name="plus" size={16}/></button></form>
   </section>;
 }
