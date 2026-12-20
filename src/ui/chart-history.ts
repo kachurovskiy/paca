@@ -1,4 +1,5 @@
 import { useCallback, useEffect, useRef, useState } from 'preact/hooks';
+import type { IChartApi, UTCTimestamp } from 'lightweight-charts';
 import { candles, liveCandle } from '../charting/data';
 import type { Candle } from '../charting/types';
 import type { Timeframe } from '../core/types';
@@ -20,11 +21,15 @@ export function useChartHistory(market: Market, model: MarketModel, symbol: stri
     if (!symbol) return;
     const controller = new AbortController();
     const {signal} = controller;
-    let busy = false, firstLoad = true, showingCache = false;
+    let refreshing = false, extending = false, firstLoad = true, showingCache = false;
     async function load(earlier = false) {
-      if (busy) return;
-      busy = true;
-      if (earlier) setState(previous => ({...previous, loadingOlder: true}));
+      // ChartHistory queues an extension behind a pending refresh. Keep that
+      // request, but coalesce repeated gestures and skip polls during a prepend.
+      if (extending || (refreshing && !earlier)) return;
+      if (earlier) {
+        extending = true;
+        setState(previous => ({...previous, loadingOlder: true}));
+      } else refreshing = true;
       try {
         const bars = await market.bars(symbol, timeframe, signal, earlier, firstLoad ? cached => {
           // Cached data can be displayed while waiting for confirmed history.
@@ -46,7 +51,8 @@ export function useChartHistory(market: Market, model: MarketModel, symbol: stri
         setState(previous => ({...previous, loading: false, error}));
       } finally {
         if (earlier && !signal.aborted) setState(previous => ({...previous, loadingOlder: false}));
-        busy = false;
+        if (earlier) extending = false;
+        else refreshing = false;
         firstLoad = false;
       }
     }
@@ -68,4 +74,34 @@ export function useChartHistory(market: Market, model: MarketModel, symbol: stri
   // A symbol, interval, feed or cache change takes effect before the old effect cleans up.
   const current = state.source === source ? state : initial;
   return {...current, source, loadOlder, ready: !current.loading && !current.error};
+}
+
+/** Only an actual pan or zoom toward the oldest candle should fetch a page.
+ * Fitting a chart, syncing panes and inserting a page can all change the
+ * visible range too. Wait for a pause so the merge stays off the drag path. */
+export function attachHistoryScroll(element: HTMLElement, chart: IChartApi, first: UTCTimestamp, load: () => void) {
+  const scale = chart.timeScale();
+  let start: number | undefined, timer: number | undefined;
+  const check = () => {
+    const before = start, range = scale.getVisibleLogicalRange();
+    start = undefined;
+    if (!range || before === undefined || range.from >= before) return;
+    // A comparison series can start before the primary symbol.
+    const oldest = scale.timeToIndex(first);
+    const buffer = Math.min(250, Math.max(20, (range.to - range.from) * .1));
+    if (oldest !== null && range.from <= oldest + buffer) load();
+  };
+  const gesture = (event: PointerEvent | WheelEvent) => {
+    if (event instanceof PointerEvent && !(event.buttons & 1)) return;
+    start ??= scale.getVisibleLogicalRange()?.from;
+    window.clearTimeout(timer);
+    timer = window.setTimeout(check, 150);
+  };
+  element.addEventListener('pointermove', gesture, true);
+  element.addEventListener('wheel', gesture, {capture:true, passive:true});
+  return () => {
+    window.clearTimeout(timer);
+    element.removeEventListener('pointermove', gesture, true);
+    element.removeEventListener('wheel', gesture, true);
+  };
 }

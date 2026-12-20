@@ -63,24 +63,25 @@ test('earlier pages extend beyond 10,000 bars without moving the viewport or dro
   expect(broker.errors).toEqual([]);expect(broker.writes).toEqual([]);
 });
 
-test('dragging a full 20,000-bar hourly chart retains every candle',async({page},info)=>{
+test('a dense hourly chart retains all 20,000 candles and loads earlier sessions on pan and zoom',async({page},info)=>{
   test.setTimeout(60_000);
   const broker=await setup(page);
   const end=Math.floor(broker.now/3600000)*3600000;
   // 16 hourly bars on each weekday, with real gaps between sessions.
   const bars:Bar[]=[];
-  for(let t=end;bars.length<25000;t-=3600000){
+  for(let t=end;bars.length<35000;t-=3600000){
     const d=new Date(t);
     if(d.getUTCDay()%6===0 || d.getUTCHours()<8)continue;
     const i=bars.length,o=100+Math.cos(i/123)*2+Math.sin(i/50),c=o+Math.sin(i/5)*.4;
     bars.push({t:d.toISOString(),o,c,h:Math.max(o,c)+.2,l:Math.min(o,c)-.2,v:1000+i%51});
   }
-  let requests=0;
-  await page.route('**/v2/stocks/SPY/bars?*',route=>{
+  let requests=0, release!:()=>void;
+  const pending=new Promise<void>(resolve=>{release=resolve;});
+  await page.route('**/v2/stocks/SPY/bars?*',async route=>{
     const params=new URL(route.request().url()).searchParams;
     if(params.get('timeframe')!=='1Hour')return route.fallback();
     const before=params.get('end')??'9999',after=params.get('start')!;
-    if(params.has('end'))requests++;
+    if(params.has('end') && ++requests===2)await pending;
     return route.fulfill({json:{bars:bars.filter(b=>b.t<=before&&b.t>=after).slice(0,Number(params.get('limit'))),next_page_token:null}});
   });
   await page.reload();await unlock(page);await broker.connected(page);
@@ -131,5 +132,37 @@ test('dragging a full 20,000-bar hourly chart retains every candle',async({page}
   expect(paints.count).toBe(20000);
   const sample=bars[19999-5001];
   expect(paints.candle).toMatchObject({time:Date.parse(sample.t)/1000,high:sample.h,low:sample.l,close:sample.c});
+
+  // Drag beyond the first visible session. A pending page must not interrupt
+  // navigation or shift the plotted candles when it fills in overnight gaps.
+  const position=async(from:number,to:number)=>{
+    await page.evaluate(range=>(window as unknown as Observed).historyCharts['chart-1'].timeScale().setVisibleLogicalRange(range),{from,to});
+    await expect.poll(view).toMatchObject({from:expect.closeTo(from,1),to:expect.closeTo(to,1)});
+  };
+  await position(35,235);
+  await page.mouse.move(box.x+box.width*.3,y);await page.mouse.down();
+  await page.mouse.move(box.x+box.width*.72,y,{steps:12});await page.mouse.up();
+  await expect(earlier).toBeDisabled();
+  await expect.poll(()=>requests).toBe(2);
+  // Keep dragging while the response is pending. Preserve the final view.
+  await page.mouse.move(box.x+box.width*.72,y);await page.mouse.down();
+  await page.mouse.move(box.x+box.width*.78,y,{steps:5});await page.mouse.up();
+  const dragged=(await view())!;
+  expect(dragged.from).toBeLessThan(-25);
+  release();
+  await expect(count).toHaveText(/30.000 bars/);
+  await expect.poll(view).toMatchObject({from:expect.closeTo(dragged.from+10000,1),to:expect.closeTo(dragged.to+10000,1)});
+  await expect(earlier).toBeEnabled();
+
+  // Zooming toward the start should load another page before the edge.
+  await position(24,124);
+  await page.mouse.move(box.x+box.width*.78,y);await page.mouse.wheel(0,120);
+  await expect(count).toHaveText(/35.000 bars/);
+  await expect(earlier).toBeEnabled();
+  await position(24,124);
+  await page.mouse.wheel(0,120);
+  await expect(earlier).toHaveText('All available');
+  await expect(earlier).toBeDisabled();
+  expect(requests).toBe(3);
   expect(broker.errors).toEqual([]);
 });

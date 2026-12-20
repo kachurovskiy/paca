@@ -4,7 +4,7 @@ import { createChart, CandlestickSeries, BarSeries, LineSeries, AreaSeries, Base
 import type { Session } from '../app/session';
 import { isWorkingOrder } from '../core/orders';
 import { regularCandle, exchangeCalendarBars } from '../charting/data';
-import { useChartHistory } from './chart-history';
+import { attachHistoryScroll, useChartHistory } from './chart-history';
 import { INDICATORS, UP as up, DOWN as down, heikinAshi, indicatorLabel, plotColor } from '../charting/indicators';
 import type { Candle, IndicatorInstance } from '../charting/types';
 import { drawingColor } from '../charting/drawing-colors';
@@ -203,6 +203,11 @@ export function ChartPane({ session, config, active, maximized, tool, magnet, li
       chart.remove();runtime.current=undefined;
     };
   },[session,config.id,config.type]);
+  const oldest = ready && moreHistory && !loadingOlder && replay === null ? bars[0]?.time : undefined;
+  useEffect(()=>{
+    if(oldest === undefined || !host.current || !runtime.current)return;
+    return attachHistoryScroll(host.current,runtime.current.chart,timestamp(oldest),loadOlder);
+  },[session,config.id,config.type,source,config.extended,oldest,loadOlder]);
   useEffect(()=>{
     runtime.current?.chart.applyOptions({crosshair:{mode:tool==='Arrow cursor'||tool==='Dot'?CrosshairMode.Hidden:CrosshairMode.Normal}});
   },[tool,config.type]);
@@ -306,7 +311,13 @@ export function ChartPane({ session, config, active, maximized, tool, magnet, li
       else if(rightOffset>=0){
         // Preserve custom live-edge spacing. Avoid interrupting gestures or an explicit Latest animation when it is unchanged.
         if(r.chart.timeScale().scrollPosition()!==rightOffset)r.chart.timeScale().scrollToPosition(rightOffset,false);
-      }else if(priorTime&&times.current.length)r.chart.timeScale().setVisibleLogicalRange({from:indexAtTime(priorTime.from,times.current,interval),to:indexAtTime(priorTime.to,times.current,interval)});
+      }else if(prior && priorTime && times.current.length){
+        const to=indexAtTime(priorTime.to,times.current,interval);
+        // Left of the oldest candle, extrapolated times ignore session gaps.
+        // Anchor the known right edge and keep the zoom when that gap fills in.
+        const from=prior.from<0 ? to-(prior.to-prior.from) : indexAtTime(priorTime.from,times.current,interval);
+        r.chart.timeScale().setVisibleLogicalRange({from,to});
+      }
     });
     // Data can advance the time window while range notifications are muted (including rolling history).
     link.views.changed(config.id);
@@ -431,7 +442,7 @@ export function ChartPane({ session, config, active, maximized, tool, magnet, li
     <div class="chart-bottom"><button aria-pressed={replay!==null} onClick={()=>{const next=replay===null?Math.max(1,Math.floor(replayLength*.7)):null;setReplay(next);setPlaying(false);replayChanged(next!==null);}} disabled={!replayLength||loading||loadingOlder}>{replay===null?'Replay':'Exit replay'}</button>
       {replay!==null?<><button onClick={()=>setPlaying(!playing)}>{playing?'Pause':'Play'}</button><button aria-label="Next candle" onClick={()=>setReplay(Math.min(replayLength,replay+1))}>Step</button><input aria-label="Replay position" type="range" min="1" max={replayLength} value={replay} onInput={e=>setReplay(Number(e.currentTarget.value))}/><select aria-label="Replay speed" value={speed} onChange={e=>setSpeed(Number(e.currentTarget.value))}>{[.5,1,2,5,10].map(s=><option value={s}>{s}×</option>)}</select><span>{replay}/{replayLength}</span></>
         :<><span class="chart-live-price">{config.type==='Heikin Ashi'?'Synthetic OHLC · ':''}{money(market.quotes[config.symbol]?.price)}{remaining>0&&remaining<=seconds&&seconds<86400?` · ${Math.floor(remaining/60)}:${String(remaining%60).padStart(2,'0')}`:''}</span><button onClick={()=>{link.views.lead(config.id);latest();}}>Latest</button></>}
-      {replay===null&&<><span class="bar-count" title="Loaded candles">{history.length.toLocaleString()} bars</span><button aria-label={`Load older history for ${config.symbol}`} title="Load an earlier batch of candles" disabled={loading||loadingOlder||!moreHistory||!history.length} onClick={()=>void loadOlder()}>{loadingOlder?'Loading…':moreHistory?'Earlier':'All available'}</button><button aria-label={`Fit loaded history for ${config.symbol}`} title="Fit all loaded candles" disabled={!bars.length} onClick={()=>{link.views.lead(config.id);runtime.current?.chart.timeScale().fitContent();}}>All</button></>}
+      {replay===null&&<><span class="bar-count" title="Loaded candles">{history.length.toLocaleString()} bars</span><button aria-label={`Load older history for ${config.symbol}`} title="Load earlier candles now or pan toward the start of the chart" disabled={loading||loadingOlder||!moreHistory||!history.length} onClick={()=>void loadOlder()}>{loadingOlder?'Loading…':moreHistory?'Earlier':'All available'}</button><button aria-label={`Fit loaded history for ${config.symbol}`} title="Fit all loaded candles" disabled={!bars.length} onClick={()=>{link.views.lead(config.id);runtime.current?.chart.timeScale().fitContent();}}>All</button></>}
       <span class="chart-timezone">New York</span></div>
   </section>;
 }
