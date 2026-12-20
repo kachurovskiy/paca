@@ -10,7 +10,7 @@ import { ChartHistory } from './chart-history';
 import { isOvernightTime } from '../core/trading-session';
 
 export interface MarketModel { quotes: Readonly<Record<string, Quote>>; status: string; error: string; feed: StockFeed;
-  historyVersion: Readonly<Record<string, number>>; cacheWarning?: string; cryptoLive?: boolean }
+  historyVersion: Readonly<Record<string, number>>; cacheWarning?: string; cryptoLive?: boolean; cryptoPairs?: readonly string[] }
 export class Market {
   private disposed = false;
   private authenticated = false;
@@ -27,6 +27,7 @@ export class Market {
   private pairs = new Set<string>();
   private cryptoSubscription?: ReturnType<NonNullable<MarketStream['watchCrypto']>>;
   private cryptoPending = false;
+  private requestedPairs = false;
   private dirty = false;
   private readonly charts: ChartHistory;
   model: MarketModel;
@@ -105,6 +106,17 @@ export class Market {
     this.symbols = next;
     void this.drainSnapshots();
   }
+  // Suggestions are optional. Never delay chart loads or subscriptions on the asset directory.
+  loadCryptoPairs = async () => {
+    if (this.disposed || this.requestedPairs || !this.reads.getCryptoPairs) return;
+    this.requestedPairs = true;
+    try {
+      const cryptoPairs = await this.reads.getCryptoPairs();
+      if (this.disposed) return;
+      this.model = {...this.model, cryptoPairs};
+      this.publish();
+    } catch { /* Direct pair entry remains available if the directory is offline. */ }
+  };
   private watchCrypto(pairs: string[]) {
     if (pairs.length === this.pairs.size && pairs.every(s => this.pairs.has(s))) return;
     const previous = this.pairs;

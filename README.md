@@ -33,9 +33,9 @@ When several bars share a pixel, Paca groups them for drawing. Zoom in to see in
 
 ### Crypto charts
 
-Enter a pair such as **ETH/USD**, **SOL/USD** or **BTC/USD** in symbol search, Add ticker or Compare. **ETHUSD** and **ETH/USD** open the same chart and share one watchlist entry. Paca recognizes USD, USDC, USDT and BTC as quote currencies. Available combinations and history depend on [Alpaca's crypto coverage](https://docs.alpaca.markets/us/docs/crypto-trading).
+Enter a pair such as **ETH/USD**, **SOL/USD** or **BTC/USD** in symbol search, Add ticker or Compare. Type the first letters of a coin to see active pairs from [Alpaca's asset list](https://docs.alpaca.markets/us/reference/get-v2-assets-1). **ETHUSD** and **ETH/USD** open the same chart and share one watchlist entry. Paca recognizes USD, USDC, USDT and BTC as quote currencies. Available combinations and history depend on [Alpaca's crypto coverage](https://docs.alpaca.markets/us/docs/crypto-trading).
 
-Bare symbols such as **BTC** and **ETH** still select US securities. Use **View BTC/USD** or **View ETH/USD** on those charts to switch to the spot pair. Use the slash for single-letter crypto bases to avoid collisions with equity symbols like **GBTC**.
+Bare symbols such as **BTC** and **ETH** still select US securities. If Alpaca lists a matching dollar pair, click the shortcut on the chart (for example **View ETH/USD**) to switch to spot crypto. Use the slash for single-letter crypto bases to avoid collisions with equity symbols like **GBTC**.
 
 Paca uses [Alpaca US crypto bars](https://docs.alpaca.markets/us/reference/cryptobars-1), [snapshots](https://docs.alpaca.markets/us/reference/cryptosnapshots-1), and one [live trade stream](https://docs.alpaca.markets/us/docs/real-time-crypto-pricing-data) shared by watched pairs. The chart runs 24/7 in UTC through weekends and holidays. The stock **Ext** setting has no effect on crypto pairs. When the live stream is unavailable, Paca checks for snapshots every 15 seconds. The chart supports indicators, drawings, alerts, replay and projections. Stock order controls and hotkeys are disabled for crypto pairs.
 

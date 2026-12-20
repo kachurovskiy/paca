@@ -5,7 +5,7 @@ import { chartPrice } from './hooks';
 import { Icon } from './icons';
 
 const ROW = 36;
-export function Watchlist({symbols,quotes,selected,choose,change,notice}:{symbols:string[];quotes:Readonly<Record<string,Quote>>;selected:string;choose:(symbol:string)=>void;change:(symbols:string[])=>void;notice:(message:string)=>void}) {
+export function Watchlist({symbols,quotes,selected,choose,change,notice,loadPairs}:{loadPairs:()=>void;symbols:string[];quotes:Readonly<Record<string,Quote>>;selected:string;choose:(symbol:string)=>void;change:(symbols:string[])=>void;notice:(message:string)=>void}) {
   const [query,setQuery]=useState(''),[add,setAdd]=useState(''),[top,setTop]=useState(0);
   const [sort,setSort]=useState<'manual'|'symbol'|'price'|'change'>('manual'),[descending,setDescending]=useState(false);
   const viewport=useRef<HTMLDivElement>(null);
@@ -38,6 +38,6 @@ export function Watchlist({symbols,quotes,selected,choose,change,notice}:{symbol
       {rows.length>start+24&&<div aria-hidden="true" style={{height:(rows.length-start-24)*ROW}}/>}
       {!rows.length&&<p class="watchlist-empty">{query?'No matching symbols':'Add your first symbol below.'}</p>}
     </div>
-    <form class="watchlist-add" onSubmit={e=>{e.preventDefault();addSymbols();}}><input id="watchlist-add" aria-label="Add ticker" placeholder="AAPL, ETH/USD, BTCUSD…" value={add} onInput={e=>setAdd(e.currentTarget.value)}/><button aria-label="Add symbol" title="Add symbols"><Icon name="plus" size={16}/></button></form>
+    <form class="watchlist-add" onSubmit={e=>{e.preventDefault();addSymbols();}}><input id="watchlist-add" aria-label="Add ticker" list="crypto-pairs" onFocus={loadPairs} placeholder="AAPL, ETH/USD, BTCUSD…" value={add} onInput={e=>setAdd(e.currentTarget.value)}/><button aria-label="Add symbol" title="Add symbols"><Icon name="plus" size={16}/></button></form>
   </section>;
 }

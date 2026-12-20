@@ -16,16 +16,18 @@ export function createBroker(credentials: Credentials, feed: StockFeed = 'sip') 
   const account: AccountReads = Object.freeze({ getAccount: api.getAccount.bind(api), getAsset: api.getAsset.bind(api), getPositions: api.getPositions.bind(api),
     getOrders: api.getOrders.bind(api), getOrder: api.getOrder.bind(api), getOrderByClientOrderId: api.getOrderByClientOrderId.bind(api),
     getTradeActivities: api.getTradeActivities.bind(api), getClock: api.getClock.bind(api) });
-  const market: MarketReads = Object.freeze({ getSnapshots: api.getSnapshots.bind(api),
+  const market: MarketReads = Object.freeze({ getSnapshots: api.getSnapshots.bind(api), getCryptoPairs: api.getCryptoPairs.bind(api),
     getTradingDates: api.getTradingDates.bind(api), getBars: api.getBars.bind(api), getPortfolioHistory: api.getPortfolioHistory.bind(api) });
   const mutations: BrokerMutations = Object.freeze({ submitOrder: api.submitOrder.bind(api), cancelOrder: api.cancelOrder.bind(api) });
   const stream: MarketStream = Object.freeze<MarketStream>({
     watchCrypto(pairs, listener) {
       const unsubscribe = crypto.addListener(listener);
-      const update = (trades: string[]) => crypto.setOwnerSubscriptions('market', {trades});
+      const update = (trades: string[]) => {
+        crypto.setOwnerSubscriptions('market', {trades});
+        // Reuse a healthy socket, or retry after a rejected subscription is edited.
+        void crypto.connect().catch(() => {}); // onStatus reports connection failures
+      };
       update(pairs);
-      // Connection failures are reported through onStatus. Stocks stay connected.
-      void crypto.connect().catch(() => {});
       return { update, stop() { unsubscribe(); crypto.disconnect(); } };
     },
     addListener: socket.addListener.bind(socket),

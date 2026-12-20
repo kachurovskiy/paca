@@ -112,6 +112,9 @@ export class BrokerFixture {
       if (path === '/v2/account') return json({ id: this.accountId, equity: String(this.equity), last_equity: String(this.equity), cash: String(this.cash), buying_power: String(this.buyingPower), regt_buying_power: String(this.regtBuyingPower ?? this.buyingPower), portfolio_value: String(this.equity), daytrade_count: 0, status: 'ACTIVE', trading_blocked: false, shorting_enabled: true, created_at: '2026-01-02T14:30:00Z' });
       if (path === '/v2/clock') return json({ is_open: this.now >= OPEN && this.now < OPEN + 390 * MINUTE, timestamp: iso, next_open: new Date(OPEN + 86_400_000).toISOString(), next_close: new Date(OPEN + 390 * MINUTE).toISOString() });
       if (path === '/v2/calendar') return json([...DATES, '2026-09-17'].filter(date => date >= (query.get('start') ?? '') && date <= (query.get('end') ?? '9999')).map(date => ({ date, open: '09:30', close: '16:00' })));
+      if (path === '/v2/assets' && url.searchParams.get('asset_class') === 'crypto') {
+        return json(['BTC/USD','ETH/USD','ETH/BTC','SHIB/USD','SOL/USD'].map(symbol=>({symbol,class:'crypto',status:'active'})));
+      }
       if (path.startsWith('/v2/assets/')) return json({ symbol: decodeURIComponent(path.split('/').at(-1)!), status: 'active', tradable: true, shortable: true, easy_to_borrow: true, attributes: ['overnight_tradable'] });
       if (path === '/v2/stocks/snapshots') return json(Object.fromEntries((query.get('symbols') ?? '').split(',').map(symbol => [symbol, { latestTrade: { p: this.tradePrice, t: this.quoteTimestamp ?? iso }, latestQuote: { bp: this.bid, ap: this.ask, bs: 10, as: 10, t: this.quoteTimestamp ?? iso }, prevDailyBar: { c: 110 }, dailyBar: { o: 100, h: 102, l: 99, c: 101.2, v: 3_900_000 } }])));
       if (/^\/v2\/stocks\/[^/]+\/bars$/.test(path)) {

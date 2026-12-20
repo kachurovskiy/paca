@@ -139,6 +139,14 @@ export class AlpacaApi {
     };
   }
 
+  async getCryptoPairs(): Promise<string[]> {
+    const data = await this.request('/v2/assets?asset_class=crypto&status=active');
+    if (!Array.isArray(data)) throw new Error('Crypto symbol list unavailable.');
+    const pairs = data.map(object).filter(asset => asset.class === 'crypto' && asset.status === 'active')
+      .map(asset => chartSymbol(string(asset.symbol))).filter(isCryptoPair);
+    return [...new Set(pairs)].sort();
+  }
+
   async getAsset(ticker: string) {
     const data = object(await this.request(`/v2/assets/${encodeURIComponent(symbol(ticker))}`));
     if (data.symbol !== symbol(ticker) || typeof data.tradable !== 'boolean') throw new Error('Asset eligibility is unavailable.');

@@ -2,6 +2,7 @@ import type { OwnerSubscriptions, StreamHandlers } from '../core/stream';
 import type { Bar, Period, PortfolioHistory, Quote, Timeframe } from '../core/types';
 
 export interface MarketReads {
+  getCryptoPairs?(): Promise<string[]>;
   getTradingDates(start: string, end: string, signal?: AbortSignal): Promise<string[]>;
   getSnapshots(symbols: string[]): Promise<Record<string, Quote>>;
   getBars(symbol: string, timeframe: Timeframe, options?: { extendedHistory?: boolean; includeOvernight?: boolean; signal?: AbortSignal; start?: string; end?: string; limit?: number }): Promise<Bar[]>;

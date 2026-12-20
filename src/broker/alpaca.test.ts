@@ -22,6 +22,14 @@ describe('AlpacaApi', () => {
   });
   afterEach(() => { vi.unstubAllGlobals(); vi.useRealTimers(); });
 
+  it('suggests only active crypto pairs and collapses aliases from the asset directory', async () => {
+    const asset = {class:'crypto', status:'active', symbol:'ETH/USD'};
+    fetchMock.mockResolvedValueOnce(response([asset, {...asset,symbol:'ETHUSD'}, {...asset,symbol:'SOL/USD'},
+      {...asset,class:'us_equity',symbol:'BTC'}, {...asset,status:'inactive',symbol:'ETH/BTC'}, {...asset,symbol:'../USD'}]));
+    expect(await new AlpacaApi(credentials).getCryptoPairs()).toEqual(['ETH/USD','SOL/USD']);
+    expect(fetchMock.mock.calls[0][0]).toBe('https://paper-api.alpaca.markets/v2/assets?asset_class=crypto&status=active');
+  });
+
   it('routes multiple spot snapshots and paginated weekend candles independently of the BTC ETF and overnight feed', async () => {
     const api = new AlpacaApi(credentials);
     const t='2026-09-20T01:00:00Z', bar={t,o:60000,c:60025,h:60100,l:59900,v:.12};
