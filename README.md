@@ -31,6 +31,24 @@ Alpaca SIP access is required for real-time daytime stock data. Overnight stock 
 
 When several bars share a pixel, Paca groups them for drawing. Zoom in to see individual bars again. Indicators, hover values and drawings still use the full history. Available depth depends on Alpaca data access and browser capacity. Streamed trades update intraday prices between history refreshes; volume comes from reported bars. Missing bars remain missing. Duplicate history requests from multiple panes are shared, and a canceled pane cannot cancel another pane's history request. See the [Alpaca bar API](https://docs.alpaca.markets/us/reference/stockbars).
 
+### Index, forex and economic charts
+
+Use symbol search, Add ticker or Compare. These chart-only symbols have no stock order ticket or trading hotkeys. For a daily or monthly comparison, Paca automatically uses a common interval and matches values by calendar period. Removing the comparison restores your original interval unless you changed it.
+
+| Symbols | Data and source |
+| --- | --- |
+| `DXY` | Daily dollar index **estimate** calculated from six ECB currency fixings with [ICE's published basket weights](https://www.ice.com/publicdocs/futures_us/ICE_Dollar_Index_FAQ.pdf). It can differ from the official ICE level. |
+| `EUR/USD`, `USD/JPY`, `GBP/USD` | ECB reference rates via [Frankfurter](https://frankfurter.dev/). Compact spellings such as `EURUSD` also work. |
+| `US02Y` (or `US2Y`), `US10Y`, `US30Y` | Daily US Treasury constant maturity yields, in percent, via the [Office of Financial Research](https://www.financialresearch.gov/short-term-funding-monitor/api-specs/api-use/). |
+| `FEDFUNDS` | Daily effective federal funds rate from the New York Fed via OFR. |
+| `CPI` | Monthly US all-items CPI-U level, seasonally adjusted, from [BLS](https://data.bls.gov/timeseries/CUSR0000SA0). The base is 1982–84 = 100. |
+| `M2` | Monthly US money supply in billions of dollars, seasonally adjusted, from the [Federal Reserve via DBnomics](https://db.nomics.world/FED/H6_H6_M2/M2.M). If unavailable, open M2 and use the sidebar to download and import the [FRED M2SL CSV](https://fred.stlouisfed.org/series/M2SL). |
+| `SPX`, `NDX`, `VIX`, `XSP`, `DJX` | [Alpaca index bars](https://docs.alpaca.markets/us/docs/historical-index-data), polled every 30 seconds. Each index requires its own data entitlement. |
+
+Paca displays published observations as a line. Each weekly or monthly point uses the last available observation for that period. Dates represent the observation period. Releases may arrive later and include revisions. The watchlist shows the relative change since the preceding observation. Projection is unavailable for these public series.
+
+Data loads at runtime. The public requests omit credentials and referrers. Paca stores observations and imported M2 data in the encrypted browser cache and replaces older releases on refresh. Daily series refresh hourly and monthly series every 12 hours. No downloaded observations belong in the repository or the standalone HTML. Use synthetic values in tests.
+
 ### Crypto charts
 
 Enter a pair such as **ETH/USD**, **SOL/USD** or **BTC/USD** in symbol search, Add ticker or Compare. Type the first letters of a coin to see active pairs from [Alpaca's asset list](https://docs.alpaca.markets/us/reference/get-v2-assets-1). **ETHUSD** and **ETH/USD** open the same chart and share one watchlist entry. Paca recognizes USD, USDC, USDT and BTC as quote currencies. Available combinations and history depend on [Alpaca's crypto coverage](https://docs.alpaca.markets/us/docs/crypto-trading).

@@ -75,6 +75,7 @@ export function parseM2(csv: string): Bar[] {
 
 export class ReferenceData {
   private fx?: Promise<Map<string,Rates>>;
+  private fxCheckedAt = 0;
   private lifetime = new AbortController();
   clearFX() {
     this.lifetime.abort();
@@ -85,14 +86,21 @@ export class ReferenceData {
     const ref = reference(symbol);
     if (ref?.source === 'ECB') {
       // The four charts can open concurrently. The shared request belongs to the session.
-      const current = this.fx ??= rates(this.lifetime.signal);
+      if (!this.fx || now < this.fxCheckedAt || now-this.fxCheckedAt >= 3600_000) {
+        this.fx = rates(this.lifetime.signal);
+        this.fxCheckedAt = now;
+      }
+      const current = this.fx;
       try {
         const days = await current;
         const values: [string,number][] = [];
         for (const [date,r] of days) values.push([date, symbol === 'DXY' ? dollarIndex(r)
           : symbol === 'USD/JPY' ? r.JPY : 1/r[symbol.slice(0,3)]]);
         return points(values);
-      } finally { if (this.fx === current) this.fx = undefined; }
+      } catch (error) {
+        if (this.fx === current) this.fx = undefined;
+        throw error;
+      }
     }
     if (ref?.source === 'OFR') {
       const rows = await json('https://data.financialresearch.gov/v1/series/timeseries?mnemonic='+ref.series, signal);

@@ -1,4 +1,4 @@
-import { isObservation, nativeInterval, reference } from '../core/reference';
+import { isObservation, nativeInterval, reference, refreshInterval } from '../core/reference';
 import { resample } from './reference-data';
 import { chartOnly, chartSymbol, isCryptoPair } from '../core/chart-symbol';
 import { dailyChange } from '../core/stock';
@@ -195,7 +195,7 @@ export class Market {
     const now = this.now();
     for (const [symbol, due] of this.references) {
       if (due > now) continue;
-      this.references.set(symbol, now + (isObservation(symbol) ? 3600_000 : 30_000));
+      this.references.set(symbol, now + refreshInterval(symbol));
       // Each index has its own entitlement. A denied symbol cannot block the rest of the list.
       const show = (bars: Bar[]) => this.referenceQuote(symbol, bars);
       void this.charts.getBars(symbol, nativeInterval(symbol), {onCached:show}).then(show)

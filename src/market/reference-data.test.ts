@@ -39,6 +39,7 @@ it('derives DXY only on complete fixing dates and shares the public request with
   expect(eur[0].c).toBe(2);
   expect(gbp[0].c).toBe(4);
   expect(jpy[1].c).toBe(128);
+  await source.load('DXY',now+120_000,signal);
   expect(request).toHaveBeenCalledOnce();
   const [url,options] = request.mock.calls[0];
   expect(new URL(url).searchParams.get('providers')).toBe('ECB');
@@ -91,7 +92,7 @@ it('validates M2 imports and keeps the local series when a remote release is old
   expect((await charts.getBars('M2','1Month')).map(b=>b.c)).toEqual([1,2]);
   const imported = await charts.importM2('observation_date,M2SL\r\n2020-02-01,4\r\n2020-03-01,5\r\n');
   expect(await charts.getBars('M2','1Month')).toEqual(imported);
-  clock += 3600_001;
+  clock += 12*3600_000+1;
   const show = vi.fn();
   await expect(charts.getBars('M2','1Month',{onCached:show})).rejects.toThrow('M2 update');
   expect(show).toHaveBeenCalledWith(imported);

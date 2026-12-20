@@ -31,6 +31,8 @@ export const reference = (symbol: string): Reference | undefined =>
   Object.hasOwn(references, symbol) ? references[symbol] : undefined;
 export const isIndex = (symbol: string) => reference(symbol)?.source === 'Alpaca';
 export const isObservation = (symbol: string) => !!reference(symbol) && !isIndex(symbol);
+// CPI needs three BLS requests for three decades. Stay below its keyless daily limit.
+export const refreshInterval = (symbol: string) => isIndex(symbol) ? 30_000 : (reference(symbol)?.monthly ? 12 : 1) * 3600_000;
 export const nativeInterval = (symbol: string) => reference(symbol)?.monthly ? '1Month' : '1Day';
 
 // A daily or monthly comparison should never imply intraday observations.

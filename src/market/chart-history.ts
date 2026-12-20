@@ -1,5 +1,5 @@
 import { ReferenceData, parseM2 } from './reference-data';
-import { reference } from '../core/reference';
+import { reference, refreshInterval } from '../core/reference';
 import { chartFeed, chartSymbol, validChartSymbol } from '../core/chart-symbol';
 import type { MarketReads } from '../broker/reads';
 import type { Bar, Timeframe } from '../core/types';
@@ -66,7 +66,7 @@ export class ChartHistory {
       if (options.older && cached?.exhausted) return cached.bars;
       const now = this.now();
       if (feed === 'index' && !options.older && cached?.loadedAt && now - cached.loadedAt < 14_000) return cached.bars;
-      if (feed === 'reference' && cached && now >= cached.checkedAt && now - cached.checkedAt < 3600_000) return cached.bars;
+      if (feed === 'reference' && cached && now >= cached.checkedAt && now - cached.checkedAt < refreshInterval(symbol)) return cached.bars;
       const {window, changed} = feed === 'reference'
         ? await this.observations(symbol, now, cached, controller.signal)
         : await this.refresh(series, cached, !!options.older, controller.signal);

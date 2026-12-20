@@ -4,9 +4,8 @@ import { createChart, CandlestickSeries, BarSeries, LineSeries, AreaSeries, Base
 import type { Session } from '../app/session';
 import { isWorkingOrder } from '../core/orders';
 import { isObservation, isIndex, reference } from '../core/reference';
-import { matchPeriods } from '../charting/data';
 import { chartPrecision, isCryptoPair } from '../core/chart-symbol';
-import { regularCandle, exchangeCalendarBars } from '../charting/data';
+import { matchPeriods, regularCandle, exchangeCalendarBars } from '../charting/data';
 import { attachHistoryScroll, useChartHistory } from './chart-history';
 import { INDICATORS, UP as up, DOWN as down, heikinAshi, indicatorLabel, plotColor } from '../charting/indicators';
 import type { Candle, IndicatorInstance } from '../charting/types';
@@ -230,6 +229,7 @@ export function ChartPane({ session, config, active, maximized, tool, magnet, li
     runtime.current?.main.applyOptions({priceFormat:{type:'price',precision,base:10**precision,minMove:10**-precision}});
   },[session,config.id,config.type,precision]);
   const identity=useRef('');
+  const priorObservation=useRef(false);
   useEffect(()=>{
     const r=runtime.current;if(!r)return;
     const prior=r.chart.timeScale().getVisibleLogicalRange();
@@ -310,7 +310,12 @@ export function ChartPane({ session, config, active, maximized, tool, magnet, li
         focusedProjection.current = identity.current = key;
       }
       else if(bars.length&&identity.current!==key){
-        if(!link.views.align(config.id))r.chart.timeScale().setVisibleLogicalRange(projectionView.range(real.length,future.length,interval));
+        // A linked intraday window can collapse a daily or monthly series to one point.
+        const hasObservations = observation || isObservation(config.compare);
+        const reset = active && (hasObservations || priorObservation.current);
+        priorObservation.current = hasObservations;
+        if(reset)link.views.lead(config.id);
+        if(reset||!link.views.align(config.id))r.chart.timeScale().setVisibleLogicalRange(projectionView.range(real.length,future.length,interval));
         identity.current=key;
       }
       else if(projectionStart===undefined && previousSteps!==future.length && real.length && (future.length || rightOffset>=0)){
@@ -454,7 +459,7 @@ export function ChartPane({ session, config, active, maximized, tool, magnet, li
     <div class="chart-bottom"><button aria-pressed={replay!==null} onClick={()=>{const next=replay===null?Math.max(1,Math.floor(replayLength*.7)):null;setReplay(next);setPlaying(false);replayChanged(next!==null);}} disabled={!replayLength||loading||loadingOlder}>{replay===null?'Replay':'Exit replay'}</button>
       {replay!==null?<><button onClick={()=>setPlaying(!playing)}>{playing?'Pause':'Play'}</button><button aria-label="Next candle" onClick={()=>setReplay(Math.min(replayLength,replay+1))}>Step</button><input aria-label="Replay position" type="range" min="1" max={replayLength} value={replay} onInput={e=>setReplay(Number(e.currentTarget.value))}/><select aria-label="Replay speed" value={speed} onChange={e=>setSpeed(Number(e.currentTarget.value))}>{[.5,1,2,5,10].map(s=><option value={s}>{s}×</option>)}</select><span>{replay}/{replayLength}</span></>
         :<><span class="chart-live-price">{config.type==='Heikin Ashi'?'Synthetic OHLC · ':''}{chartPrice(config.symbol,market.quotes[config.symbol]?.price)}{remaining>0&&remaining<=seconds&&seconds<86400?` · ${Math.floor(remaining/60)}:${String(remaining%60).padStart(2,'0')}`:''}</span><button onClick={()=>{link.views.lead(config.id);latest();}}>Latest</button></>}
-      {replay===null&&<><span class="bar-count" title="Loaded candles">{history.length.toLocaleString()} {observation?'points':'bars'}</span><button aria-label={`Load older history for ${config.symbol}`} title="Load earlier candles now or pan toward the start of the chart" disabled={loading||loadingOlder||!moreHistory||!history.length} onClick={()=>void loadOlder()}>{loadingOlder?'Loading…':moreHistory?'Earlier':'All available'}</button><button aria-label={`Fit loaded history for ${config.symbol}`} title="Fit all loaded candles" disabled={!bars.length} onClick={()=>{link.views.lead(config.id);runtime.current?.chart.timeScale().fitContent();}}>All</button></>}
+      {replay===null&&<><span class="bar-count" title={observation?'Published values':'Loaded candles'}>{history.length.toLocaleString()} {observation?'points':'bars'}</span>{!observation&&<button aria-label={`Load older history for ${config.symbol}`} title="Load earlier candles now or pan toward the start of the chart" disabled={loading||loadingOlder||!moreHistory||!history.length} onClick={()=>void loadOlder()}>{loadingOlder?'Loading…':moreHistory?'Earlier':'All available'}</button>}<button aria-label={`Fit loaded history for ${config.symbol}`} title="Fit all loaded candles" disabled={!bars.length} onClick={()=>{link.views.lead(config.id);runtime.current?.chart.timeScale().fitContent();}}>All</button></>}
       <span class="chart-timezone">{cryptoPair||observation?'UTC':'New York'}</span></div>
   </section>;
 }

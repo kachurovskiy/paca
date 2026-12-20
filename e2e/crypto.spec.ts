@@ -50,7 +50,7 @@ test('crypto pairs share a live feed and retain their price units across watchli
   const add = page.getByLabel('Add ticker'), ticker = page.getByLabel('Chart ticker');
   const pane = page.locator('.chart-pane.active'), list = page.locator('.watchlist-items');
   await add.focus();
-  await expect(page.locator('#crypto-pairs option[value="ETH/USD"]')).toHaveCount(1);
+  await expect(page.locator('#market-symbols option[value="ETH/USD"]')).toHaveCount(1);
   await add.fill('ETH, ethusd, ETH/USD, SHIB/USD');
   await add.press('Enter');
   const shib = list.getByRole('button',{name:/^SHIB\/USD/});

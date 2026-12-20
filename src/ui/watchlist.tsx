@@ -39,6 +39,6 @@ export function Watchlist({symbols,quotes,selected,choose,change,notice,loadPair
       {rows.length>start+24&&<div aria-hidden="true" style={{height:(rows.length-start-24)*ROW}}/>}
       {!rows.length&&<p class="watchlist-empty">{query?'No matching symbols':'Add your first symbol below.'}</p>}
     </div>
-    <form class="watchlist-add" onSubmit={e=>{e.preventDefault();addSymbols();}}><input id="watchlist-add" aria-label="Add ticker" list="crypto-pairs" onFocus={loadPairs} placeholder="AAPL, DXY, ETH/USD…" value={add} onInput={e=>setAdd(e.currentTarget.value)}/><button aria-label="Add symbol" title="Add symbols"><Icon name="plus" size={16}/></button></form>
+    <form class="watchlist-add" onSubmit={e=>{e.preventDefault();addSymbols();}}><input id="watchlist-add" aria-label="Add ticker" list="market-symbols" onFocus={loadPairs} placeholder="AAPL, DXY, ETH/USD…" value={add} onInput={e=>setAdd(e.currentTarget.value)}/><button aria-label="Add symbol" title="Add symbols"><Icon name="plus" size={16}/></button></form>
   </section>;
 }
