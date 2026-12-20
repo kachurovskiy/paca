@@ -28,7 +28,7 @@ export function TerminalView({session,vault,symbols,changeWatchlist}:{session:Se
   const market=useFeature(session.market),portfolio=useFeature(session.portfolio),trading=useFeature(session.trading);
   const [workspace,setWorkspace]=useState(()=>readWorkspace(vault,symbols)),[maximized,setMaximized]=useState<string>(),[tool,setTool]=useState<DrawingTool>('Cursor'),[controls,setControls]=useState(initialControls);
   const [dialog,setDialog]=useState<string>(),[alertDialog,setAlertDialog]=useState(false),[alertPrice,setAlertPrice]=useState(''),[direction,setDirection]=useState<PriceAlert['direction']>('crossing');
-  const [ticker,setTicker]=useState(''),[compare,setCompare]=useState(''),[notice,setNotice]=useState(''),[tab,setTab]=useState<'positions'|'orders'|'alerts'>('positions');
+  const [notice,setNotice]=useState(''),[tab,setTab]=useState<'positions'|'orders'|'alerts'>('positions');
   useEffect(()=>{if(market.cacheWarning)setNotice(market.cacheWarning);},[market.cacheWarning]);
   const [replays,setReplays]=useState<Record<string,boolean>>({}),[sidebar,setSidebar]=useState(true),[dock,setDock]=useState(true),[objects,setObjects]=useState(false);
   const [activeBars, setActiveBars] = useState<readonly Candle[] | null>(null);
@@ -53,6 +53,10 @@ export function TerminalView({session,vault,symbols,changeWatchlist}:{session:Se
     return timeframe===chart.timeframe?chart:{...chart,timeframe};
   }),[workspace.charts,workspace.count]);
   const active=visible.find(c=>c.id===workspace.active)??visible[0];
+  const [ticker,setTicker]=useState(active.symbol),[compare,setCompare]=useState(active.compare);
+  // Sync each field before paint so a pending update cannot overwrite the next edit.
+  useLayoutEffect(()=>setTicker(active.symbol),[active.id,active.symbol]);
+  useLayoutEffect(()=>setCompare(active.compare),[active.id,active.compare]);
   const intervals=INTERVALS.filter(t=>availableInterval(active.symbol,active.compare,t.value)===t.value);
   const drawings=useMemo(()=>active.drawings.filter(d=>d.symbol===active.symbol),[active.drawings,active.symbol]);
   const setup=useTradeSetup(session,active,chartOnly(active.symbol)?null:activeBars,workspace.riskPercent,
@@ -64,7 +68,6 @@ export function TerminalView({session,vault,symbols,changeWatchlist}:{session:Se
   };
   useLayoutEffect(()=>{link.current.views.configure(workspace.syncViewRange,active.id);},[workspace.syncViewRange,active.id]);
   const current=useRef(workspace);current.current=workspace;
-  useEffect(()=>{setTicker(active.symbol);setCompare(active.compare);},[active.id,active.symbol,active.compare]);
   useEffect(()=>{const timer=setTimeout(()=>{void vault.set('workspace',workspaceForStorage(workspace)).catch(()=>setNotice('Workspace could not be saved. Check browser storage.'));},250);return()=>clearTimeout(timer);},[workspace,vault]);
   useEffect(()=>()=>{void vault.set('workspace',workspaceForStorage(current.current)).catch(()=>{});},[vault]);
   const watched=[...new Set([...symbols,...visible.flatMap(c=>[c.symbol,c.compare].filter(Boolean)),...workspace.alerts.filter(a=>!a.triggeredAt).map(a=>a.symbol)])].join(',');

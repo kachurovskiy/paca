@@ -25,6 +25,34 @@ async function chartFixture(page: Parameters<BrokerFixture['install']>[0]) {
 
 const paint = (page: Parameters<BrokerFixture['install']>[0]) => page.evaluate(() => new Promise<void>(resolve => requestAnimationFrame(() => requestAnimationFrame(() => resolve()))));
 
+test('chart ticker and comparison drafts stay independent until switching panes', async ({page}) => {
+  const broker = new BrokerFixture();
+  await broker.install(page);
+  await broker.connected(page);
+  await page.getByRole('button', {name:'2 charts', exact:true}).click();
+  const ticker = page.getByLabel('Chart ticker'), compare = page.getByLabel('Compare symbol');
+  await compare.fill('qqq');
+  await compare.press('Enter');
+  await expect(compare).toHaveValue('QQQ');
+
+  // Make the edit before removal so it must survive even a delayed form update.
+  await ticker.fill('amd');
+  await page.getByLabel('Remove comparison').click();
+  await expect(compare).toHaveValue('');
+  await expect(ticker).toHaveValue('amd');
+
+  await compare.fill('nvda');
+  await ticker.press('Enter');
+  await expect(page.locator('.chart-pane.active')).toHaveAccessibleName('AMD chart');
+  await expect(ticker).toHaveValue('AMD');
+  await expect(compare).toHaveValue('nvda');
+
+  await page.locator('[data-chart-id="chart-2"] .chart-canvas').click();
+  await expect(ticker).toHaveValue('QQQ');
+  await expect(compare).toHaveValue('');
+  expect(broker.errors).toEqual([]);
+});
+
 test('the time axis shows year boundaries and keeps intraday times when switching intervals', async ({page}, info) => {
   const broker = await chartFixture(page);
   const bars = Array.from({length: 60}, (_, i) => ({
