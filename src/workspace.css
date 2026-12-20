@@ -108,6 +108,11 @@ svg{flex-shrink:0}
 }
 .quick-trade{padding:0 13px 14px}
 .quick-trade .section-heading{padding:12px 0}
+.reference-panel{font-size:.8125rem;line-height:1.45}
+.reference-panel p{margin:0 0 8px}
+.reference-panel a{color:var(--accent)}
+.m2-import{display:grid;gap:6px;margin-top:12px}
+.m2-import input{max-width:100%;font-size:.75rem}
 .quote-spread{padding-bottom:10px}
 .quote-spread strong{font-size:1rem}
 .quote-spread small{font-size:.6875rem}

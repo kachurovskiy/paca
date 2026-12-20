@@ -1,10 +1,11 @@
 import { isTimestamp } from '../core/time';
-import { isCryptoPair, type ChartFeed } from '../core/chart-symbol';
+import { isCryptoPair } from '../core/chart-symbol';
 import { validSymbol } from '../core/stock';
 import type { OwnerSubscriptions, StatusCapability, StockFeed, StreamChannel, StreamHandlers, StreamStatus } from '../core/stream';
 import type { Credentials } from '../core/types';
 import { updatesTradePrice } from './trade-conditions';
 type Channel = StreamChannel;
+type ChartFeed = StockFeed | 'crypto';
 type Subscription = Record<Channel, Set<string>>;
 type SubscriptionCommand = OwnerSubscriptions & { action: 'subscribe' | 'unsubscribe' };
 type Frame = Record<string, unknown>;

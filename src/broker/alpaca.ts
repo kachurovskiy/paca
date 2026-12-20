@@ -1,3 +1,4 @@
+import { isIndex, isObservation, reference } from '../core/reference';
 import { isTimestamp } from '../core/time';
 import { isCryptoPair, chartSymbol, type ChartFeed } from '../core/chart-symbol';
 import { dailyChange, validSymbol } from '../core/stock';
@@ -242,7 +243,7 @@ export class AlpacaApi {
   async getSnapshots(symbols: string[]): Promise<Record<string, Quote>> {
     const tickers = [...new Set(symbols.map(chartSymbol))];
     if (!tickers.length) return {};
-    const stocks = tickers.filter(s => !isCryptoPair(s)).map(symbol);
+    const stocks = tickers.filter(s => !isCryptoPair(s) && !reference(s)).map(symbol);
     let snapshots: JsonObject = {};
     if (stocks.length) {
       const feed = isOvernightTime() ? 'boats' : 'sip';
@@ -285,6 +286,7 @@ export class AlpacaApi {
     const lookback = options.extendedHistory ? CHART_LOOKBACK : BAR_LOOKBACK;
     if (!(timeframe in lookback)) throw new Error('Choose a supported chart interval.');
     const value = chartSymbol(ticker);
+    if (isObservation(value)) throw new Error('Public series use the reference data feed.');
     const normalized = isCryptoPair(value) ? value : symbol(ticker), now = Date.now();
     if (options.start !== undefined && !Number.isFinite(Date.parse(options.start))) throw new Error('Choose a valid chart history start.');
     if (options.end !== undefined && !Number.isFinite(Date.parse(options.end))) throw new Error('Choose a valid chart history end.');
@@ -293,6 +295,14 @@ export class AlpacaApi {
     const start = new Date(options.extendedHistory && options.start ? Date.parse(options.start) : Math.max(floor, options.start ? Date.parse(options.start) : 0)).toISOString();
     const maxBars = options.limit ?? (options.extendedHistory ? CHART_PAGE_BARS : MAX_BARS);
     const history = (feed: ChartFeed, end = options.end) => this.getBarsForFeed(normalized, timeframe, start, feed, maxBars, end, options.signal);
+    if (isIndex(normalized)) {
+      try { return orderedBars(await history('index'), maxBars); }
+      catch (error) {
+        if (error instanceof AlpacaRequestError && error.status === 403)
+          throw new Error(`Alpaca requires a separate index data subscription for ${normalized}.`);
+        throw error;
+      }
+    }
     if (isCryptoPair(normalized)) return orderedBars(await history('crypto'), maxBars);
     const histories = [history('sip')];
     if ((isOvernightTime(now) || options.includeOvernight) && (timeframe.endsWith('Min') || timeframe.endsWith('Hour'))) {
@@ -304,10 +314,10 @@ export class AlpacaApi {
   }
 
   private async getBarsForFeed(ticker: string, timeframe: Timeframe, start: string, feed: ChartFeed, maxBars: number, end?: string, signal?: AbortSignal): Promise<Map<number, Bar>> {
-    const crypto = feed === 'crypto';
-    const path = crypto ? `${CRYPTO}/bars` : `/v2/stocks/${encodeURIComponent(ticker)}/bars`;
+    const grouped = feed === 'crypto' || feed === 'index';
+    const path = feed === 'index' ? '/v1beta1/indices/bars' : feed === 'crypto' ? `${CRYPTO}/bars` : `/v2/stocks/${encodeURIComponent(ticker)}/bars`;
     const query = new URLSearchParams({timeframe, start, limit:String(Math.min(CHART_PAGE_BARS, maxBars)), sort:'desc'});
-    if (crypto) query.set('symbols', ticker);
+    if (grouped) query.set('symbols', ticker);
     else { query.set('adjustment','split'); query.set('feed',feed); }
     if (end) query.set('end', end);
     const bars = new Map<number, Bar>();
@@ -316,9 +326,10 @@ export class AlpacaApi {
     while (bars.size < maxBars) {
       const before = bars.size;
       const data = object(await this.request(`${path}?${query}`, { data: true, signal }));
-      const page = crypto ? object(data.bars)[ticker] : data.bars;
+      const page = grouped ? object(data.bars)[ticker] : data.bars;
       for (const value of Array.isArray(page) ? page : []) {
         const bar = mapBar(value);
+        if (feed === 'index') bar.v = 0;
         const time = validatedBarTime(bar);
         if (time !== null) bars.set(time, bar);
       }

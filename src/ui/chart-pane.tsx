@@ -3,6 +3,8 @@ import { createChart, CandlestickSeries, BarSeries, LineSeries, AreaSeries, Base
   type IChartApi, type ISeriesApi, type SeriesType, type UTCTimestamp, type Time, type IPriceLine } from 'lightweight-charts';
 import type { Session } from '../app/session';
 import { isWorkingOrder } from '../core/orders';
+import { isObservation, isIndex, reference } from '../core/reference';
+import { matchPeriods } from '../charting/data';
 import { chartPrecision, isCryptoPair } from '../core/chart-symbol';
 import { regularCandle, exchangeCalendarBars } from '../charting/data';
 import { attachHistoryScroll, useChartHistory } from './chart-history';
@@ -81,7 +83,9 @@ export function ChartPane({ session, config, active, maximized, tool, magnet, li
   },[tool]);
   useLayoutEffect(()=>{if(!active){input.current?.cancel();setSelected(undefined);setAnchor(undefined);}},[active]);
   const cryptoPair=isCryptoPair(config.symbol);
-  const visibleHistory=useMemo(()=>cryptoPair||config.extended||INTERVALS.find(t=>t.value===config.timeframe)!.seconds>=86400?history:history.filter(regularCandle),[history,config.timeframe,config.extended,cryptoPair]);
+  const ref=reference(config.symbol), observation=isObservation(config.symbol);
+  const studies=useMemo(()=>ref?config.indicators.filter(i=>!['volume','vwap','vwapbands'].includes(i.type)):config.indicators,[ref,config.indicators]);
+  const visibleHistory=useMemo(()=>cryptoPair||ref||config.extended||INTERVALS.find(t=>t.value===config.timeframe)!.seconds>=86400?history:history.filter(regularCandle),[history,config.timeframe,config.extended,cryptoPair,ref]);
   const replayLength=visibleHistory.length;
   const bars=useMemo(()=>replay===null?visibleHistory:visibleHistory.slice(0,replay),[visibleHistory,replay]);
   const [projectionStart, setProjectionStart] = useState<number>();
@@ -139,7 +143,7 @@ export function ChartPane({ session, config, active, maximized, tool, magnet, li
     const color=(name:string)=>style.getPropertyValue(name).trim();
     const borderColor=color('--line'), gridColor=color('--grid'), blue=color('--accent');
     const crosshairLine={color:color('--muted'),labelBackgroundColor:color('--text')};
-    const continuous=()=>isCryptoPair(current.current.config.symbol);
+    const continuous=()=>isCryptoPair(current.current.config.symbol)||isObservation(current.current.config.symbol);
     const currentInterval=()=>INTERVALS.find(t=>t.value===current.current.config.timeframe)!.seconds;
     const chart=createChart(host.current,{autoSize:true,
       layout:{background:{type:ColorType.Solid,color:color('--surface')},textColor:color('--secondary'),fontFamily:'DM Sans Variable, system-ui',fontSize:12,
@@ -237,12 +241,12 @@ export function ChartPane({ session, config, active, maximized, tool, magnet, li
       const ohlc=['Candles','Hollow candles','Heikin Ashi','Bars'].includes(config.type);
       r.data.write(r.main,values.map(b=>ohlc?{time:timestamp(b.time),open:b.open,high:b.high,low:b.low,close:b.close}:{time:timestamp(b.time),value:b.close,color:b.close>=b.open?up:down}));
       if(config.type==='Baseline'&&values.length&&r.baseline!==values[0].close){r.baseline=values[0].close;r.main.applyOptions({baseValue:{type:'price',price:r.baseline}});}
-      const studyKey=JSON.stringify(hideStudies?[]:config.indicators),rebuild=r.studyKey!==studyKey;
+      const studyKey=JSON.stringify(hideStudies?[]:studies),rebuild=r.studyKey!==studyKey;
       if(rebuild){for(const s of r.indicators)r.chart.removeSeries(s);r.indicators=[];r.studies.clear();r.studyKey=studyKey;}
       // Keep series and pane sizes stable between quote updates.
       const barTimes=bars.map(b=>b.time);
       let pane=1, calendarBars:Candle[]|undefined;
-      for(const [index,instance] of config.indicators.entries()){
+      for(const [index,instance] of studies.entries()){
         if(hideStudies||instance.hidden)continue;
         const def=INDICATORS[instance.type];if(!def)continue;
         const calculationBars=!cryptoPair&&['vwap','vwapbands','pivots'].includes(instance.type)?(calendarBars??=exchangeCalendarBars(bars)):bars;
@@ -270,7 +274,7 @@ export function ChartPane({ session, config, active, maximized, tool, magnet, li
       if(r.compare && (!config.compare||config.compare!==r.compareSymbol)){r.chart.removeSeries(r.compare);r.compare=undefined;r.chart.applyOptions({leftPriceScale:{visible:false}});}
       let comparisonBars:Candle[]=[];
       if(config.compare && comparison.length){if(!r.compare){r.compare=r.chart.addSeries(LineSeries,{color:'#d65a00',lineWidth:2,title:config.compare,priceScaleId:'left',priceLineVisible:false});r.chart.applyOptions({leftPriceScale:{mode:PriceScaleMode.Percentage,visible:true}});}r.compareSymbol=config.compare;
-        comparisonBars=comparison.filter(b=>(isCryptoPair(config.compare)||config.extended||interval>=86400||regularCandle(b))&&(!bars.length||b.time<=bars.at(-1)!.time));
+        comparisonBars=observation||isObservation(config.compare)?matchPeriods(bars,comparison,config.timeframe):comparison.filter(b=>(isCryptoPair(config.compare)||isIndex(config.compare)||config.extended||interval>=86400||regularCandle(b))&&(!bars.length||b.time<=bars.at(-1)!.time));
         r.data.write(r.compare,comparisonBars.map(b=>({time:timestamp(b.time),value:b.close})));
       }else if(r.compare)r.data.write(r.compare,[]);
       const previousReal=observed.current.length, previousSteps=times.current.length-previousReal;
@@ -337,7 +341,7 @@ export function ChartPane({ session, config, active, maximized, tool, magnet, li
   },[visibleDrawings,config.timeframe,config.type,bars,projection,future,comparison,config.compare]);
   useEffect(()=>{
     const r=runtime.current;if(!r)return;for(const l of r.lines)r.main.removePriceLine(l);r.lines=[];
-    if(replay!==null||hideOrders)return;
+    if(replay!==null||hideOrders||ref)return;
     const position=portfolio.positions.find(p=>p.symbol===config.symbol);
     if(position)r.lines.push(r.main.createPriceLine({price:position.avgEntryPrice,color:position.side==='long'?up:down,lineStyle:LineStyle.Dashed,lineWidth:1,axisLabelVisible:true,title:`${position.side.toUpperCase()} ${Math.abs(position.qty)}`}));
     for(const order of portfolio.orders.filter(o=>o.symbol===config.symbol&&isWorkingOrder(o.status))){const price=order.limitPrice??order.stopPrice;if(price)r.lines.push(r.main.createPriceLine({price,color:'#ac5800',lineStyle:LineStyle.Dotted,lineWidth:1,axisLabelVisible:true,title:`${order.side.toUpperCase()} ${order.qty??''}`}));}
@@ -401,11 +405,11 @@ export function ChartPane({ session, config, active, maximized, tool, magnet, li
       const time = r.chart.timeScale().coordinateToTime(x);
       if (typeof time === 'number') projectFrom(time);
     }}>
-    <div class="chart-heading"><button class="chart-symbol" onClick={activate}>{config.symbol}</button><span>{INTERVALS.find(t=>t.value===config.timeframe)?.label}</span><span class="chart-source">{cryptoPair?'CRYPTO':(config.symbol==='BTC'?'ETF · ':'')+market.feed.toUpperCase()}</span>
+    <div class="chart-heading"><button class="chart-symbol" onClick={activate}>{config.symbol}</button><span>{INTERVALS.find(t=>t.value===config.timeframe)?.label}</span><span class="chart-source">{ref?(config.symbol==='DXY'?'ESTIMATE · ECB':isIndex(config.symbol)?'INDEX':ref.source):cryptoPair?'CRYPTO':(config.symbol==='BTC'?'ETF · ':'')+market.feed.toUpperCase()}</span>
       {(config.symbol==='BTC'||market.cryptoPairs?.includes(config.symbol+'/USD'))&&<button class="spot-link" title={`Open spot ${config.symbol}/USD`} onClick={()=>change({symbol:config.symbol+'/USD'})}>View {config.symbol}/USD</button>}
       <div class="chart-actions"><button class="icon-button" title="Indicators" aria-label={`Indicators for ${config.symbol}`} onClick={indicators}><Icon name="indicators" size={16}/></button><button class="icon-button" title="Save chart as PNG" aria-label={`Save ${config.symbol} chart`} onClick={saveImage}><Icon name="camera" size={16}/></button><button class="icon-button" title="Maximize chart" aria-label={maximized?'Restore charts':`Maximize ${config.symbol}`} onClick={maximize}><Icon name={maximized?'collapse':'expand'} size={16}/></button></div></div>
     {forecast && hoveredPath ? <div class="chart-ohlc projected"><strong>Projection · {chartLabels(cryptoPair).crosshairDate.format(forecast.time*1000)} · {projectedPrice(config.symbol, hoveredPath, forecast.median)}</strong> {hover?.time === forecast.time ? <>· Actual {projectedPrice(config.symbol, hoveredPath, hover.close)}</> : <>· Middle 50% {chartPrice(config.symbol,forecast.low)} – {chartPrice(config.symbol,forecast.high)}</>}</div> :
-    <div class="chart-ohlc">{last?<><span>O <b>{last.open.toFixed(precision)}</b></span><span>H <b>{last.high.toFixed(precision)}</b></span><span>L <b>{last.low.toFixed(precision)}</b></span><span>C <b class={last.close>=last.open?'positive':'negative'}>{last.close.toFixed(precision)}</b></span></>:<span>{loading?'Loading candles…':cryptoPair?`No candles for ${config.symbol} · Check the pair and timeframe`:'No candles'}</span>}</div>}
+    <div class="chart-ohlc">{last?observation?<span>{chartPrice(config.symbol,last.close)} · {new Date(last.time*1000).toISOString().slice(0,ref?.monthly?7:10)}</span>:<><span>O <b>{last.open.toFixed(precision)}</b></span><span>H <b>{last.high.toFixed(precision)}</b></span><span>L <b>{last.low.toFixed(precision)}</b></span><span>C <b class={last.close>=last.open?'positive':'negative'}>{last.close.toFixed(precision)}</b></span></>:<span>{loading?'Loading candles…':cryptoPair?`No candles for ${config.symbol} · Check the pair and timeframe`:'No candles'}</span>}</div>}
     <ProjectionLegend state={projected} remove={()=>change({projection:undefined})} anchor={projectionStart}
       intraday={seconds < 86400} picking={picking} inspect={projectFrom}
       preferences={preferences} updatePreferences={patch=>{
@@ -416,7 +420,7 @@ export function ChartPane({ session, config, active, maximized, tool, magnet, li
       next={startIndex >= 0 && startIndex < bars.length-2 ? () => projectFrom(bars[startIndex+1].time) : undefined}
       pick={canProject ? () => { input.current?.cancel(); setPicking(!picking); } : undefined}
       reset={() => { link.views.lead(config.id); setProjectionStart(undefined); latest(); }}/>
-    <div class="indicator-legend">{!hideStudies&&config.indicators.map(i=><span key={i.id} class={i.hidden?'hidden-indicator':''}><button onClick={()=>toggle(i)} title={i.hidden?'Show indicator':'Hide indicator'}>{indicatorLabel(INDICATORS[i.type],i)}</button><button aria-label={`Remove ${INDICATORS[i.type].short}`} onClick={()=>change({indicators:config.indicators.filter(v=>v.id!==i.id)})}>×</button></span>)}</div>
+    <div class="indicator-legend">{!hideStudies&&studies.map(i=><span key={i.id} class={i.hidden?'hidden-indicator':''}><button onClick={()=>toggle(i)} title={i.hidden?'Show indicator':'Hide indicator'}>{indicatorLabel(INDICATORS[i.type],i)}</button><button aria-label={`Remove ${INDICATORS[i.type].short}`} onClick={()=>change({indicators:config.indicators.filter(v=>v.id!==i.id)})}>×</button></span>)}</div>
     <div class="chart-canvas" data-picking={picking || undefined} data-tool={tool} tabIndex={-1} ref={host} aria-label={`${config.symbol} interactive price chart`}
       onContextMenu={event=>{
         event.preventDefault();
@@ -450,7 +454,7 @@ export function ChartPane({ session, config, active, maximized, tool, magnet, li
     <div class="chart-bottom"><button aria-pressed={replay!==null} onClick={()=>{const next=replay===null?Math.max(1,Math.floor(replayLength*.7)):null;setReplay(next);setPlaying(false);replayChanged(next!==null);}} disabled={!replayLength||loading||loadingOlder}>{replay===null?'Replay':'Exit replay'}</button>
       {replay!==null?<><button onClick={()=>setPlaying(!playing)}>{playing?'Pause':'Play'}</button><button aria-label="Next candle" onClick={()=>setReplay(Math.min(replayLength,replay+1))}>Step</button><input aria-label="Replay position" type="range" min="1" max={replayLength} value={replay} onInput={e=>setReplay(Number(e.currentTarget.value))}/><select aria-label="Replay speed" value={speed} onChange={e=>setSpeed(Number(e.currentTarget.value))}>{[.5,1,2,5,10].map(s=><option value={s}>{s}×</option>)}</select><span>{replay}/{replayLength}</span></>
         :<><span class="chart-live-price">{config.type==='Heikin Ashi'?'Synthetic OHLC · ':''}{chartPrice(config.symbol,market.quotes[config.symbol]?.price)}{remaining>0&&remaining<=seconds&&seconds<86400?` · ${Math.floor(remaining/60)}:${String(remaining%60).padStart(2,'0')}`:''}</span><button onClick={()=>{link.views.lead(config.id);latest();}}>Latest</button></>}
-      {replay===null&&<><span class="bar-count" title="Loaded candles">{history.length.toLocaleString()} bars</span><button aria-label={`Load older history for ${config.symbol}`} title="Load earlier candles now or pan toward the start of the chart" disabled={loading||loadingOlder||!moreHistory||!history.length} onClick={()=>void loadOlder()}>{loadingOlder?'Loading…':moreHistory?'Earlier':'All available'}</button><button aria-label={`Fit loaded history for ${config.symbol}`} title="Fit all loaded candles" disabled={!bars.length} onClick={()=>{link.views.lead(config.id);runtime.current?.chart.timeScale().fitContent();}}>All</button></>}
-      <span class="chart-timezone">{cryptoPair?'UTC':'New York'}</span></div>
+      {replay===null&&<><span class="bar-count" title="Loaded candles">{history.length.toLocaleString()} {observation?'points':'bars'}</span><button aria-label={`Load older history for ${config.symbol}`} title="Load earlier candles now or pan toward the start of the chart" disabled={loading||loadingOlder||!moreHistory||!history.length} onClick={()=>void loadOlder()}>{loadingOlder?'Loading…':moreHistory?'Earlier':'All available'}</button><button aria-label={`Fit loaded history for ${config.symbol}`} title="Fit all loaded candles" disabled={!bars.length} onClick={()=>{link.views.lead(config.id);runtime.current?.chart.timeScale().fitContent();}}>All</button></>}
+      <span class="chart-timezone">{cryptoPair||observation?'UTC':'New York'}</span></div>
   </section>;
 }

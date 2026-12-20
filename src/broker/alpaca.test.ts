@@ -22,6 +22,25 @@ describe('AlpacaApi', () => {
   });
   afterEach(() => { vi.unstubAllGlobals(); vi.useRealTimers(); });
 
+  it('requests index OHLC bars separately, follows cursors and explains missing entitlements', async () => {
+    const api = new AlpacaApi(credentials);
+    const bar = {t:'2026-08-03T13:30:00Z',o:20,h:21,l:18,c:19};
+    fetchMock.mockResolvedValueOnce(response({bars:{SPX:[bar]},next_page_token:'second'}))
+      .mockResolvedValueOnce(response({bars:{SPX:[{...bar,t:'2026-08-03T13:29:00Z'}]}}))
+      .mockResolvedValueOnce(response({message:'Not subscribed'},403));
+    const bars = await api.getBars('SPX','1Min',{extendedHistory:true,includeOvernight:true});
+    expect(bars).toHaveLength(2);
+    expect(bars[1]).toEqual({...bar,v:0});
+    const url = new URL(String(fetchMock.mock.calls[1][0]));
+    expect(url.pathname).toBe('/v1beta1/indices/bars');
+    expect(url.searchParams.get('page_token')).toBe('second');
+    expect(url.searchParams.get('symbols')).toBe('SPX');
+    expect(url.searchParams.has('feed') || url.searchParams.has('adjustment')).toBe(false);
+    await expect(api.getBars('VIX','1Day')).rejects.toThrow('separate index data subscription for VIX');
+    expect(await api.getSnapshots(['SPX','DXY','EUR/USD','CPI'])).toEqual({});
+    expect(fetchMock).toHaveBeenCalledTimes(3);
+  });
+
   it('suggests only active crypto pairs and collapses aliases from the asset directory', async () => {
     const asset = {class:'crypto', status:'active', symbol:'ETH/USD'};
     fetchMock.mockResolvedValueOnce(response([asset, {...asset,symbol:'ETHUSD'}, {...asset,symbol:'SOL/USD'},

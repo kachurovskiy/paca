@@ -1,3 +1,5 @@
+import { ReferenceData, parseM2 } from './reference-data';
+import { reference } from '../core/reference';
 import { chartFeed, chartSymbol, validChartSymbol } from '../core/chart-symbol';
 import type { MarketReads } from '../broker/reads';
 import type { Bar, Timeframe } from '../core/types';
@@ -9,7 +11,7 @@ type Stored = Pick<CandleStore, 'load' | 'save' | 'clear'>;
 type Cached = (bars: Bar[]) => void;
 interface Options { extendedHistory?: boolean; signal?: AbortSignal; older?: boolean; feed?: StockFeed; onCached?: Cached }
 interface Request { promise: Promise<Bar[]>; controller: AbortController; older: boolean; listeners: Cached[] }
-interface History extends CandleWindow { unsaved?: boolean }
+interface History extends CandleWindow { unsaved?: boolean; loadedAt?: number }
 const cancelled = () => new DOMException('Chart request cancelled.', 'AbortError');
 const time = (bar: Bar) => Date.parse(bar.t);
 const same = (a: Bar, b: Bar) => a.o === b.o && a.h === b.h && a.l === b.l && a.c === b.c && a.v === b.v;
@@ -22,6 +24,7 @@ const normalized = (ticker: string) => {
 /** A small in-memory working set backed by encrypted, independently replaceable candle pages. */
 export class ChartHistory {
   private cache = new Map<string, History>();
+  private readonly publicData = new ReferenceData();
   private requests = new Map<string, Request>();
   private clearing = new Map<string, Promise<void>>();
   private disposed = false;
@@ -61,7 +64,13 @@ export class ChartHistory {
       }
       if (cached) for (const listener of listeners) listener(cached.bars);
       if (options.older && cached?.exhausted) return cached.bars;
-      const {window, changed} = await this.refresh(series, cached, !!options.older, controller.signal);
+      const now = this.now();
+      if (feed === 'index' && !options.older && cached?.loadedAt && now - cached.loadedAt < 14_000) return cached.bars;
+      if (feed === 'reference' && cached && now >= cached.checkedAt && now - cached.checkedAt < 3600_000) return cached.bars;
+      const {window, changed} = feed === 'reference'
+        ? await this.observations(symbol, now, cached, controller.signal)
+        : await this.refresh(series, cached, !!options.older, controller.signal);
+      window.loadedAt = now;
       alive();
       if (!window.bars.length) return window.bars;
       if (this.store && (!changed || changed.length || cached?.unsaved ||
@@ -80,6 +89,39 @@ export class ChartHistory {
     const request = {promise: load(), controller, older: !!options.older, listeners};
     this.requests.set(key, request);
     try { const bars = await request.promise; if (signal?.aborted) throw cancelled(); return bars; }
+    finally { if (this.requests.get(key) === request) this.requests.delete(key); }
+  }
+
+  private async observations(symbol: string, checkedAt: number, cached: History | undefined, signal: AbortSignal) {
+    try {
+      const bars = await this.publicData.load(symbol, checkedAt, signal);
+      if (cached && time(bars.at(-1)!) < time(cached.bars.at(-1)!)) throw new Error('Older release.');
+      // Releases can revise past months. Replace the full series together.
+      const window: History = {bars, checkedAt, exhausted:true};
+      return {window, changed:undefined};
+    } catch (error) {
+      if (signal.aborted) throw cancelled();
+      if (symbol === 'M2') throw new Error('M2 update unavailable. Import the FRED M2SL CSV in the sidebar.');
+      throw new Error(`${reference(symbol)?.source} data unavailable for ${symbol}. Try again later.`, {cause:error});
+    }
+  }
+
+  async importM2(csv: string) {
+    const bars = parseM2(csv);
+    const key = 'M2:1Month:reference';
+    this.requests.get(key)?.controller.abort();
+    this.requests.delete(key);
+    const window: History = {bars, checkedAt:this.now(), exhausted:true};
+    const controller = new AbortController();
+    const save = async () => {
+      await this.store?.save({symbol:'M2',timeframe:'1Month',feed:'reference'}, window, undefined, controller.signal);
+      if (controller.signal.aborted || this.disposed) throw cancelled();
+      this.remember(key, window);
+      return bars;
+    };
+    const request = {promise:save(),controller,older:false,listeners:[]};
+    this.requests.set(key, request);
+    try { return await request.promise; }
     finally { if (this.requests.get(key) === request) this.requests.delete(key); }
   }
 
@@ -144,6 +186,7 @@ export class ChartHistory {
 
   async clearSymbol(ticker: string) {
     const symbol = normalized(ticker), prefix = symbol + ':';
+    if (reference(symbol)?.source === 'ECB') this.publicData.clearFX();
     const pending = this.clearing.get(symbol);
     if (pending) return pending;
     for (const key of this.cache.keys()) if (key.startsWith(prefix)) this.cache.delete(key);
@@ -156,7 +199,8 @@ export class ChartHistory {
     try { await clearing; } finally { this.clearing.delete(symbol); }
   }
   clear(stocksOnly = false): void {
-    const remove = (key: string) => !stocksOnly || !key.endsWith(':crypto');
+    if (!stocksOnly) this.publicData.clearFX();
+    const remove = (key: string) => !stocksOnly || key.endsWith(':sip') || key.endsWith(':boats');
     for (const key of this.cache.keys()) if (remove(key)) this.cache.delete(key);
     for (const [key, request] of this.requests) if (remove(key)) {
       request.controller.abort(); this.requests.delete(key);

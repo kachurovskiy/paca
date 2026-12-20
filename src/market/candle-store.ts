@@ -22,7 +22,7 @@ export class CandleStore {
     this.account = accountKey(account);
   }
   private scope({symbol, timeframe, feed}: Series) {
-    return JSON.stringify(['candles-v1', this.account, symbol, timeframe, feed, feed === 'crypto' ? 'raw' : 'split']);
+    return JSON.stringify(['candles-v1', this.account, symbol, timeframe, feed, feed === 'sip' || feed === 'boats' ? 'split' : 'raw']);
   }
   async load(series: Series): Promise<CandleWindow | undefined> {
     const scope = this.scope(series);
@@ -62,7 +62,7 @@ export class CandleStore {
   async clear(symbol: string) {
     const scopes: string[] = [];
     for (const timeframe of Object.keys(CHART_LOOKBACK) as Timeframe[]) {
-      for (const feed of ['sip', 'boats', 'crypto'] as const) scopes.push(this.scope({symbol, timeframe, feed}));
+      for (const feed of ['sip', 'boats', 'crypto', 'reference', 'index'] as const) scopes.push(this.scope({symbol, timeframe, feed}));
     }
     await this.db.commitCandles(scopes, []);
   }

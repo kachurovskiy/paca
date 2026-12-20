@@ -1,3 +1,4 @@
+import { reference } from '../core/reference';
 import { isCryptoPair } from '../core/chart-symbol';
 import { validatedBarTime } from '../core/bar-history';
 import type { Bar, Quote, Timeframe } from '../core/types';
@@ -50,11 +51,25 @@ export function candles(bars: Bar[]): Candle[] {
   }
   return [...unique.values()].sort((a,b) => a.time - b.time);
 }
+// Reference dates denote periods. Plot matching values on the primary timeline even when
+// the comparison uses exchange-local midnight or a different day of the week for its bars.
+export function matchPeriods(primary: Candle[], comparison: Candle[], timeframe: Timeframe) {
+  const period = (time: number) => timeframe === '1Month' ? new Date(time*1000).toISOString().slice(0,7)
+    : timeframe === '1Week' ? Math.floor((time/86400+3)/7) : Math.floor(time/86400);
+  const values = new Map(comparison.map(bar => [period(bar.time),bar]));
+  const result: Candle[] = [];
+  for (const {time} of primary) {
+    const value = values.get(period(time));
+    if (value) result.push({...value,time});
+  }
+  return result;
+}
+
 /** Only a real trade can extend a live candle; missing historical bars remain missing. */
 export function liveCandle(bars: Candle[], quote: Quote | undefined, timeframe: Timeframe): Candle[] {
   const last=bars.at(-1), seconds=INTERVALS.find(t=>t.value===timeframe)!.seconds;
   const continuous=isCryptoPair(quote?.symbol);
-  if(!last || !quote || !Number.isFinite(quote.price) || quote.price<=0 || (!continuous&&seconds>=86400)) return bars;
+  if(!last || !quote || reference(quote.symbol) || !Number.isFinite(quote.price) || quote.price<=0 || (!continuous&&seconds>=86400)) return bars;
   const tradeTime=Date.parse(quote.timestamp)/1000;
   if(!Number.isFinite(tradeTime) || tradeTime<last.time) return bars;
   // Respect the broker's aggregation origin (especially 45-minute/multi-hour bars).

@@ -1,5 +1,6 @@
 import { useCallback, useEffect, useRef, useState } from 'preact/hooks';
 import type { IChartApi, UTCTimestamp } from 'lightweight-charts';
+import { isObservation } from '../core/reference';
 import { chartFeed } from '../core/chart-symbol';
 import { candles, liveCandle } from '../charting/data';
 import type { Candle } from '../charting/types';
@@ -43,7 +44,7 @@ export function useChartHistory(market: Market, model: MarketModel, symbol: stri
         showingCache = false;
         const history = liveCandle(candles(bars), market.model.quotes[symbol], timeframe);
         setState(previous => ({...previous, history, loading: false, error: '',
-          moreHistory: earlier ? history[0]?.time < previous.history[0]?.time : previous.moreHistory}));
+          moreHistory: isObservation(symbol) ? false : earlier ? history[0]?.time < previous.history[0]?.time : previous.moreHistory}));
         if (earlier) await extendComparison?.();
       } catch (e) {
         if (signal.aborted) return;
@@ -59,7 +60,7 @@ export function useChartHistory(market: Market, model: MarketModel, symbol: stri
     }
     older.current = () => load(true);
     void load();
-    const timer = setInterval(() => void load(), 30_000);
+    const timer = setInterval(() => void load(), isObservation(symbol) ? 3600_000 : 30_000);
     return () => { controller.abort(); clearInterval(timer); older.current = undefined; };
   }, [market, source, extendComparison]);
 

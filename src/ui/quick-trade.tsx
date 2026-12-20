@@ -1,4 +1,5 @@
-import { isCryptoPair } from '../core/chart-symbol';
+import { reference } from '../core/reference';
+import { chartOnly, isCryptoPair } from '../core/chart-symbol';
 import { stockPosition } from '../core/stock';
 import { useEffect, useLayoutEffect, useRef, useState } from 'preact/hooks';
 import type { Session } from '../app/session';
@@ -11,8 +12,41 @@ import { isWorkingOrder } from '../core/orders';
 import { tradingSession } from '../core/trading-session';
 import { suggestedManualLimit, type ManualOrder } from '../trading/manual-order';
 import { hasOrderConflict, stopsForFullClose } from '../trading/order-conflicts';
-import { money, number, useFeature } from './hooks';
+import { chartPrice, money, number, useFeature } from './hooks';
 import { Pnl } from './controls';
+
+function ReferencePanel({symbol,session}:{symbol:string; session:Session}) {
+  const ref=reference(symbol)!;
+  const quote=useFeature(session.market).quotes[symbol];
+  const [message,setMessage]=useState('');
+  async function importCSV(file:File) {
+    try {
+      if(file.size>500_000)throw new Error('Choose a single M2SL series under 500 KB.');
+      await session.market.importM2(await file.text());
+      setMessage('M2 history saved in this browser.');
+    } catch(error) { setMessage(error instanceof Error?error.message:'Unable to import M2.'); }
+  }
+  const date=quote && new Date(quote.timestamp).toLocaleDateString('en-US',{
+    timeZone:'UTC',month:'short',year:'numeric',day:ref.monthly?undefined:'numeric',
+  });
+  return <section class="quick-trade reference-panel" aria-label="Reference data">
+    <div class="section-heading"><h2>{ref.name}</h2></div>
+    {quote&&<p><strong>{chartPrice(symbol,quote.price)}</strong> · {date}</p>}
+    <p class="trade-help">{ref.source==='Alpaca'?'Alpaca · index bars · 30s refresh':
+      ref.source==='ECB'?'ECB via Frankfurter · daily fixing':
+      ref.source==='Fed'?'Federal Reserve · monthly · billions of USD':
+      ref.source==='BLS'?'BLS · monthly · 1982–84 = 100':'US Office of Financial Research · daily'} · Chart only</p>
+    {symbol==='DXY'&&<p class="trade-help">Estimated from six exchange rates. The official ICE index can differ.</p>}
+    {ref.monthly&&<p class="trade-help">Dates show observation months. Figures can be released later and revised.</p>}
+    {symbol==='M2'&&<>
+      <a href="https://fred.stlouisfed.org/graph/fredgraph.csv?id=M2SL" target="_blank" rel="noreferrer">Download M2SL from FRED</a>
+      <label class="m2-import">Import M2SL CSV<input type="file" accept=".csv,text/csv" onChange={event=>{
+        const file=event.currentTarget.files?.[0];event.currentTarget.value='';if(file)void importCSV(file);
+      }}/></label>
+      {message&&<p role="status">{message}</p>}
+    </>}
+  </section>;
+}
 
 export function QuickTrade({session,chart,setup,replaying,notice,onCloseReady}:{
   session:Session;chart:ChartConfig;setup:TradeSetup;
@@ -47,14 +81,14 @@ export function QuickTrade({session,chart,setup,replaying,notice,onCloseReady}:{
   const working=portfolio.orders.some(o=>o.symbol===symbol&&isWorkingOrder(o.status));
   const entryWorking=hasOrderConflict({symbol,type,intent:position?.side==='short'?'open_short':'open_long',side:position?.side==='short'?'sell':'buy'},position,portfolio.orders,quote?.price);
   const protectedClose=!!stopsForFullClose(symbol,position,portfolio.orders)?.length;
-  const disabled=isCryptoPair(symbol)||busy||!!position&&!stockPosition(position)||!allowed||!session.market.ready()||!!trading.hold||replaying;
+  const disabled=chartOnly(symbol)||busy||!!position&&!stockPosition(position)||!allowed||!session.market.ready()||!!trading.hold||replaying;
   const regular=tradingSession(portfolio.clock,setup.now)==='regular',entryDisabled=disabled||entryWorking||stopEnabled&&(!regular||extended);
   useLayoutEffect(()=>{setLimit('');setStopEnabled(false);setStopPrice('');setLast('');},[symbol]);
   const send=async(intent:NonNullable<ManualOrder['intent']>,closing?:Position,fraction=1)=>{
     if(sending.current)return;
     if(replaying){notice('Exit replay before trading.');return;}
     const ticker=closing?.symbol??symbol,side=intent==='open_long'?'buy':intent==='open_short'?'sell':closing?.side==='short'?'buy':'sell';
-    if(isCryptoPair(ticker))return;
+    if(chartOnly(ticker))return;
     if(!closing&&planSide&&side!==planSide){notice('Choose the direction shown in the ticket.');return;}
     const qty=closing?fraction===1?Math.abs(closing.qty):Math.floor(Math.abs(closing.qty)*fraction):Number(quantity);
     if(!Number.isFinite(qty)||qty<=0){notice('Enter a positive whole-share quantity.');return;}
@@ -76,6 +110,7 @@ export function QuickTrade({session,chart,setup,replaying,notice,onCloseReady}:{
       ||event.target instanceof HTMLElement&&event.target.closest('input,textarea,select,[contenteditable],dialog,[role=dialog]'))return;
     if(['l','s','x'].includes(event.key.toLowerCase())){event.preventDefault();const k=event.key.toLowerCase();if(k==='x'&&position)void send('close',position);else if(k==='l')void send('open_long');else if(k==='s')void send('open_short');}
   };addEventListener('keydown',key);return()=>removeEventListener('keydown',key);},[hotkeys,disabled,position,symbol,quantity,type,limit,duration,extended,stopEnabled,stopPrice,planSide]);
+  if(reference(symbol))return <ReferencePanel key={symbol} symbol={symbol} session={session}/>;
   if(isCryptoPair(symbol))return <section class="quick-trade" aria-label="Crypto market data">
     <div class="section-heading"><h2>Crypto <strong>{symbol}</strong></h2></div>
     <p class="trade-help">Spot price in {symbol.endsWith('/USD')?'US dollars':symbol.split('/')[1]} · {market.cryptoLive?'Live':'Snapshots'} · Chart only</p>

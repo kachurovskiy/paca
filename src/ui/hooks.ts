@@ -1,3 +1,4 @@
+import { reference } from '../core/reference';
 import { chartPrecision, isCryptoPair } from '../core/chart-symbol';
 import { useEffect, useState } from 'preact/hooks';
 
@@ -15,6 +16,12 @@ export const number = (value: number | null | undefined): string => value == nul
 const cryptoNumber = new Intl.NumberFormat('en-US', {maximumFractionDigits:12});
 const cryptoPrice = new Intl.NumberFormat('en-US', {minimumFractionDigits:2, maximumFractionDigits:12});
 export function chartPrice(symbol: string, value: number | null | undefined, showUnit = true): string {
+  const ref = reference(symbol);
+  if (ref && value != null && Number.isFinite(value)) {
+    const text = value.toLocaleString('en-US', {minimumFractionDigits:ref.precision, maximumFractionDigits:ref.precision});
+    if (ref.unit === '%') return text + '%';
+    return showUnit && ref.unit !== 'points' ? text + ' ' + ref.unit : text;
+  }
   if (!isCryptoPair(symbol)) return showUnit ? money(value) : number(value);
   if (value == null || !Number.isFinite(value)) return '—';
   const rounded = Number(value.toFixed(chartPrecision(symbol, value)));

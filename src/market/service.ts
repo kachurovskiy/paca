@@ -1,4 +1,6 @@
-import { chartSymbol, isCryptoPair } from '../core/chart-symbol';
+import { isObservation, nativeInterval, reference } from '../core/reference';
+import { resample } from './reference-data';
+import { chartOnly, chartSymbol, isCryptoPair } from '../core/chart-symbol';
 import { dailyChange } from '../core/stock';
 import { nextDate } from '../core/exchange-session';
 import type { MarketReads, MarketStream } from '../broker/reads';
@@ -25,6 +27,7 @@ export class Market {
   private readonly pollTimer: ReturnType<typeof setInterval>;
   private polling = false;
   private pairs = new Set<string>();
+  private references = new Map<string, number>();
   private cryptoSubscription?: ReturnType<NonNullable<MarketStream['watchCrypto']>>;
   private cryptoPending = false;
   private requestedPairs = false;
@@ -78,7 +81,7 @@ export class Market {
   private syncFeed(): void {
     const feed = this.expectedFeed(); if (this.disposed || feed === this.feed) return;
     this.generation++; this.authenticated = false; this.facts.clear(); this.charts.clear(true);
-    for (const symbol of Object.keys(this.quotes)) if (!this.pairs.has(symbol)) delete this.quotes[symbol];
+    for (const symbol of Object.keys(this.quotes)) if (!chartOnly(symbol)) delete this.quotes[symbol];
     this.pending = new Set(this.symbols);
 
     this.model = { ...this.model, quotes: {...this.quotes}, status: 'connecting', error: '', feed }; this.publish(); this.routeFeed(feed);
@@ -92,7 +95,15 @@ export class Market {
     if (this.disposed) return;
     const tickers = [...new Set(symbols.map(chartSymbol))];
     this.watchCrypto(tickers.filter(isCryptoPair));
-    const next = new Set(tickers.filter(s => !isCryptoPair(s)));
+    const selected = new Set(tickers.filter(s => reference(s)));
+    for (const symbol of this.references.keys()) if (!selected.has(symbol)) {
+      this.references.delete(symbol);
+      delete this.quotes[symbol];
+      this.dirty = true;
+    }
+    for (const symbol of selected) if (!this.references.has(symbol)) this.references.set(symbol, 0);
+    this.refreshReferences();
+    const next = new Set(tickers.filter(s => !chartOnly(s)));
     if (next.size === this.symbols.size && [...next].every(s => this.symbols.has(s)) && next.size) return;
     const sorted = [...next].sort();
     this.stream.setOwnerSubscriptions('market', { trades: sorted, quotes: sorted });
@@ -171,7 +182,28 @@ export class Market {
       if (watched !== this.pairs) void this.refreshCrypto();
     }
   }
+  private referenceQuote(symbol: string, bars: Bar[]) {
+    const last = bars.at(-1);
+    if (!last || this.disposed || !this.references.has(symbol)) return;
+    const previousClose = bars.at(-2)?.c ?? null;
+    this.quotes[symbol] = {symbol, price:last.c, previousClose, timestamp:last.t,
+      ...dailyChange(last.c, previousClose), bid:null, ask:null, volume:null, high:null, low:null};
+    this.dirty = true;
+  }
+  private refreshReferences() {
+    if (this.disposed) return;
+    const now = this.now();
+    for (const [symbol, due] of this.references) {
+      if (due > now) continue;
+      this.references.set(symbol, now + (isObservation(symbol) ? 3600_000 : 30_000));
+      // Each index has its own entitlement. A denied symbol cannot block the rest of the list.
+      const show = (bars: Bar[]) => this.referenceQuote(symbol, bars);
+      void this.charts.getBars(symbol, nativeInterval(symbol), {onCached:show}).then(show)
+        .catch(() => { /* The chart reports errors while the watchlist retains its last value. */ });
+    }
+  }
   async refresh(): Promise<void> {
+    this.refreshReferences();
     void this.refreshCrypto();
     if (this.polling || this.disposed) return;
     for (const symbol of this.symbols) this.pending.add(symbol);
@@ -217,13 +249,35 @@ export class Market {
   }
   async bars(symbol: string, timeframe: Timeframe, signal: AbortSignal, older = false, onCached?: (bars: Bar[]) => void): Promise<Bar[]> {
     const feed = this.feed;
+    symbol = chartSymbol(symbol);
+    if (isObservation(symbol)) {
+      const bars = await this.charts.getBars(symbol, nativeInterval(symbol), {
+        signal, older, onCached: values => onCached?.(resample(values, timeframe)),
+      });
+      this.referenceQuote(symbol, bars);
+      return resample(bars, timeframe);
+    }
     const bars = await this.charts.getBars(symbol, timeframe, { signal, older, feed, onCached });
-    if (this.disposed || signal.aborted || (!isCryptoPair(chartSymbol(symbol)) && feed !== this.feed)) throw new DOMException('Chart request cancelled.', 'AbortError');
+    if (this.disposed || signal.aborted || (!chartOnly(symbol) && feed !== this.feed)) throw new DOMException('Chart request cancelled.', 'AbortError');
     return bars;
   }
   async clearCandleCache(ticker: string): Promise<void> {
     const symbol = chartSymbol(ticker);
     await this.charts.clearSymbol(symbol);
+    if (this.references.has(symbol)) {
+      delete this.quotes[symbol];
+      this.references.set(symbol, 0);
+      this.dirty = true;
+      this.refreshReferences();
+    }
+    this.invalidate(symbol);
+  }
+  async importM2(csv: string) {
+    const bars = await this.charts.importM2(csv);
+    this.referenceQuote('M2', bars);
+    this.invalidate('M2');
+  }
+  private invalidate(symbol: string) {
     if (this.disposed) return;
     const versions = this.model.historyVersion;
     this.model = {...this.model, historyVersion: {...versions, [symbol]: (versions[symbol] ?? 0) + 1}};

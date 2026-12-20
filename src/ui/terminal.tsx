@@ -1,4 +1,5 @@
-import { chartSymbol, isCryptoPair, validChartSymbol } from '../core/chart-symbol';
+import { availableInterval, isObservation, reference, references } from '../core/reference';
+import { chartOnly, chartSymbol, isCryptoPair, validChartSymbol } from '../core/chart-symbol';
 import { stockPosition } from '../core/stock';
 import { useEffect, useLayoutEffect, useMemo, useRef, useState } from 'preact/hooks';
 import type { Session } from '../app/session';
@@ -46,9 +47,15 @@ export function TerminalView({session,vault,symbols,changeWatchlist}:{session:Se
     if(event.key==='Escape')setTool('Cursor');
   };addEventListener('keydown',shortcut);return()=>removeEventListener('keydown',shortcut);},[workspace]);
   const link=useRef(new ChartLink()),prices=useRef(new Map<string,number>()),closePosition=useRef<(p:Position)=>Promise<void>>(),commandBusy=useRef(false);
-  const visible=workspace.charts.slice(0,workspace.count),active=visible.find(c=>c.id===workspace.active)??visible[0];
+  const visible=useMemo(()=>workspace.charts.slice(0,workspace.count).map((chart):ChartConfig=>{
+    const timeframe=availableInterval(chart.symbol,chart.compare,chart.timeframe);
+    if(isObservation(chart.symbol))return {...chart,timeframe,type:'Line',projection:undefined};
+    return timeframe===chart.timeframe?chart:{...chart,timeframe};
+  }),[workspace.charts,workspace.count]);
+  const active=visible.find(c=>c.id===workspace.active)??visible[0];
+  const intervals=INTERVALS.filter(t=>availableInterval(active.symbol,active.compare,t.value)===t.value);
   const drawings=useMemo(()=>active.drawings.filter(d=>d.symbol===active.symbol),[active.drawings,active.symbol]);
-  const setup=useTradeSetup(session,active,isCryptoPair(active.symbol)?null:activeBars,workspace.riskPercent,
+  const setup=useTradeSetup(session,active,chartOnly(active.symbol)?null:activeBars,workspace.riskPercent,
     riskPercent=>setWorkspace(w=>({...w,riskPercent})),!!replays[active.id]);
   const owner=(chart:ChartConfig)=>workspace.syncDrawings?{...chart,id:'shared'}:chart;
   const selectTool=(next:DrawingTool)=>{
@@ -86,19 +93,19 @@ export function TerminalView({session,vault,symbols,changeWatchlist}:{session:Se
   };
   const choose=(symbol:string)=>{update(active.id,{symbol});setTicker(symbol);};
   const act=async(work:()=>Promise<unknown>)=>{if(commandBusy.current)return;commandBusy.current=true;try{await work();await session.portfolio.refresh();}catch(e){setNotice(e instanceof Error?e.message:'Action failed.');}finally{commandBusy.current=false;}};
-  const suggestions=useMemo(()=><datalist id="crypto-pairs">{market.cryptoPairs?.map(pair=><option key={pair} value={pair}>Crypto · 24/7</option>)}</datalist>,[market.cryptoPairs]);
+  const suggestions=useMemo(()=><datalist id="crypto-pairs">{Object.entries(references).map(([symbol,ref])=><option key={symbol} value={symbol}>{ref.name}</option>)}{market.cryptoPairs?.map(pair=><option key={pair} value={pair}>Crypto · 24/7</option>)}</datalist>,[market.cryptoPairs]);
   const working=portfolio.orders.filter(o=>isWorkingOrder(o.status));
   const locked=session.environment==='live'&&!trading.liveArmed;
   return <div class={`workspace ${sidebar?'':'without-sidebar'} ${dock?'':'without-dock'}`}>
     {suggestions}
-    <div class="workspace-toolbar"><form class="symbol-search" onSubmit={e=>{e.preventDefault();const value=chartSymbol(ticker);if(validChartSymbol(value))choose(value);else setNotice('Enter a US equity symbol or a crypto pair like ETH/USD.');}}><Icon name="search"/><input ref={tickerInput} title="Symbol search (Ctrl+K) · Try AAPL, ETH/USD or SOLUSD" aria-label="Chart ticker" list="crypto-pairs" onFocus={session.market.loadCryptoPairs} value={ticker} onInput={e=>setTicker(e.currentTarget.value)}/><button title="Load symbol">Go</button></form>
-      <div class="timeframe-buttons">{INTERVALS.filter(t=>['1Min','5Min','15Min','1Hour','1Day','1Week'].includes(t.value)).map(t=><button aria-pressed={active.timeframe===t.value} onClick={()=>update(active.id,{timeframe:t.value})}>{t.label}</button>)}<select aria-label="Chart timeframe" value={active.timeframe} onChange={e=>update(active.id,{timeframe:e.currentTarget.value as ChartConfig['timeframe']})}>{INTERVALS.map(t=><option value={t.value}>{t.label}</option>)}</select></div>
-      <select aria-label="Chart type" value={active.type} onChange={e=>update(active.id,{type:e.currentTarget.value as ChartConfig['type']})}>{CHART_TYPES.map(t=><option>{t}</option>)}</select>
+    <div class="workspace-toolbar"><form class="symbol-search" onSubmit={e=>{e.preventDefault();const value=chartSymbol(ticker);if(validChartSymbol(value))choose(value);else setNotice('Enter a ticker, index, macro series or pair.');}}><Icon name="search"/><input ref={tickerInput} title="Symbol search (Ctrl+K) · Try AAPL, DXY, US10Y or ETH/USD" aria-label="Chart ticker" list="crypto-pairs" onFocus={session.market.loadCryptoPairs} value={ticker} onInput={e=>setTicker(e.currentTarget.value)}/><button title="Load symbol">Go</button></form>
+      <div class="timeframe-buttons">{intervals.filter(t=>['1Min','5Min','15Min','1Hour','1Day','1Week'].includes(t.value)||intervals.length<4).map(t=><button aria-pressed={active.timeframe===t.value} onClick={()=>update(active.id,{timeframe:t.value})}>{t.label}</button>)}<select aria-label="Chart timeframe" value={active.timeframe} onChange={e=>update(active.id,{timeframe:e.currentTarget.value as ChartConfig['timeframe']})}>{intervals.map(t=><option value={t.value}>{t.label}</option>)}</select></div>
+      <select aria-label="Chart type" disabled={isObservation(active.symbol)} value={active.type} onChange={e=>update(active.id,{type:e.currentTarget.value as ChartConfig['type']})}>{CHART_TYPES.map(t=><option>{t}</option>)}</select>
       <button class="indicators-trigger" onClick={()=>setDialog(active.id)}><Icon name="indicators"/><span>Indicators</span></button>
-      <ProjectionControl chart={active} change={projection=>{
+      {!isObservation(active.symbol)&&<ProjectionControl chart={active} change={projection=>{
         if (!active.projection && projection) link.current.views.lead(active.id);
         update(active.id,{projection});
-      }}/>
+      }}/>}
       <button class="alert-trigger" onClick={()=>{setAlertPrice(String(market.quotes[active.symbol]?.price??''));setAlertDialog(true);}}><Icon name="bell"/><span>Alert</span></button>
       <div class="toolbar-spacer"/><div class="layout-controls" role="group" aria-label="Chart layout">{[1,2,3,4,5,6].map(n=><button aria-label={`${n} ${n===1?'chart':'charts'}`} aria-pressed={workspace.count===n} onClick={()=>{setMaximized(undefined);setWorkspace(w=>({...w,count:n,active:w.charts.slice(0,n).some(c=>c.id===w.active)?w.active:w.charts[0].id}));}}><span class={`layout-icon count-${n}`}>{Array.from({length:n},()=> <i/>)}</span>{n}</button>)}</div>
       <details class="sync-menu"><summary>Sync</summary><div>{(['syncSymbol','syncTimeframe','syncCrosshair','syncViewRange'] as const).map(key=><label class="checkbox"><input type="checkbox" checked={workspace[key]} onChange={e=>setWorkspace(w=>({...w,[key]:e.currentTarget.checked}))}/>{key==='syncSymbol'?'Symbol':key==='syncTimeframe'?'Timeframe':key==='syncCrosshair'?'Crosshair':'View range'}</label>)}</div></details>
@@ -123,19 +130,19 @@ export function TerminalView({session,vault,symbols,changeWatchlist}:{session:Se
       <span class="drawing-hint">{toolHint(tool)}</span>
       <div class="toolbar-spacer"/>
       <form class="compare-form" onSubmit={e=>{e.preventDefault();const value=chartSymbol(compare);if(!value||validChartSymbol(value))update(active.id,{compare:value});else setNotice('Enter a valid comparison symbol.');}}><input aria-label="Compare symbol" list="crypto-pairs" onFocus={session.market.loadCryptoPairs} placeholder="Symbol" value={compare} onInput={e=>setCompare(e.currentTarget.value)}/><button>Compare</button>{active.compare&&<button type="button" aria-label="Remove comparison" onClick={()=>update(active.id,{compare:''})}><Icon name="close" size={14}/></button>}</form>
-      {isCryptoPair(active.symbol)?<span title="Spot crypto trades every day">24/7</span>:
+      {reference(active.symbol)?<span>{reference(active.symbol)?.source}</span>:isCryptoPair(active.symbol)?<span title="Spot crypto trades every day">24/7</span>:
         <label class="checkbox"><input type="checkbox" checked={active.extended} onChange={e=>update(active.id,{extended:e.currentTarget.checked})}/>Ext</label>}
       <select aria-label="Price scale" value={active.scale} onChange={e=>update(active.id,{scale:e.currentTarget.value as ChartConfig['scale']})}><option value="normal">Linear</option><option value="log">Log</option><option value="percent">Percent</option><option value="indexed">Indexed to 100</option></select>
     </div>
     <ChartGrid count={maximized?1:workspace.count} split={maximized?undefined:workspace.splits[String(workspace.count)]} change={split=>setWorkspace(w=>({...w,splits:{...w.splits,[w.count]:split}}))}>
       {visible.filter(c=>!maximized||c.id===maximized).map(c=><ChartPane key={c.id} publishBars={setActiveBars} session={session} config={c} active={active.id===c.id} maximized={maximized===c.id} tool={tool} done={()=>{if(!controls.keep||tool.startsWith('Zoom'))setTool('Cursor');}}
-        setup={active.id===c.id&&!isCryptoPair(c.symbol)&&!controls.hideSetup?setup:undefined}
+        setup={active.id===c.id&&!chartOnly(c.symbol)&&!controls.hideSetup?setup:undefined}
         magnet={controls.magnet} hidden={controls.hideDrawings} locked={controls.locked} hideStudies={controls.hideStudies} hideOrders={controls.hideOrders} link={link.current} syncCrosshair={workspace.syncCrosshair}
         notice={setNotice} alert={price=>{setAlertPrice(String(price));setAlertDialog(true);}}
         activate={()=>setWorkspace(w=>w.active===c.id?w:{...w,active:c.id})} maximize={()=>{setWorkspace(w=>({...w,active:c.id}));setMaximized(maximized?undefined:c.id);}}
         change={patch=>update(c.id,patch)} indicators={()=>{setDialog(c.id);setWorkspace(w=>({...w,active:c.id}));}} replayChanged={replaying=>setReplays(r=>({...r,[c.id]:replaying}))}/>) }
     </ChartGrid>
-    {sidebar&&<aside class={`workspace-sidebar ${!isCryptoPair(active.symbol)&&setup.open?'with-setup':''}`}><div class="sidebar-content">
+    {sidebar&&<aside class={`workspace-sidebar ${!chartOnly(active.symbol)&&setup.open?'with-setup':''}`}><div class="sidebar-content">
       {objects?<section class="object-tree">
         <div class="section-heading"><h2>Object tree</h2><button class="icon-button" aria-label="Back to watchlist" onClick={()=>setObjects(false)}><Icon name="close"/></button></div>
         <div class="object-tree-symbol">{active.symbol}<span>{drawings.length} drawings · {active.indicators.length} studies</span></div>
