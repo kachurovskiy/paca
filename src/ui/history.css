@@ -22,7 +22,7 @@
 .ticker-filter input {width:6em;text-align:right;font-variant-numeric:tabular-nums}
 .history-page .table-scroll {max-height:460px}
 .history-insights {margin-bottom:20px;min-width:0}
-.outcome-heading, .outcome-legend, .outcome-legend label, .outcome-detail, .outcome-date, .outcome-notes {
+.outcome-heading, .outcome-legend, .outcome-comparison, .outcome-detail, .outcome-date, .outcome-notes {
   display:flex;align-items:center;gap:12px;flex-wrap:wrap
 }
 .outcome-heading, .outcome-notes {justify-content:space-between}
@@ -42,12 +42,15 @@
 .outcome-legend strong::before, .outcome-legend>span::before {content:'';width:19px;border-top:3px solid var(--accent)}
 .outcome-legend>span::before {border-top:1px dashed var(--muted)}
 .outcome-legend>span {color:var(--muted)}
-.outcome-legend label {margin-left:auto;font-size:inherit;gap:8px}
-.outcome-legend select {min-height:30px;padding-block:4px;font-weight:550}
-.outcome-plot {min-width:0;margin:8px 0 12px;cursor:crosshair;touch-action:pan-y;user-select:none}
-.outcome-plot svg {width:100%;display:block;overflow:visible}
+.outcome-comparison {
+  margin:14px 0 8px;padding-top:12px;border-top:1px solid var(--line);
+  color:var(--text);font-size:.8125rem;font-weight:600;gap:8px
+}
+.outcome-comparison select {min-height:30px;padding-block:4px;font-weight:550}
+.outcome-plot {min-width:0;margin:8px 0 12px}
+.outcome-plot svg {width:100%;display:block;overflow:visible;cursor:crosshair;touch-action:pan-y;user-select:none}
 .outcome-tag {text-anchor:middle;fill:white;font:550 12px 'DM Sans Variable',system-ui}
-.outcome-plot:focus-visible {border-radius:4px}
+.outcome-plot [role=slider]:focus-visible {border-radius:4px}
 .outcome-detail {
   font-size:.8125rem;font-variant-numeric:tabular-nums;gap:8px 20px;justify-content:space-between;
   padding:9px 12px;border-radius:6px;background:var(--page);color:var(--muted)
@@ -78,7 +81,7 @@
   .outcome-stats dt {font-size:.75rem}
   .outcome-stats dd {margin-top:1px}
   .outcome-legend {gap:9px 14px}
-  .outcome-legend label {margin:0;width:100%;justify-content:space-between}
+  .outcome-comparison {justify-content:space-between}
   .outcome-detail {gap:8px 12px;font-size:.75rem;padding:10px}
   .outcome-date {width:100%;justify-content:space-between}
   .outcome-date button {min-height:32px;width:32px}

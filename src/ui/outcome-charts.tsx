@@ -84,29 +84,44 @@ export function OutcomeCharts({ rows, period, total }: Props) {
   const date = periodLabel(current.start, period);
   const scale = useMemo(() => barScale(rows, metric), [rows, metric]);
   const left = 64, right = width - 18, step = (right - left) / rows.length;
-  const top = 14, middle = 156, lower = 194, bottom = 298;
+  const top = 14, winBottom = 174, barBottom = 118;
   const x = (i: number) => left + (i + .5) * step;
   const inspect = (event: PointerEvent) => choose(Math.floor((event.clientX - container.current!.getBoundingClientRect().left - left) / step));
-  const y = (percentage: number) => middle - percentage / 100 * (middle - top);
-  const barY = (value: number) => bottom - (value - scale.low) / (scale.high - scale.low) * (bottom - lower);
+  const y = (percentage: number) => winBottom - percentage / 100 * (winBottom - top);
+  const barY = (value: number) => barBottom - (value - scale.low) / (scale.high - scale.low) * (barBottom - top);
   const barWidth = Math.min(60, step * .65);
   const tickCount = Math.min(rows.length, Math.max(2, Math.floor((right - left) / 90)));
   const path = useMemo(() => rows.map((row, i) => row.winRate === null ? '' :
     (rows[i - 1]?.winRate == null ? 'M' : 'L') + x(i) + ' ' + y(row.winRate)).join(' '), [rows, width]);
-  const marks = useMemo(() => rows.map((row, i) => {
+  const points = useMemo(() => rows.map((row, i) =>
+    row.winRate !== null && (step > 9 || (rows[i-1]?.winRate == null && rows[i+1]?.winRate == null)) &&
+      <circle key={row.start} cx={x(i)} cy={y(row.winRate)} r={step > 9 ? 3.5 : 1.5} fill="var(--accent)" />
+  ), [rows, width]);
+  const bars = useMemo(() => rows.map((row, i) => {
     const value = row[metric];
-    return <g key={row.start}>
-      {row.winRate !== null && (step > 9 || (rows[i-1]?.winRate == null && rows[i+1]?.winRate == null)) &&
-        <circle cx={x(i)} cy={y(row.winRate)} r={step > 9 ? 3.5 : 1.5} fill="var(--accent)" />}
-      {value !== null && <rect class="outcome-bar" x={x(i) - barWidth / 2} width={barWidth} rx={Math.min(2, barWidth/4)}
-        y={Math.min(barY(value), barY(0)) - (value === 0 ? 1 : 0)} height={value === 0 ? 2 : Math.max(.5, Math.abs(barY(value) - barY(0)))}
-        fill={value === 0 ? 'var(--muted)' : metric === 'closedTrades' || metric === 'profitFactor' ? 'var(--accent)' : value < 0 ? '#f23645' : '#089981'} />}
-    </g>;
+    return value !== null && <rect key={row.start} class="outcome-bar" x={x(i) - barWidth / 2} width={barWidth} rx={Math.min(2, barWidth/4)}
+      y={Math.min(barY(value), barY(0)) - (value === 0 ? 1 : 0)} height={value === 0 ? 2 : Math.max(.5, Math.abs(barY(value) - barY(0)))}
+      fill={value === 0 ? 'var(--muted)' : metric === 'closedTrades' || metric === 'profitFactor' ? 'var(--accent)' : value < 0 ? '#f23645' : '#089981'} />;
   }), [rows, width, metric]);
+  const guide = (bottom: number) => <line x1={x(index)} x2={x(index)} y1={top} y2={bottom} stroke="var(--muted)" stroke-dasharray="3 4" />;
   const reading = current[metric];
   const amount = metric === 'realizedPl' || metric === 'averageTrade';
   const dateWidth = Math.max(70, 18 + date.length * 6.4);
   const dateCenter = Math.min(width - dateWidth / 2, Math.max(left + dateWidth / 2, x(index)));
+  const dateAxis = (bottom: number) => <g transform={`translate(0 ${bottom})`}>
+    {Array.from({ length: tickCount }, (_, tick) => {
+      const i = tickCount === 1 ? 0 : Math.round(tick * last / (tickCount - 1));
+      const tickX = Math.max(left + 15, Math.min(right - 22, x(i)));
+      if (Math.abs(tickX - dateCenter) < dateWidth / 2 + 38) return null;
+      return <text key={i} x={tickX} y="24" text-anchor="middle" class="axis-label">
+        {periodLabel(rows[i].start, period, true)}
+      </text>;
+    })}
+    <g class="outcome-tag">
+      <rect x={dateCenter - dateWidth/2} y="9" width={dateWidth} height="22" rx="4" fill="var(--secondary)"/>
+      <text x={dateCenter} y="24">{date}</text>
+    </g>
+  </g>;
   const text = date + ', win rate ' + rate(current.winRate) + ', ' + current.closedTrades + ' closed, ' +
     current.wins + ' wins, ' + current.losses + ' losses, ' + current.breakeven + ' flat, realized P/L ' + money(current.realizedPl) +
     ', average trade ' + money(current.averageTrade) + ', profit factor ' + ratio(current.profitFactor);
@@ -114,57 +129,54 @@ export function OutcomeCharts({ rows, period, total }: Props) {
     <div class="outcome-legend">
       <strong>Win rate</strong>
       {total.winRate !== null && <span>Overall {rate(total.winRate)}</span>}
-      <label>Compare with
+    </div>
+    <div ref={container} class="outcome-plot">
+      <div role="slider" aria-label="Inspect period" tabIndex={0}
+        aria-valuemin={1} aria-valuemax={rows.length} aria-valuenow={index + 1} aria-valuetext={text}
+        onKeyDown={e => {
+          const keys: Record<string, number> = { ArrowLeft: index - 1, ArrowDown: index - 1, ArrowRight: index + 1, ArrowUp: index + 1, Home: 0, End: last };
+          if (Object.hasOwn(keys, e.key)) { e.preventDefault(); choose(keys[e.key]); }
+        }}>
+        <svg viewBox={`0 0 ${width} ${winBottom + 32}`} aria-hidden="true" onPointerMove={inspect} onPointerDown={inspect}>
+          <g class="axis-label" text-anchor="end">
+            {[0, 25, 50, 75, 100].map(value => <g key={value}>
+              <line class="chart-gridline" x1={left} x2={right} y1={y(value)} y2={y(value)} />
+              {(current.winRate === null || Math.abs(y(current.winRate) - y(value)) > 18) &&
+                <text x={left - 10} y={y(value) + 4}>{value}%</text>}
+            </g>)}
+          </g>
+          {total.winRate !== null && <line class="chart-zero-line" x1={left} x2={right} y1={y(total.winRate)} y2={y(total.winRate)} />}
+          <path class="win-rate-series" d={path} fill="none" stroke="var(--accent)" stroke-width="2.25" stroke-linejoin="round" />
+          {points}
+          {guide(winBottom)}
+          {current.winRate !== null && <circle cx={x(index)} cy={y(current.winRate)} r="5.5" stroke="white" stroke-width="2" fill="var(--accent)" />}
+          {current.winRate !== null && <AxisTag y={y(current.winRate)} label={rate(current.winRate)} fill="var(--accent)"/>}
+          {total.winRate === null && <text class="axis-label" text-anchor="middle" x={(left + right) / 2} y={y(50) - 7}>No closed trades</text>}
+          {dateAxis(winBottom)}
+        </svg>
+      </div>
+      <label class="outcome-comparison">Compare with
         <select aria-label="Comparison statistic" value={metric} onChange={e => setMetric(e.currentTarget.value as Metric)}>
           {Object.entries(metrics).map(([key, title]) => <option value={key}>{title}</option>)}
         </select>
       </label>
-    </div>
-    <div ref={container} class="outcome-plot" role="slider" aria-label="Inspect period" tabIndex={0}
-      aria-valuemin={1} aria-valuemax={rows.length} aria-valuenow={index + 1} aria-valuetext={text}
-      onKeyDown={e => {
-        const keys: Record<string, number> = { ArrowLeft: index - 1, ArrowDown: index - 1, ArrowRight: index + 1, ArrowUp: index + 1, Home: 0, End: last };
-        if (Object.hasOwn(keys, e.key)) { e.preventDefault(); choose(keys[e.key]); }
-      }}
-      onPointerMove={inspect} onPointerDown={inspect}>
-      <svg viewBox={`0 0 ${width} 330`} aria-hidden="true">
+      <svg viewBox={`0 0 ${width} ${barBottom + 32}`} aria-hidden="true" onPointerMove={inspect} onPointerDown={inspect}>
         <g class="axis-label" text-anchor="end">
-          {[0, 25, 50, 75, 100].map(value => <g key={value}>
-            <line class="chart-gridline" x1={left} x2={right} y1={y(value)} y2={y(value)} />
-            {(current.winRate === null || Math.abs(y(current.winRate) - y(value)) > 18) &&
-              <text x={left - 10} y={y(value) + 4}>{value}%</text>}
-          </g>)}
           {scale.ticks.map(value => <g key={value}>
             <line class={value === 0 ? 'chart-axis' : 'chart-gridline'} x1={left} x2={right} y1={barY(value)} y2={barY(value)} />
             {(reading === null || Math.abs(barY(reading) - barY(value)) > 18) &&
               <text x={left - 10} y={barY(value) + 4}>{axisValue(value, metric)}</text>}
           </g>)}
         </g>
-        {total.winRate !== null && <line class="chart-zero-line" x1={left} x2={right} y1={y(total.winRate)} y2={y(total.winRate)} />}
-        <path class="win-rate-series" d={path} fill="none" stroke="var(--accent)" stroke-width="2.25" stroke-linejoin="round" />
-        {marks}
-        <line x1={x(index)} x2={x(index)} y1={top} y2={bottom} stroke="var(--muted)" stroke-dasharray="3 4" />
-        {current.winRate !== null && <circle cx={x(index)} cy={y(current.winRate)} r="5.5" stroke="white" stroke-width="2" fill="var(--accent)" />}
-        {current.winRate !== null && <AxisTag y={y(current.winRate)} label={rate(current.winRate)} fill="var(--accent)"/>}
+        {bars}
+        {guide(barBottom)}
         {reading !== null && <AxisTag y={barY(reading)}
           label={amount && Math.abs(reading) < 1000 ? money(reading) : metric === 'profitFactor' ? ratio(reading) : axisValue(reading, metric)}
           fill={amount && reading !== 0 ? (reading < 0 ? 'var(--negative)' : 'var(--positive)') : 'var(--secondary)'}/>}
-        {total.winRate === null && <text class="axis-label" text-anchor="middle" x={(left + right) / 2} y={y(50) - 7}>No closed trades</text>}
-        {!scale.available && <text class="axis-label" text-anchor="middle" x={(left + right) / 2} y={(lower + bottom) / 2}>
+        {!scale.available && <text class="axis-label" text-anchor="middle" x={(left + right) / 2} y={(top + barBottom) / 2}>
           {metric === 'profitFactor' ? 'No losing trades' : 'No closed trades'}
         </text>}
-        {Array.from({ length: tickCount }, (_, tick) => {
-          const i = tickCount === 1 ? 0 : Math.round(tick * last / (tickCount - 1));
-          const tickX = Math.max(left + 15, Math.min(right - 22, x(i)));
-          if (Math.abs(tickX - dateCenter) < dateWidth / 2 + 38) return null;
-          return <text key={i} x={tickX} y="322" text-anchor="middle" class="axis-label">
-            {periodLabel(rows[i].start, period, true)}
-          </text>;
-        })}
-        <g class="outcome-tag">
-          <rect x={dateCenter - dateWidth/2} y="307" width={dateWidth} height="22" rx="4" fill="var(--secondary)"/>
-          <text x={dateCenter} y="322">{date}</text>
-        </g>
+        {dateAxis(barBottom)}
       </svg>
     </div>
     <div class="outcome-detail" role="group" aria-label="Period details">
