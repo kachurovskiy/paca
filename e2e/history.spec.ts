@@ -86,6 +86,70 @@ for (const standalone of [false, true]) test((standalone ? 'standalone' : 'devel
   expect(broker.writes).toEqual([]);
 });
 
+for (const standalone of [false,true]) test((standalone ? 'standalone' : 'development') +
+  ' trade analysis scores the full import, filters trades locally and refreshes with new closes', async ({page},info) => {
+  const broker = new BrokerFixture();
+  const addDay = (i:number) => {
+    const date = new Date(Date.UTC(2026,5,1+i+Math.floor(i/5)*2)).toISOString().slice(0,10);
+    for(const [j,hour] of ['12','14','19'].entries()){
+      const id = date+'-'+j, symbol = ['SPY','QQQ','SPY'][j];
+      const result = i===0 ? 50 : (i+j)%4<=j ? 10 : -8;
+      broker.activities.push(fill(id+'a',date,'buy',100,10,symbol,hour+':00'),
+        fill(id+'b',date,'sell',100+result,10,symbol,hour+':20'));
+    }
+  };
+  for(let i=0;i<35;i++)addDay(i);
+  await broker.install(page, standalone);
+  await broker.connected(page);
+  await page.getByRole('link',{name:'history',exact:true}).click();
+  const panel = page.getByRole('region',{name:'Trade analysis',exact:true});
+  const rows = page.getByRole('region',{name:'Trades table',exact:true});
+  const stats = panel.locator('.review-stats dd').first();
+  const sample = panel.getByLabel('Trade sample',{exact:true});
+  const property = panel.getByLabel('Trade property');
+  const reads = ()=>broker.requests.filter(url=>url.pathname.endsWith('/activities/FILL')).length;
+  await expect(stats).toContainText('/ 105');
+  await expect(panel).toContainText('84 tested trades');
+  await expect(panel.getByRole('region',{name:'Win prediction scores'}).locator('tbody tr')).toHaveCount(8);
+  expect(reads()).toBe(3);
+  await panel.screenshot({path:info.outputPath('entry-analysis.png')});
+  await panel.getByRole('button',{name:'14:00–20:00 vs rest'}).click();
+  await expect(property).toHaveValue('afternoon');
+  await panel.getByRole('button',{name:'14:00–20:00',exact:true}).click();
+  await expect(rows.locator('tbody tr')).toHaveCount(35);
+  await rows.getByRole('button',{name:/14:00–20:00/}).first().click();
+  await expect(rows.locator('.trade-traits')).toContainText('Previous exit');
+  await expect(rows.locator('.trade-traits')).toContainText('Holding time');
+  await page.getByRole('button',{name:'Clear group'}).click();
+  await sample.selectOption('recent');
+  await expect(stats).toContainText('/ 100');
+  await sample.selectOption('before');
+  await panel.getByLabel('Sample split date').fill('2026-06-15');
+  await expect(stats).toContainText('/ 30');
+  await panel.getByRole('checkbox',{name:/Exclude best exit day/}).check();
+  await expect(stats).toContainText('/ 27');
+  await sample.selectOption('since');
+  await expect(stats).toContainText('/ 72');
+  await panel.getByRole('checkbox',{name:/Exclude best exit day/}).uncheck();
+  await expect(stats).toContainText('/ 75');
+  await property.selectOption('duration');
+  await expect(panel).toContainText('Descriptive only');
+  await page.getByRole('button',{name:'Show all trades'}).click();
+  await expect(stats).toContainText('/ 105');
+  expect(reads()).toBe(3);
+  addDay(35);
+  await page.getByRole('button',{name:'Refresh history'}).click();
+  await expect(stats).toContainText('/ 108');
+  await expect(property).toHaveValue('duration');
+  expect(reads()).toBe(4);
+  await property.selectOption('window');
+  await page.setViewportSize({width:390,height:900});
+  await panel.screenshot({path:info.outputPath('entry-analysis-mobile.png')});
+  expect(await page.evaluate(()=>document.documentElement.scrollWidth)).toBe(390);
+  expect(broker.errors).toEqual([]);
+  expect(broker.writes).toEqual([]);
+});
+
 test('History plots and period inspection fit a phone and desktop', async ({ page }, info) => {
   const broker = new BrokerFixture();
   const results = [[12,-7],[6,9,-2],[18,-9,-11],[-3,14,9],[22,14],[1,8,-17],[-12,-7],
@@ -152,6 +216,7 @@ test('a partial import shows matched exits without inventing closed outcomes or 
   await page.getByRole('link', {name:'history',exact:true}).click();
   await expect(page.getByRole('alert')).toContainText('incomplete');
   await expect(page.locator('.history-note')).toContainText('Matched long fills only');
+  await expect(page.getByRole('region',{name:'Trade analysis',exact:true})).toHaveCount(0);
   await expect(page.locator('.history-note')).toContainText('1 unmatched sell and 96 option fills');
   await expect(page.locator('.outcome-stats dd')).toHaveText(['—', '0', '+$20.00', '—', '—', '+$20.00', '+$20.00']);
   await expect(page.locator('.win-rate-series')).toHaveAttribute('d','');

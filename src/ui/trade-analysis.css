@@ -1,0 +1,47 @@
+.entry-review,.trade-list,.review-columns>section {min-width:0}
+.review-heading,.review-controls {display:flex;align-items:center;gap:10px 16px;flex-wrap:wrap}
+.review-heading {justify-content:space-between}
+.review-controls {gap:8px 12px}
+.entry-review select,.entry-review input,.entry-review .checkbox,.trade-list .table-heading button {font-size:.8125rem}
+.entry-review .checkbox {white-space:normal;flex-wrap:wrap}
+.entry-review h3 {margin:0}
+.review-stats,.trade-traits {display:grid;font-variant-numeric:tabular-nums;gap:12px}
+.review-stats {grid-template-columns:repeat(4,1fr);margin:16px 0 20px;border-block:1px solid var(--line);padding:14px 0}
+.review-stats dt,.trade-traits dt {color:var(--muted);font-size:.8125rem}
+.review-stats dd,.trade-traits dd {margin:3px 0 0;font-weight:600}
+.review-stats dd {font-size:1.2rem}
+.review-stats div:nth-child(2) dd {color:var(--accent-text)}
+.review-columns {display:grid;grid-template-columns:minmax(0,1.9fr) minmax(340px,1fr);gap:20px}
+.review-columns p,.review-method p,.trade-list p {font-size:.8125rem;margin:6px 0 12px}
+.review-columns .review-heading,.prediction-check h3 {min-height:32px;display:flex;align-items:center}
+.review-columns .table-scroll {max-height:356px}
+.review-columns table {font-size:.8125rem;font-variant-numeric:tabular-nums}
+.review-columns th,.review-columns td {padding:8px 7px}
+.review-columns .text-button,.trade-list .text-button {padding:1px 3px;min-height:22px;font-weight:550}
+.review-columns .text-button[aria-pressed=true] {background:var(--selected)}
+.review-columns small {display:block;margin-top:10px;font-size:.75rem}
+.win-meter {display:inline-block;width:54px;height:7px;vertical-align:middle;border-radius:4px;background:var(--selected);overflow:hidden;margin-right:8px}
+.win-label {display:inline-block;min-width:52px}
+.win-meter i {display:block;height:100%;background:var(--accent)}
+.prediction-check {border-left:1px solid var(--line);padding-left:18px}
+.prediction-check .check-hint {padding:14px;background:var(--page);border-radius:var(--radius)}
+.review-method {margin-top:16px;font-size:.8125rem}
+.review-method summary {cursor:pointer;color:var(--accent-text)}
+.trade-list .table-heading {margin-bottom:0}
+.trade-traits {grid-template-columns:repeat(auto-fit,minmax(140px,1fr));margin:0;background:var(--page);padding:12px;font-size:.8125rem;white-space:normal}
+@media (max-width:1180px) {
+  .review-columns {grid-template-columns:minmax(0,1fr)}
+  .prediction-check {padding:14px 0 0;border-left:none;border-top:1px solid var(--line)}
+}
+@media (max-width:760px) {
+  .entry-review {padding:14px}
+  .review-stats {grid-template-columns:repeat(2,minmax(0,1fr));margin:12px 0}
+  .review-stats dd {font-size:1rem}
+  .review-columns table,.review-columns th,.review-columns td {font-size:.75rem}
+  .review-columns th,.review-columns td {padding:7px 5px}
+  .win-meter {display:none}
+  .review-columns td:first-child,.review-columns th:first-child {position:sticky;left:0;background:var(--surface)}
+  .review-columns th:first-child {z-index:2;background:var(--page)}
+  .review-columns table {border-collapse:separate;border-spacing:0}
+  .trade-traits {width:calc(100vw - 100px);position:sticky;left:8px}
+}

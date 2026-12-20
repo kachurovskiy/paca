@@ -49,7 +49,6 @@ export function tradeEntries(trades: readonly HistoryTrade[]) {
   const exits = orderedTrades.filter(closed).sort((a,b) => a.end-b.end);
   const entries: Entry[] = [];
   const symbols = new Set<string>();
-  const dayProfit = new Map<string, number>();
   let day = '', count = 0, cursor = 0, lastMinute = -1, lastProfit = 0;
   for (let i=0; i<orderedTrades.length;) {
     const first = orderedTrades[i];
@@ -82,7 +81,6 @@ export function tradeEntries(trades: readonly HistoryTrade[]) {
       const amount = qty * entryPrice, minutes = (end-start)/60000;
       const exitDay = eastern(end).day;
       const profit = cleanProfit(trade.realizedPl);
-      dayProfit.set(exitDay,(dayProfit.get(exitDay) ?? 0)+profit);
       entries.push({trade, day, time, exitDay, profit, traits:{
         window:windows.at(window)!,
         afternoon:time >= '14:00' && time < '20:00' ? '14:00–20:00' : 'Other times',
@@ -99,19 +97,26 @@ export function tradeEntries(trades: readonly HistoryTrade[]) {
     count += next-i;
     while (i<next) symbols.add(orderedTrades[i++].trade.symbol);
   }
+  return entries;
+}
+
+export function bestExit(entries: Entry[]) {
+  const dayProfit = new Map<string, number>();
+  for (const {exitDay,profit} of entries) dayProfit.set(exitDay,(dayProfit.get(exitDay) ?? 0)+profit);
   let bestDay: string | undefined, bestProfit = 0;
   for (const [date,profit] of dayProfit) {
     if (profit > bestProfit) { bestDay = date; bestProfit = profit; }
   }
-  return {entries, bestDay, bestProfit};
+  return {bestDay, bestProfit};
 }
 
 export type Sample = 'all' | 'recent' | 'before' | 'since';
-export function selectEntries(entries: Entry[], sample: Sample, split: string, exclude?: string) {
+export function selectEntries(entries: Entry[], sample: Sample, split: string) {
   // Select the latest 100 by final exit, then retain entry order for scoring.
+  if (sample === 'all') return entries;
   const recent = sample === 'recent' ? new Set([...entries].sort((a,b) =>
     compareTimes(b.trade.closedAt!,a.trade.closedAt!) || a.trade.id.localeCompare(b.trade.id)).slice(0,100)) : null;
-  return entries.filter(t => t.exitDay !== exclude && (!recent || recent.has(t)) &&
+  return entries.filter(t => (!recent || recent.has(t)) &&
     (sample !== 'before' || t.exitDay < split) && (sample !== 'since' || t.day >= split));
 }
 

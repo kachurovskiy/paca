@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest';
-import { entryGroups, entryStats, predictionCheck, selectEntries, tradeEntries } from './entry-analysis';
+import { bestExit, entryGroups, entryStats, predictionCheck, selectEntries, tradeEntries } from './entry-analysis';
 import type { HistoryTrade } from './trades';
 
 function trade(id:string, start:string, end:string | null, profit:number, symbol='SPY'): HistoryTrade {
@@ -10,7 +10,7 @@ function trade(id:string, start:string, end:string | null, profit:number, symbol
 
 describe('trade characteristics',()=>{
   it('uses the exchange clock across daylight saving and midnight, even with newest fills first',()=>{
-    const {entries} = tradeEntries([
+    const entries = tradeEntries([
       trade('c','2026-03-10T00:00','2026-03-10T00:10',10),
       trade('b','2026-03-09T18:00','2026-03-09T18:05',5),
       trade('a','2026-03-06T14:30','2026-03-06T15:40',-3),
@@ -22,7 +22,7 @@ describe('trade characteristics',()=>{
   });
 
   it('counts earlier open entries for order, skips partial outcomes and nets the last completed exit minute',()=>{
-    const {entries} = tradeEntries([
+    const entries = tradeEntries([
       trade('a','2026-04-07T13:00','2026-04-07T13:20:01',30),
       trade('b','2026-04-07T13:00','2026-04-07T13:20:55',-40,'QQQ'),
       trade('open','2026-04-07T13:11',null,500),
@@ -36,17 +36,19 @@ describe('trade characteristics',()=>{
   });
 
   it('summarizes wins, flats, medians and best exit day without changing context under filters',()=>{
-    const {entries,bestDay,bestProfit} = tradeEntries([
+    const entries = tradeEntries([
       trade('a','2026-01-02T13:00','2026-01-02T14:00',6),
       trade('b','2026-01-02T14:01','2026-01-06T15:00',-3),
       trade('c','2026-01-05T13:00','2026-01-05T15:00',1e-10),
       trade('d','2026-01-05T14:00','2026-01-05T15:00',8),
     ]);
     expect(entryStats(entries)).toMatchObject({count:4,winRate:50,median:3,profit:11,dates:2,best:8,worst:-3});
+    const {bestDay,bestProfit} = bestExit(entries);
+    expect(bestExit(selectEntries(entries,'before','2026-01-05')).bestDay).toBe('2026-01-02');
     expect([bestDay,bestProfit]).toEqual(['2026-01-05',8]);
     expect(selectEntries(entries,'before','2026-01-05')).toEqual([entries[0]]);
     expect(selectEntries(entries,'since','2026-01-05')).toEqual(entries.slice(2));
-    const trimmed = selectEntries(entries,'all','',bestDay);
+    const trimmed = entries.filter(t=>t.exitDay!==bestDay);
     expect(entryGroups(trimmed,'symbol')[0]).toMatchObject({label:'SPY',count:2,wins:1,median:1.5});
     expect(entryStats([])).toMatchObject({count:0,winRate:null,median:null});
   });
@@ -57,7 +59,7 @@ const initial = Array.from({length:20},(_,i)=>trade(String(i),'2026-01-05T14:00'
 
 describe('win probability check',()=>{
   it('only learns from trades fully closed before the entry date, excluding overlapping and same-day exits',()=>{
-    const {entries} = tradeEntries([...initial,
+    const entries = tradeEntries([...initial,
       trade('long-held','2026-01-05T13:00','2026-01-08T15:00',-20),
       trade('first','2026-01-06T14:00','2026-01-06T14:30',2),
       trade('second','2026-01-06T15:00','2026-01-06T16:00',-1,'QQQ'),
@@ -75,14 +77,14 @@ describe('win probability check',()=>{
     const result = predictionCheck(tradeEntries([...initial,
       trade('early','2026-01-06T14:00','2026-01-06T15:00',-1),
       trade('late','2026-01-07T14:00','2026-01-07T15:00',1,'NEW'),
-    ]).entries);
+    ]));
     expect(result.scores.find(s=>s.key==='symbol')).toMatchObject({early:-125,late:0});
   });
 
   it('does not imply skill from too little history or zero baseline error',()=>{
     const records = Array.from({length:102},(_,i)=>trade(String(i),'2026-01-05T14:00','2026-01-05T15:00',1));
     records.push(trade('end','2026-01-06T14:00','2026-01-06T15:00',1));
-    const {entries} = tradeEntries(records);
+    const entries = tradeEntries(records);
     expect(predictionCheck(entries.slice(0,102)).tested).toBe(0);
     expect(predictionCheck(entries).scores.every(s=>s.skill===null)).toBe(true);
     expect(selectEntries(entries,'recent','')).toHaveLength(100);

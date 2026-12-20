@@ -1,17 +1,16 @@
 import { useEffect, useMemo, useState } from 'preact/hooks';
 import type { Session } from '../app/session';
 import type { TickerSummary } from '../portfolio/tickers';
-import type { HistoryTrade } from '../portfolio/trades';
+import { TradeAnalysis } from './trade-analysis';
 import type { Period } from '../core/types';
 import { download, money, number, useFeature } from './hooks';
-import { EmptyRow, Pnl, Segmented, TablePanel, Timestamp } from './controls';
+import { EmptyRow, Pnl, Segmented, TablePanel } from './controls';
 import { HistoryStatus } from './history-progress';
 import { HistoryInsights } from './history-insights';
 import { rate, ratio } from './outcome-charts';
 import { PerformanceChart, type PerformanceMetric } from './performance-chart';
 
 const periods: { value: Period; label: string }[] = [{ value: '1D', label: '1D' }, { value: '1W', label: '1W' }, { value: '1M', label: '1M' }, { value: 'ALL', label: 'All time' }];
-const shares = new Intl.NumberFormat('en-US', { maximumFractionDigits: 9 }).format;
 
 export function PortfolioView({ session, history = false }: { session: Session; history?: boolean }) {
   const model = useFeature(session.portfolio), [period, setPeriod] = useState<Period>('1M');
@@ -68,12 +67,8 @@ function HistoryResults({ projection }: { projection: ReturnType<Session['portfo
     <div class="history-grid"><TablePanel title="Monthly results"><table><thead><tr><th>Month</th><th class="numeric">Realized P/L</th><th class="numeric">Trades</th><th class="numeric">Win rate</th><th class="numeric">Profit factor</th></tr></thead><tbody>{projection.summary.months.map(month => <tr key={month.month}><td>{month.month}</td><td class="numeric"><Pnl value={month.realizedPl} /></td><td class="numeric">{month.closedTrades}</td><td class="numeric">{rate(month.winRate)}</td><td class="numeric">{ratio(month.profitFactor)}</td></tr>)}{!projection.summary.months.length && <EmptyRow columns={5}>No matched exits in this history.</EmptyRow>}</tbody></table></TablePanel>
     <TablePanel title="Daily results"><table><thead><tr><th>Date</th><th class="numeric">Realized P/L</th><th class="numeric">Exits</th></tr></thead><tbody>{projection.summary.days.map(day => <tr key={day.date}><td>{day.date}</td><td class="numeric"><Pnl value={day.realizedPl} /></td><td class="numeric">{day.exits}</td></tr>)}{!projection.summary.days.length && <EmptyRow columns={3}>Daily results appear after a matched exit.</EmptyRow>}</tbody></table></TablePanel>
     <TickerResults tickers={projection.tickers} />
-    <TablePanel title="Trades" className="full-width">
-      <p>Entries for the same ticker and time, including partial fills of one order, form one trade. Exits match the oldest entries first (FIFO). Times are local.</p>
-      <table><thead><tr><th>Opened</th><th>Last exit</th><th>Symbol</th><th>Status</th><th class="numeric">Quantity</th><th class="numeric">Avg. entry</th><th class="numeric">Avg. exit</th><th class="numeric">Realized P/L</th></tr></thead>
-        <TradeRows trades={projection.trades.trades} />
-      </table>
-    </TablePanel></div>
+    <TradeAnalysis trades={projection.trades.trades} analysis={projection.analysis}/>
+    </div>
   </>;
 }
 
@@ -113,26 +108,4 @@ function TickerResults({ tickers }: { tickers: readonly TickerSummary[] }) {
       </tbody>
     </table>
   </TablePanel>;
-}
-
-const batch = 100;
-function TradeRows({ trades }: { trades: readonly HistoryTrade[] }) {
-  const [limit, setLimit] = useState(batch);
-  return useMemo(() => (
-    <tbody>{trades.slice(0, limit).map(trade => <tr key={trade.id}>
-      <td><Timestamp value={trade.openedAt} /></td>
-      <td>{trade.lastSoldAt ? <Timestamp value={trade.lastSoldAt} /> : '—'}</td>
-      <td><strong>{trade.symbol}</strong><small class="cell-detail">{trade.side ?? 'long'}</small></td>
-      <td><span class="status-badge">{trade.closedAt ? 'Closed' : trade.soldQty > 0 ? 'Partially closed' : 'Open'}</span></td>
-      <td class="numeric">{shares(trade.qty)}<small class="cell-detail">{shares(trade.soldQty)} closed · {shares(trade.openQty)} open</small></td>
-      <td class="numeric">{money(trade.entryPrice)}</td>
-      <td class="numeric">{money(trade.exitPrice)}</td>
-      <td class="numeric"><Pnl value={trade.soldQty > 0 ? trade.realizedPl : null} /></td>
-    </tr>)}{!trades.length && <EmptyRow columns={8}>No trades in the imported history.</EmptyRow>}
-      {trades.length > limit && <tr><td colSpan={8}><div class="more-trades">
-        <button onClick={() => setLimit(limit + batch)}>Show more trades</button>
-        <small>{number(limit)} of {number(trades.length)} trades</small>
-      </div></td></tr>}
-    </tbody>
-  ), [trades, limit]);
 }
