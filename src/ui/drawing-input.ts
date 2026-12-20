@@ -58,12 +58,23 @@ export function attachDrawingInput({element, chart, main, layer, state, bars, ti
     const data=bars(), ts=times(), price=main.coordinateToPrice(y), position=logical(x);
     if(!data.length||!ts.length||price===null||price<=0||!Number.isFinite(position))return;
     const tool=activeTool(),{magnet}=state();
-    const time=timeAtIndex(freehand(tool)&&!magnet?position:Math.round(position),ts,interval());
-    if(!magnet||time>data.at(-1)!.time)return {time,price};
+    const step=interval();
+    const time=timeAtIndex(freehand(tool)&&!magnet?position:Math.round(position),ts,step);
+    if(freehand(tool)&&!magnet)return {time,price};
+    const point={time,price,interval:step};
+    if(time>data.at(-1)!.time||time<data[0].time)return point;
     const lo=candleIndex(data,time);
     const bar=lo&&time-data[lo-1].time<data[lo].time-time?data[lo-1]:data[lo];
-    const value=[bar.open,bar.high,bar.low,bar.close].sort((a,b)=>Math.abs(a-price)-Math.abs(b-price))[0];
-    return {time:bar.time,price:value};
+    if(!magnet){
+      // A click near a wick can follow its hour without changing the chosen price.
+      if(time!==bar.time)return point;
+      const snap=Math.abs(bar.high-price)<Math.abs(bar.low-price)?'high':'low';
+      const py=main.priceToCoordinate(bar[snap]);
+      return py!==null&&Math.abs(py-y)<=6?{...point,snap}:point;
+    }
+    const fields=['high','low','open','close'] as const;
+    const snap=fields.reduce((best,key)=>Math.abs(bar[key]-price)<Math.abs(bar[best]-price)?key:best);
+    return {time:bar.time,price:bar[snap],interval:step,snap};
   };
 
   let points:ChartPoint[]=[];
@@ -84,7 +95,7 @@ export function attachDrawingInput({element, chart, main, layer, state, bars, ti
     if(positionTool(tool)&&points.length===2){
       const [a,b]=points,ts=times(),step=interval();
       const end=a.time===b.time?timeAtIndex(indexAtTime(a.time,ts,step)+18,ts,step):b.time;
-      points=positionPoints(a.time,end,positionLevels(tool,points));
+      points=positionPoints(a,{...b,time:end},positionLevels(tool,points));
     }
     return {id:'preview',symbol:state().config.symbol,tool,points,color:defaultDrawingColor(tool)};
   };
@@ -212,14 +223,19 @@ export function attachDrawingInput({element, chart, main, layer, state, bars, ti
     if(drag){
       const {origin,drawing,point:index}=drag,ts=times(),step=interval();
       const shift=indexAtTime(point.time,ts,step)-indexAtTime(origin.time,ts,step);
+      const displayed=layer.displayed(drawing);
       const shiftTime=(time:number)=>timeAtIndex(indexAtTime(time,ts,step)+shift,ts,step);
-      const next=drag.handle?dragPosition(drawing.tool,drawing.points,drag.handle,point.price-origin.price,shiftTime):
+      const next=drag.handle?dragPosition(drawing.tool,displayed.points,drag.handle,point.price-origin.price,shiftTime)?.map((p,i)=>{
+        const original=drawing.points[i]??drawing.points[1];
+        return p.time===(displayed.points[i]??displayed.points[1]).time?{...original,price:p.price}:{...p,interval:step};
+      }):
         drawing.points.map((p,i)=>{
           if(index>=0)return i===index?point:p;
           // A pattern's first two anchors select the source, only the copy travels.
           const pattern=drawing.tool==='Bars pattern';
           if(pattern&&i<2)return p;
-          return {price:translatePrice(p.price,origin.price,point.price,pattern&&state().config.scale==='log'),time:shiftTime(p.time)};
+          const price=translatePrice(p.price,origin.price,point.price,pattern&&state().config.scale==='log');
+          return shift===0?{...p,price}:{price,time:shiftTime(displayed.points[i].time),interval:step};
         });
       if(!next||next.some(p=>p.price<=0))return;
       layer.preview(drag.preview={...drawing,points:next});consume(event);

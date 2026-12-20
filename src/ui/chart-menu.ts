@@ -1,7 +1,7 @@
 import { PriceScaleMode, type IChartApi, type ISeriesApi, type SeriesType } from 'lightweight-charts';
 import { chartPrecision } from '../core/chart-symbol';
 import { defaultDrawingColor } from '../charting/drawing-colors';
-import type { ChartConfig, ChartPoint, Drawing } from '../charting/workspace';
+import { INTERVALS, type ChartConfig, type ChartPoint, type Drawing } from '../charting/workspace';
 import type { MenuItem, MenuSpec } from './popup-menu';
 
 export const priceModes = {
@@ -75,7 +75,8 @@ export function chartMenu(host: HTMLElement, clientX: number, clientY: number, o
   if (pane === 0 && price !== null && Number.isFinite(price) && price > 0 && lastTime !== undefined) {
     const value = price.toFixed(chartPrecision(config.symbol, price, price < 1 ? 4 : 2));
     const time = ts.coordinateToTime(x);
-    const point: ChartPoint = {time:typeof time === 'number' ? time : lastTime, price};
+    const point: ChartPoint = {time:typeof time === 'number' ? time : lastTime, price,
+      interval:INTERVALS.find(t=>t.value===config.timeframe)!.seconds};
     const draw = (tool: Drawing['tool']) => change({drawings:[...config.drawings,
       {id:crypto.randomUUID(),symbol:config.symbol,points:[point],color:defaultDrawingColor(tool),tool}]});
     priceItems.push(

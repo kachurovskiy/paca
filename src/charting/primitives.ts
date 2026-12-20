@@ -5,6 +5,7 @@ import type { Candle, IndicatorFill } from './types';
 import type { PositionHandle } from './position-drawing';
 import { drawObject, type DrawingHit } from './draw-object';
 import { candleIndex, indexAtTime } from './view-range';
+import { drawingAtInterval } from './drawing-time';
 import { freehand } from './tools';
 import type { Drawing } from './workspace';
 
@@ -48,6 +49,15 @@ export class DrawingLayer implements ISeriesPrimitive {
   private draft?: Drawing;
   private times: number[] = [];
   private interval = 60;
+  private projected = new WeakMap<Drawing, Drawing>();
+  displayed(drawing: Drawing): Drawing {
+    let value = this.projected.get(drawing);
+    if (!value) {
+      value = drawingAtInterval(drawing,this.bars,this.interval);
+      this.projected.set(drawing,value);
+    }
+    return value;
+  }
   preview(value?: Drawing) { this.draft=value; this.api?.requestUpdate(); }
   private hits: DrawingHit[] = [];
   private positionHits: Array<(x: number, y: number) => PositionHandle | undefined> = [];
@@ -78,6 +88,7 @@ export class DrawingLayer implements ISeriesPrimitive {
   detached() { this.api=undefined; }
   paneViews() { return this.views; }
   update(drawings: Drawing[], bars: Candle[], times: number[], interval: number) {
+    if (bars!==this.bars || interval!==this.interval) this.projected = new WeakMap();
     this.drawings=drawings; this.bars=bars; this.times=times; this.interval=interval;
     this.api?.requestUpdate();
   }
@@ -92,15 +103,17 @@ export class DrawingLayer implements ISeriesPrimitive {
       const logarithmic=api.series.priceScale().options().mode===PriceScaleMode.Logarithmic;
       const space={...mediaSize,logarithmic,bars:this.bars,times:this.times,interval:this.interval,priceY,timeX,index};
       const render=this.draft?[...this.drawings.filter(d=>d.id!==this.draft!.id),this.draft]:this.drawings;
-      for(const d of render){
+      for(const original of render){
+        const d=this.displayed(original);
         const points=d.points.flatMap(point=>{
           const x=timeX(point.time)??ts.logicalToCoordinate(indexAtTime(point.time,this.times,this.interval) as Logical),y=priceY(point.price);
           return x===null||y===null?[]:[{x,y}];
         });
         if(points.length!==d.points.length)continue;
         const hit=drawObject(ctx,d,points,space);
-        if(d!==this.draft){
-          this.hits.push(hit);
+        if(original!==this.draft){
+          // The hit path uses displayed anchors, while selection and undo use the saved object.
+          this.hits.push({...hit,drawing:original});
           if('positionHit' in hit)this.positionHits.push(hit.positionHit);
         }
       }

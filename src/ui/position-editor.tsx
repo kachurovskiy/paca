@@ -40,7 +40,7 @@ export function PositionEditor({drawing, above, save, remove, close}: Props) {
       e.preventDefault();
       if (!canApply) return;
       const [start, end] = drawing.points;
-      save({...drawing, color, points: positionPoints(start.time, end.time, levels)});
+      save({...drawing, color, points: positionPoints(start, end, levels)});
       e.currentTarget.querySelector<HTMLButtonElement>('button[type="submit"]')?.focus();
     }}>
     <div class="position-heading">

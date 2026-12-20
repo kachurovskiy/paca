@@ -1,0 +1,99 @@
+import { lowerBound } from '../core/bar-history';
+import { isCryptoPair } from '../core/chart-symbol';
+import { calendarTimeToUtc, tradingDate } from '../core/exchange-session';
+import { isObservation } from '../core/reference';
+import { freehand, positionTool } from './tools';
+import type { Candle, ChartPoint } from './types';
+import type { Drawing } from './workspace';
+
+const day = 86400;
+const at = (bars: Candle[], time: number) => lowerBound(bars,time,b=>b.time);
+const dateOf = (time:number) => new Date(time*1000).toISOString().slice(0,10);
+
+function period(date: string, interval: number) {
+  const start = Date.parse(date)/1000;
+  if (interval === day) return [start,start+day];
+  const d = new Date(start*1000);
+  if (interval === 7*day) {
+    const monday = start - ((d.getUTCDay()+6)%7)*day;
+    return [monday,monday+7*day];
+  }
+  return [Date.UTC(d.getUTCFullYear(),d.getUTCMonth(),1)/1000,
+    Date.UTC(d.getUTCFullYear(),d.getUTCMonth()+1,1)/1000];
+}
+
+// Old workspaces only stored the timestamp. US daily bars start at New York midnight,
+// which can also be an exact overnight candle. New points explicitly distinguish the two.
+function legacyDaily(time: number, us: boolean) {
+  const seconds = time % day;
+  if (seconds === 0) return true;
+  return us && (seconds === 4*3600 || seconds === 5*3600)
+    && calendarTimeToUtc(dateOf(time),'00:00') === time*1000;
+}
+
+// Visit one regular session at a time for weekly/monthly stock anchors. Do the
+// time zone conversion per day, never per minute on a long intraday chart.
+function finerTime(point: ChartPoint, bars: Candle[], interval: number, start: number, end: number,
+  regular: boolean, matchPrice: boolean) {
+  const field = matchPrice ? point.snap : undefined;
+  const extremes = matchPrice && (field==='high' || field==='low' || !point.interval);
+  let first: Candle | undefined, last: Candle | undefined, high: Candle | undefined, low: Candle | undefined;
+  const step = regular ? day : end-start;
+  for (let date=start; date<end; date+=step) {
+    if (date+step<=bars[0].time || date>bars.at(-1)!.time) continue;
+    const open = regular ? calendarTimeToUtc(dateOf(date),'09:30')/1000 : date;
+    // Include a bucket starting before 09:30 if it contains the opening trade.
+    const from = at(bars,regular ? open-interval+1 : open);
+    const to = at(bars,regular ? open+6.5*3600 : end);
+    if (from>=to) continue;
+    first ??= bars[from];
+    last = bars[to-1];
+    if (!extremes && field!=='close') return first.time;
+    if (extremes) for (let i=from;i<to;i++) {
+      const bar = bars[i];
+      if (!high || bar.high>high.high) high=bar;
+      if (!low || bar.low<low.low) low=bar;
+      // The hourly bucket covering the open can also include premarket prices.
+      if ((field==='high' && bar.high===point.price) || (field==='low' && bar.low===point.price)) return bar.time;
+    }
+  }
+  if (field==='close' && last) return last.time;
+  if (high && (field==='high' || (!field && point.price>=high.high))) return high.time;
+  if (low && (field==='low' || (!field && point.price<=low.low))) return low.time;
+  return first?.time ?? point.time;
+}
+
+function anchorTime(point: ChartPoint, bars: Candle[], interval: number, us: boolean, matchPrice: boolean) {
+  const {time} = point;
+  if (point.interval === interval || !Number.isFinite(new Date(time*1000).getTime())) return time;
+  const source = point.interval ?? (legacyDaily(time,us) ? day : 0);
+  if (interval < day && source < day) {
+    if (source>interval) return finerTime(point,bars,interval,time,time+source,false,matchPrice);
+    // A finer timestamp belongs to the enclosing bar, never across a session gap.
+    const i = at(bars,time);
+    if (bars[i]?.time === time || !i || time-bars[i-1].time >= interval) return time;
+    return bars[i-1].time;
+  }
+  const date = us && source<day ? tradingDate(time*1000) : dateOf(time);
+  const [start,end] = period(date,Math.max(source,interval));
+  if (interval>=source) {
+    const bar = bars[at(bars,start)];
+    return bar && bar.time<end ? bar.time : time;
+  }
+  return finerTime(point,bars,interval,start,end,us && interval<day,matchPrice);
+}
+
+/** Project onto loaded candles only for painting and gestures. Never rewrite saved points on zoom or interval changes. */
+export function drawingAtInterval(drawing: Drawing, bars: Candle[], interval: number): Drawing {
+  if (!bars.length || freehand(drawing.tool)) return drawing;
+  const us = !isCryptoPair(drawing.symbol) && !isObservation(drawing.symbol);
+  const matchPrice = !positionTool(drawing.tool) && drawing.tool!=='Vertical' && drawing.tool!=='Bars pattern';
+  let changed = false;
+  const points = drawing.points.map(point=>{
+    const time = anchorTime(point,bars,interval,us,matchPrice);
+    if (time === point.time) return point;
+    changed = true;
+    return {...point,time};
+  });
+  return changed ? {...drawing,points} : drawing;
+}

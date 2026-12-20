@@ -18,8 +18,10 @@ export function positionLevels(tool: DrawingTool, points: readonly ChartPoint[])
   return {entry, target: entry + offset, stop: entry - offset};
 }
 
-export function positionPoints(start: number, end: number, {entry, target, stop}: PositionLevels): ChartPoint[] {
-  return [{time: start, price: entry}, {time: end, price: target}, {time: end, price: stop}];
+export function positionPoints(start: number | ChartPoint, end: number | ChartPoint, {entry, target, stop}: PositionLevels): ChartPoint[] {
+  const a = typeof start === 'number' ? {time: start} : start;
+  const b = typeof end === 'number' ? {time: end} : end;
+  return [{...a, price: entry}, {...b, price: target}, {...b, price: stop}];
 }
 
 export function positionPrice(price: number) {
