@@ -85,19 +85,21 @@ describe('AlpacaStream', () => {
     expect(handlers.onStatus).toHaveBeenLastCalledWith('ready', expect.any(String));
   });
 
-  it('keeps Bitcoin trades independent of stock symbols, tapes and conditions', async () => {
+  it('keeps crypto trades independent of stock symbols, tapes and conditions', async () => {
     await expect(make().connect(['BTC/USD'])).rejects.toThrow('valid US stock');
     const crypto = new AlpacaStream(credentials, handlers, 'crypto');
     streams.push(crypto);
     await expect(crypto.connect(['BTC'])).rejects.toThrow('BTC/USD');
-    const pending = crypto.connect(['BTC/USD']);
+    const pending = crypto.connect(['BTC/USD','ETH/USD']);
     const socket = latestSocket();
     expect(socket.url).toBe('wss://stream.data.alpaca.markets/v1beta3/crypto/us');
     authenticate(socket);
-    socket.receive(acknowledgment(['BTC/USD']));
+    socket.receive(acknowledgment(['BTC/USD','ETH/USD']));
     await pending;
     socket.receive([{T:'t', S:'BTC/USD', p:60000, t:timestamp, s:.001, tks:'B'}]);
     expect(handlers.onTrade).toHaveBeenCalledWith({symbol:'BTC/USD',price:60000,timestamp});
+    socket.receive([{T:'t', S:'ETH/USD', p:2500, t:timestamp, s:.5}]);
+    expect(handlers.onTrade).toHaveBeenCalledWith({symbol:'ETH/USD',price:2500,timestamp});
     crypto.disconnect();
     expect(socket.readyState).toBe(MockSocket.CLOSED);
     await ready(crypto, ['BTC/USD']);

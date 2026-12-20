@@ -22,27 +22,28 @@ describe('AlpacaApi', () => {
   });
   afterEach(() => { vi.unstubAllGlobals(); vi.useRealTimers(); });
 
-  it('routes spot BTC snapshots and paginated weekend candles independently of the BTC ETF and overnight feed', async () => {
+  it('routes multiple spot snapshots and paginated weekend candles independently of the BTC ETF and overnight feed', async () => {
     const api = new AlpacaApi(credentials);
     const t='2026-09-20T01:00:00Z', bar={t,o:60000,c:60025,h:60100,l:59900,v:.12};
     fetchMock.mockResolvedValueOnce(response({BTC:{latestTrade:{t,p:21}}}))
-      .mockResolvedValueOnce(response({snapshots:{'BTC/USD':{latestTrade:{t,p:60025},prevDailyBar:{c:60000}}}}))
+      .mockResolvedValueOnce(response({snapshots:{'BTC/USD':{latestTrade:{t,p:60025},prevDailyBar:{c:60000}},'ETH/BTC':{latestTrade:{t,p:.035}}}}))
       .mockResolvedValueOnce(response({bars:{'BTC/USD':[bar]},next_page_token:'next'}))
       .mockResolvedValueOnce(response({bars:{'BTC/USD':[{...bar,t:'2026-09-19T23:00:00Z'}]}}));
-    const quotes=await api.getSnapshots(['BTC','BTCUSD','BTC/USD']);
+    const quotes=await api.getSnapshots(['BTC','BTCUSD','BTC/USD','ethbtc','ETH/BTC']);
     expect(quotes.BTC.price).toBe(21);
     expect(quotes['BTC/USD']).toMatchObject({price:60025,change:25});
+    expect(quotes['ETH/BTC'].price).toBe(.035);
     const candles=await api.getBars('BTCUSD','1Hour',{includeOvernight:true,limit:2});
     expect(candles.map(b=>b.t)).toEqual(['2026-09-19T23:00:00Z',t]);
     const urls=fetchMock.mock.calls.map(([url])=>new URL(String(url)));
     expect(urls[0].searchParams.get('symbols')).toBe('BTC');
     expect(urls.slice(1).map(url=>url.pathname)).toEqual(['snapshots','bars','bars'].map(path=>'/v1beta3/crypto/us/'+path));
     expect(urls[3].searchParams.get('page_token')).toBe('next');
+    expect(urls.slice(1).map(url=>url.searchParams.get('symbols'))).toEqual(['BTC/USD,ETH/BTC','BTC/USD','BTC/USD']);
     for(const {searchParams} of urls.slice(1)){
-      expect(searchParams.get('symbols')).toBe('BTC/USD');
       expect(searchParams.has('feed') || searchParams.has('adjustment')).toBe(false);
     }
-    await expect(api.getBars('BAD/USD','1Hour')).rejects.toThrow('valid US stock');
+    await expect(api.getBars('BAD//USD','1Hour')).rejects.toThrow('valid US stock');
   });
 
   it('requests bounded exchange dates and rejects malformed calendars', async () => {

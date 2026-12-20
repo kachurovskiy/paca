@@ -24,20 +24,20 @@ const now = Date.parse('2026-09-17T14:30:00Z');
 const snapshot = (symbol: string): Quote => ({symbol, price:100, previousClose:80, change:20, changePercent:25,
   bid:99, ask:101, volume:500, high:106, low:98, timestamp:new Date(now - 1000).toISOString()});
 
-it('keeps Bitcoin subscriptions, snapshots and reconnects out of stock execution quotes', async () => {
-  const spot = 'BTC/USD', stop = vi.fn();
+it('keeps crypto subscriptions, snapshots and reconnects out of stock execution quotes', async () => {
+  const spot = 'BTC/USD', stop = vi.fn(), update = vi.fn();
   const stocks: Partial<StreamHandlers> = {};
   let crypto!: Pick<StreamHandlers,'onTrade'|'onStatus'>;
   const stream: MarketStream = {
     addListener(listener) { Object.assign(stocks,listener); return () => {}; },
     setOwnerSubscriptions:vi.fn(), removeOwner:vi.fn(),
-    watchBitcoin(listener) { crypto=listener; return stop; },
+    watchCrypto(pairs,listener) { expect(pairs).toEqual([spot, 'ETH/USD']); crypto=listener; return {stop, update}; },
   };
-  const getSnapshots=vi.fn(async ([symbol]:string[])=>({[symbol]:snapshot(symbol)}));
+  const getSnapshots=vi.fn(async (symbols:string[])=>Object.fromEntries(symbols.map(symbol=>[symbol,snapshot(symbol)])));
   const market=new Market({getSnapshots,getBars:vi.fn(),getTradingDates:vi.fn(),getPortfolioHistory:vi.fn()},
     stream,()=>{},()=>now);
   try {
-    market.watch(['BTC','BTCUSD',spot]);
+    market.watch(['BTC','BTCUSD',spot,'ETHUSD','ETH/USD']);
     expect(stream.setOwnerSubscriptions).toHaveBeenCalledWith('market',{trades:['BTC'],quotes:['BTC']});
     stocks.onStatus!('ready','');
     crypto.onStatus('error','unavailable');
@@ -50,9 +50,18 @@ it('keeps Bitcoin subscriptions, snapshots and reconnects out of stock execution
     await vi.waitFor(()=>expect(market.model.quotes[spot]?.price).toBe(60000));
     expect(market.model.quotes.BTC.price).toBe(100);
     expect(market.quote(spot)).toBeNull();
+    expect(market.model.quotes['ETH/USD'].price).toBe(100);
+    market.watch(['BTC','ETHUSD','DOGE/USD']);
+    expect(update).toHaveBeenCalledWith(['ETH/USD','DOGE/USD']);
+    expect(stop).not.toHaveBeenCalled();
+    crypto.onTrade({symbol:spot,price:63000,timestamp:new Date(now+1).toISOString()});
+    crypto.onTrade({symbol:'DOGE/USD',price:.12345,timestamp:new Date(now+1).toISOString()});
+    await vi.waitFor(()=>expect(market.model.quotes['DOGE/USD']?.price).toBe(.12345));
+    expect(market.quote('DOGE/USD')).toBeNull();
+    expect(market.model.quotes[spot]).toBeUndefined();
     market.watch(['BTC']);
     expect(stop).toHaveBeenCalledOnce();
-    await vi.waitFor(()=>expect(market.model.quotes[spot]).toBeUndefined());
+    await vi.waitFor(()=>expect(market.model.quotes['DOGE/USD']).toBeUndefined());
   } finally {market.dispose();}
 });
 

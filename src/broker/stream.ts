@@ -1,5 +1,5 @@
 import { isTimestamp } from '../core/time';
-import { BITCOIN, type ChartFeed } from '../core/chart-symbol';
+import { isCryptoPair, type ChartFeed } from '../core/chart-symbol';
 import { validSymbol } from '../core/stock';
 import type { OwnerSubscriptions, StatusCapability, StockFeed, StreamChannel, StreamHandlers, StreamStatus } from '../core/stream';
 import type { Credentials } from '../core/types';
@@ -22,7 +22,7 @@ function sameSubscriptions(a: Subscription, b: Subscription): boolean {
 function symbols(values: string[], feed: ChartFeed): Set<string> {
   const result = new Set(values.map(value => value.trim().toUpperCase()));
   if (feed === 'crypto') {
-    if (result.size !== 1 || !result.has(BITCOIN)) throw new Error('Choose BTC/USD for the crypto stream.');
+    if (!result.size || [...result].some(value => !isCryptoPair(value))) throw new Error('Choose a pair such as BTC/USD for the crypto stream.');
   } else if (!result.size || [...result].some(value => !validSymbol(value))) throw new Error('Choose at least one valid US stock or ETF symbol for the stream.');
   return result;
 }
@@ -64,7 +64,7 @@ export class AlpacaStream {
     return `wss://stream.data.alpaca.markets/${this.overnight ? 'v1beta1' : 'v2'}/${this.feed}`;
   }
   private accepts(value: unknown): value is string {
-    return this.feed === 'crypto' ? value === BITCOIN : validSymbol(value);
+    return this.feed === 'crypto' ? isCryptoPair(value) : validSymbol(value);
   }
 
   /** Session transitions retain consumers but require a fresh authenticated subscription on the new feed. */

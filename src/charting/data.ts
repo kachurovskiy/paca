@@ -1,4 +1,4 @@
-import { BITCOIN } from '../core/chart-symbol';
+import { isCryptoPair } from '../core/chart-symbol';
 import { validatedBarTime } from '../core/bar-history';
 import type { Bar, Quote, Timeframe } from '../core/types';
 import type { Candle } from './types';
@@ -53,7 +53,7 @@ export function candles(bars: Bar[]): Candle[] {
 /** Only a real trade can extend a live candle; missing historical bars remain missing. */
 export function liveCandle(bars: Candle[], quote: Quote | undefined, timeframe: Timeframe): Candle[] {
   const last=bars.at(-1), seconds=INTERVALS.find(t=>t.value===timeframe)!.seconds;
-  const continuous=quote?.symbol===BITCOIN;
+  const continuous=isCryptoPair(quote?.symbol);
   if(!last || !quote || !Number.isFinite(quote.price) || quote.price<=0 || (!continuous&&seconds>=86400)) return bars;
   const tradeTime=Date.parse(quote.timestamp)/1000;
   if(!Number.isFinite(tradeTime) || tradeTime<last.time) return bars;

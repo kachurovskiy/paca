@@ -1,6 +1,6 @@
 import { useEffect, useMemo, useState } from 'preact/hooks';
 import type { Session } from '../app/session';
-import { BITCOIN } from '../core/chart-symbol';
+import { isCryptoPair } from '../core/chart-symbol';
 import { chartLabels } from './future-date';
 import { candles } from '../charting/data';
 import { INTERVALS, type ChartConfig, type ProjectionPreferences } from '../charting/workspace';
@@ -37,7 +37,7 @@ interface State { projection?: Projection; past?: PastProjection[]; history?: Ca
 
 export function useProjection(session: Session, config: ChartConfig, bars: Candle[], ready: boolean, replaying: boolean, anchor?: number) {
   const horizon = horizonFor(config);
-  const continuous = config.symbol === BITCOIN;
+  const continuous = isCryptoPair(config.symbol);
   const adjustVolatility = config.projectionPreferences?.[config.symbol]?.adjustVolatility !== false;
   const options = useMemo(() => projectionOptions(config.timeframe, horizon ?? 'auto', adjustVolatility, continuous),
     [config.timeframe, horizon, adjustVolatility, continuous]);
@@ -192,7 +192,7 @@ export function ProjectionLegend({state, remove, anchor, intraday, picking, pick
         {panel === 'summary' && <>
           <p>The dashed line shows the median return after the {p.samples.length} closest historical patterns, each covering 20 price moves. The shaded band shows the middle half of those outcomes at each step. {comparison ? 'Only prices through the selected candle determine the forecast.' : 'Future prices can fall outside this range.'}</p>
           {intraday && !continuous && steps > n && <p>Each projected day spans a typical session on this chart. Hover anywhere in that session to see its projected close.</p>}
-          {continuous && <p>Bitcoin trades 24/7. Dates use UTC and include weekends.</p>}
+          {continuous && <p>Crypto trades 24/7. Dates use UTC and include weekends.</p>}
           {p.estimated && <p>Estimated weekdays. Exchange holidays may differ.</p>}
           <details><summary>Pattern end dates</summary>{p.samples.map(t => dateLabel.format(t*1000)).join(' · ')}</details>
         </>}

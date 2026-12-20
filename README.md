@@ -31,11 +31,13 @@ Alpaca SIP access is required for real-time daytime stock data. Overnight stock 
 
 When several bars share a pixel, Paca groups them for drawing. Zoom in to see individual bars again. Indicators, hover values and drawings still use the full history. Available depth depends on Alpaca data access and browser capacity. Streamed trades update intraday prices between history refreshes; volume comes from reported bars. Missing bars remain missing. Duplicate history requests from multiple panes are shared, and a canceled pane cannot cancel another pane's history request. See the [Alpaca bar API](https://docs.alpaca.markets/us/reference/stockbars).
 
-### Bitcoin
+### Crypto charts
 
-Enter **BTC/USD** or **BTCUSD** in symbol search, Add ticker, or Compare. Both spellings open the same spot Bitcoin chart and watchlist entry. **BTC** is the [Grayscale Bitcoin Mini Trust ETF](https://etfs.grayscale.com/btc). Use **View BTC/USD** on its chart to switch to spot Bitcoin.
+Enter a pair such as **ETH/USD**, **SOL/USD** or **BTC/USD** in symbol search, Add ticker or Compare. **ETHUSD** and **ETH/USD** open the same chart and share one watchlist entry. Paca recognizes USD, USDC, USDT and BTC as quote currencies. Available combinations and history depend on [Alpaca's crypto coverage](https://docs.alpaca.markets/us/docs/crypto-trading).
 
-Spot Bitcoin uses [Alpaca US crypto bars](https://docs.alpaca.markets/us/reference/cryptobars-1), [snapshots](https://docs.alpaca.markets/us/reference/cryptosnapshots-1), and an independent [live trade stream](https://docs.alpaca.markets/us/docs/real-time-crypto-pricing-data). The chart runs 24/7 in UTC through weekends and holidays. The stock **Ext** setting has no effect on Bitcoin. When the live stream is unavailable, Paca checks for snapshots every 15 seconds. The chart supports indicators, drawings, alerts, replay and projections. Stock order controls and hotkeys are disabled for spot Bitcoin.
+Bare symbols such as **BTC** and **ETH** still select US securities. Use **View BTC/USD** or **View ETH/USD** on those charts to switch to the spot pair. Use the slash for single-letter crypto bases to avoid collisions with equity symbols like **GBTC**.
+
+Paca uses [Alpaca US crypto bars](https://docs.alpaca.markets/us/reference/cryptobars-1), [snapshots](https://docs.alpaca.markets/us/reference/cryptosnapshots-1), and one [live trade stream](https://docs.alpaca.markets/us/docs/real-time-crypto-pricing-data) shared by watched pairs. The chart runs 24/7 in UTC through weekends and holidays. The stock **Ext** setting has no effect on crypto pairs. When the live stream is unavailable, Paca checks for snapshots every 15 seconds. The chart supports indicators, drawings, alerts, replay and projections. Stock order controls and hotkeys are disabled for crypto pairs.
 
 ### Candle cache
 
@@ -49,7 +51,7 @@ Select a chart and turn on **Projection** in the top toolbar. **Auto (max)** tri
 
 The dotted divider marks the latest real candle. Hover over the purple section for the date, projected price and range, or click the projection label for the horizon, sample dates and final estimates.
 
-- Spot Bitcoin projections use 5, 30, 91 or 183 calendar days for daily steps. Historical comparisons use the same seven-day calendar.
+- Crypto projections use 5, 30, 91 or 183 calendar days for daily steps. Historical comparisons use the same seven-day calendar.
 - On intraday stock charts, Paca projects one close per trading day. Each projected day takes the same horizontal space as a typical recent session at the selected interval, including extended hours when **Ext** is on. Paca uses the median bar count of up to 15 completed sessions or estimates session hours when history is short. For example, 126 days at 16 hourly bars per day span 2,016 hourly slots. Hover to see the slot time on the axis and that day's projection in the header.
 - Opening an intraday projection fits a comparable span of loaded history beside it. Closing it restores the prior zoom and margin if you left the view unchanged.
 - Paca loads daily history for that ticker on demand and uses the latest displayed close for the partial day. Daily charts use their own candles. Daily stock projections span 5, 21, 63 or 126 trading sessions. Dates use the [Alpaca trading calendar](https://docs.alpaca.markets/us/reference/legacycalendar) when available. Estimated dates skip weekends and may include holidays.

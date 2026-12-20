@@ -55,7 +55,7 @@ for(const standalone of [false,true]) test(`${standalone?'standalone':'developme
   const pane=page.locator('.chart-pane.active');
   await expect(pane.locator('.chart-source')).toHaveText('CRYPTO');
   await expect(pane.locator('.bar-count')).toHaveText('72 bars');
-  await expect(page.getByRole('region',{name:'Bitcoin market data'})).toContainText('Live');
+  await expect(page.getByRole('region',{name:'Crypto market data'})).toContainText('Live');
   await expect(page.getByRole('region',{name:'Quick trade'})).toHaveCount(0);
   await page.keyboard.press('Alt+l');
   spot!.send(JSON.stringify([{T:'t',S:pair,p:61450.5,t:new Date(broker.now+1000).toISOString(),s:.01}]));

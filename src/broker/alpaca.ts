@@ -1,5 +1,5 @@
 import { isTimestamp } from '../core/time';
-import { BITCOIN, chartSymbol, type ChartFeed } from '../core/chart-symbol';
+import { isCryptoPair, chartSymbol, type ChartFeed } from '../core/chart-symbol';
 import { dailyChange, validSymbol } from '../core/stock';
 import { CHART_LOOKBACK, CHART_PAGE_BARS, orderedBars, validatedBarTime } from '../core/bar-history';
 import { isOvernightTime } from '../core/trading-session';
@@ -234,16 +234,18 @@ export class AlpacaApi {
   async getSnapshots(symbols: string[]): Promise<Record<string, Quote>> {
     const tickers = [...new Set(symbols.map(chartSymbol))];
     if (!tickers.length) return {};
-    const stocks = tickers.filter(s => s !== BITCOIN).map(symbol);
+    const stocks = tickers.filter(s => !isCryptoPair(s)).map(symbol);
     let snapshots: JsonObject = {};
     if (stocks.length) {
       const feed = isOvernightTime() ? 'boats' : 'sip';
       const query = new URLSearchParams({symbols:stocks.join(','), feed});
       snapshots = object(await this.request(`/v2/stocks/snapshots?${query}`, {data:true}));
     }
-    if (tickers.includes(BITCOIN)) {
-      const data = object(await this.request(`${CRYPTO}/snapshots?${new URLSearchParams({symbols:BITCOIN})}`, {data:true}));
-      snapshots[BITCOIN] = object(data.snapshots)[BITCOIN];
+    const pairs = tickers.filter(isCryptoPair);
+    if (pairs.length) {
+      const data = object(await this.request(`${CRYPTO}/snapshots?${new URLSearchParams({symbols:pairs.join(',')})}`, {data:true}));
+      const crypto = object(data.snapshots);
+      for (const pair of pairs) snapshots[pair] = crypto[pair];
     }
     const result: Record<string, Quote> = {};
     for (const ticker of tickers) {
@@ -274,7 +276,8 @@ export class AlpacaApi {
   async getBars(ticker: string, timeframe: Timeframe, options: { extendedHistory?: boolean; includeOvernight?: boolean; signal?: AbortSignal; start?: string; end?: string; limit?: number } = {}): Promise<Bar[]> {
     const lookback = options.extendedHistory ? CHART_LOOKBACK : BAR_LOOKBACK;
     if (!(timeframe in lookback)) throw new Error('Choose a supported chart interval.');
-    const normalized = chartSymbol(ticker) === BITCOIN ? BITCOIN : symbol(ticker), now = Date.now();
+    const value = chartSymbol(ticker);
+    const normalized = isCryptoPair(value) ? value : symbol(ticker), now = Date.now();
     if (options.start !== undefined && !Number.isFinite(Date.parse(options.start))) throw new Error('Choose a valid chart history start.');
     if (options.end !== undefined && !Number.isFinite(Date.parse(options.end))) throw new Error('Choose a valid chart history end.');
     if (options.limit !== undefined && (!Number.isSafeInteger(options.limit) || options.limit < 1)) throw new Error('Choose a valid chart history limit.');
@@ -282,7 +285,7 @@ export class AlpacaApi {
     const start = new Date(options.extendedHistory && options.start ? Date.parse(options.start) : Math.max(floor, options.start ? Date.parse(options.start) : 0)).toISOString();
     const maxBars = options.limit ?? (options.extendedHistory ? CHART_PAGE_BARS : MAX_BARS);
     const history = (feed: ChartFeed, end = options.end) => this.getBarsForFeed(normalized, timeframe, start, feed, maxBars, end, options.signal);
-    if (normalized === BITCOIN) return orderedBars(await history('crypto'), maxBars);
+    if (isCryptoPair(normalized)) return orderedBars(await history('crypto'), maxBars);
     const histories = [history('sip')];
     if ((isOvernightTime(now) || options.includeOvernight) && (timeframe.endsWith('Min') || timeframe.endsWith('Hour'))) {
       histories.push(history('boats', new Date(Math.min(now, options.end ? Date.parse(options.end) : now)).toISOString()));
