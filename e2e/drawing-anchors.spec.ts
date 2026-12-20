@@ -1,11 +1,11 @@
-import { test, expect } from '@playwright/test';
+import { test, expect, type Page } from '@playwright/test';
 import { BrokerFixture } from './support/broker';
 
-for(const standalone of [false,true]) test(`${standalone?'standalone':'development'} daily trend line handles follow their hourly wicks through session and interval changes`, async ({page})=>{
+async function setup(page:Page, standalone:boolean, lastDay:number) {
   const broker = new BrokerFixture();
-  broker.now = Date.parse('2026-09-18T19:31:00Z');
+  broker.now = Date.UTC(2026,8,lastDay,19,31);
   await broker.install(page,standalone);
-  const days = [8,9,10,11,14,15,16,17,18];
+  const days = [8,9,10,11,14,15,16,17,18].filter(day=>day<=lastDay);
   await page.route('**/v2/stocks/SPY/bars?*', route=>{
     const params = new URL(route.request().url()).searchParams;
     const daily = params.get('timeframe')==='1Day';
@@ -18,13 +18,12 @@ for(const standalone of [false,true]) test(`${standalone?'standalone':'developme
   await broker.connected(page);
   await page.getByRole('button',{name:'1 chart',exact:true}).click();
   const pane=page.locator('.chart-pane.active'), canvas=pane.locator('.chart-canvas');
+  const painted=()=>page.evaluate(()=>new Promise<void>(done=>requestAnimationFrame(()=>requestAnimationFrame(()=>done()))));
   const fit=async(count:number)=>{
     await expect(pane.locator('.bar-count')).toHaveText(count+' bars');
     await pane.getByLabel('Fit loaded history for SPY').click();
-    await page.evaluate(()=>new Promise<void>(done=>requestAnimationFrame(()=>requestAnimationFrame(()=>done()))));
+    await painted();
   };
-  await page.getByRole('button',{name:'1D',exact:true}).click();
-  await fit(days.length);
   const handles=await page.evaluateHandle(()=>{
     const points:{x:number;y:number}[]=[];
     const original=CanvasRenderingContext2D.prototype.arc;
@@ -36,6 +35,56 @@ for(const standalone of [false,true]) test(`${standalone?'standalone':'developme
     };
     return points;
   });
+  return {broker,days,pane,canvas,fit,handles,painted};
+}
+
+for(const standalone of [false,true]) test(`${standalone?'standalone':'development'} a future 1h Ext trend line endpoint stays in future space on 1D`, async ({page})=>{
+  const {broker,days,canvas,fit,handles,painted}=await setup(page,standalone,17);
+  const hourly=page.getByRole('button',{name:'1h',exact:true});
+  await hourly.click();
+  await expect(page.getByLabel('Ext',{exact:true})).toBeChecked();
+  await fit(days.length*8);
+  const box=(await canvas.boundingBox())!;
+  const x=(fraction:number)=>box.x+box.width*fraction, y=(fraction:number)=>box.y+box.height*fraction;
+  const pan=async()=>{
+    await page.mouse.move(x(.65),y(.5));
+    await page.mouse.down();
+    await page.mouse.move(x(.35),y(.5),{steps:12});
+    await page.mouse.up();
+    await painted();
+  };
+  await pan();
+  const tool=page.getByLabel('Drawing tool',{exact:true}), date=canvas.locator('.chart-future-date');
+  await tool.selectOption('Trend line');
+  await page.mouse.click(x(.32),y(.6));
+  await page.mouse.move(x(.82),y(.3));
+  await expect(date).toHaveText(/^Est\. Sep 18, 2026, 0?[1-9]:00 AM$/);
+  const original=await date.innerText();
+  await page.mouse.click(x(.82),y(.3));
+  await expect(tool).toHaveValue('Cursor');
+  const hoverEnd=async()=>{
+    await expect.poll(()=>handles.evaluate(p=>p.length)).toBe(2);
+    const [left,right]=await handles.evaluate(p=>p.slice());
+    expect(right.x).toBeGreaterThan(left.x);
+    await page.mouse.move(box.x+right.x,y(.45));
+    await expect(date).toBeVisible();
+  };
+  await page.getByRole('button',{name:'1D',exact:true}).click();
+  await fit(days.length);
+  await hoverEnd();
+  await expect(date).toHaveText('Est. Sep 18, 2026');
+  await hourly.click();
+  await fit(days.length*8);
+  await pan();
+  await hoverEnd();
+  await expect(date).toHaveText(original);
+  expect(broker.errors).toEqual([]);
+});
+
+for(const standalone of [false,true]) test(`${standalone?'standalone':'development'} daily trend line handles follow their hourly wicks through session and interval changes`, async ({page})=>{
+  const {broker,days,pane,canvas,fit,handles}=await setup(page,standalone,18);
+  await page.getByRole('button',{name:'1D',exact:true}).click();
+  await fit(days.length);
   await page.getByRole('button',{name:'Magnet',exact:true}).click();
   await page.getByLabel('Drawing tool',{exact:true}).selectOption('Trend line');
   const box=(await canvas.boundingBox())!;

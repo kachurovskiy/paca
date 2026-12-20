@@ -100,13 +100,25 @@ export class DrawingLayer implements ISeriesPrimitive {
     target.useMediaCoordinateSpace(({ context: ctx, mediaSize }) => {
       const priceY=(price:number)=>api.series.priceToCoordinate(price);
       const timeX=(time:number)=>ts.timeToCoordinate(time as UTCTimestamp);
+      const pointX=(time:number)=>{
+        const exact=timeX(time);
+        if(exact!==null)return exact;
+        // A future hourly anchor can fall between daily slots. Lightweight Charts
+        // returns x=0 for fractional logical indices, so interpolate in pixels.
+        const index=indexAtTime(time,this.times,this.interval);
+        if(!Number.isFinite(index))return null;
+        const left=Math.floor(index), x=ts.logicalToCoordinate(left as Logical);
+        if(x===null||left===index)return x;
+        const next=ts.logicalToCoordinate((left+1) as Logical);
+        return next===null?null:x+(next-x)*(index-left);
+      };
       const logarithmic=api.series.priceScale().options().mode===PriceScaleMode.Logarithmic;
       const space={...mediaSize,logarithmic,bars:this.bars,times:this.times,interval:this.interval,priceY,timeX,index};
       const render=this.draft?[...this.drawings.filter(d=>d.id!==this.draft!.id),this.draft]:this.drawings;
       for(const original of render){
         const d=this.displayed(original);
         const points=d.points.flatMap(point=>{
-          const x=timeX(point.time)??ts.logicalToCoordinate(indexAtTime(point.time,this.times,this.interval) as Logical),y=priceY(point.price);
+          const x=pointX(point.time),y=priceY(point.price);
           return x===null||y===null?[]:[{x,y}];
         });
         if(points.length!==d.points.length)continue;
