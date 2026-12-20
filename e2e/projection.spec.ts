@@ -55,7 +55,7 @@ async function chartWithHistory(page: Page, standalone = false, intradayCount = 
   return {broker, chart, toggle, horizon, legend, ink, dates, requests:()=>({daily,calendars})};
 }
 
-test('automatic projection plots six-month starts, compares outcomes and opens the selected forecast', async ({page},info) => {
+test('automatic projection hides past paths by default and plots six-month starts on request', async ({page},info) => {
   const {broker, chart, toggle, horizon, legend, requests} = await chartWithHistory(page);
   await page.getByRole('button',{name:'1 chart',exact:true}).click();
   await page.getByRole('button',{name:'1D',exact:true}).click();
@@ -66,6 +66,11 @@ test('automatic projection plots six-month starts, compares outcomes and opens t
   await expect(legend).toContainText('daily · 6M');
   const past = chart.getByTitle('Past projections', {exact:true});
   await expect(past).toBeVisible();
+  const show = chart.getByRole('button',{name:'Show past projections'});
+  await expect(show).toBeVisible();
+  await expect.poll(() => labels.evaluate(set => [...set])).toContain('Projection · 6M');
+  expect(await labels.evaluate(set => [...set])).not.toContain('−6M');
+  await show.click();
   await expect.poll(() => labels.evaluate(set => [...set])).toEqual(expect.arrayContaining(['−12M','−6M','Projection · 6M']));
   await chart.screenshot({path: info.outputPath('projection-overview.png')});
   await past.click();
@@ -105,6 +110,7 @@ test('hiding past paths keeps the live projection, comparisons and skill and fol
   await toggle.click();
   const hide = chart.getByRole('button',{name:'Hide past projections'});
   const show = chart.getByRole('button',{name:'Show past projections'});
+  await show.click();
   await expect.poll(painted).toContain('−6M');
   const original = await legend.innerText();
   await hide.click();
@@ -121,23 +127,25 @@ test('hiding past paths keeps the live projection, comparisons and skill and fol
   expect(requests()).toEqual({daily:1,calendars:1});
   const adjust = chart.getByRole('checkbox',{name:'Adjust for volatility'});
   await legend.click(); await adjust.uncheck(); await legend.click();
+  await show.click();
+  await expect(hide).toBeVisible();
   const ticker = page.getByLabel('Chart ticker',{exact:true});
   await ticker.fill('MSTR'); await ticker.press('Enter');
-  await expect(hide).toBeVisible();
+  await expect(show).toBeVisible();
   await legend.click(); await expect(adjust).toBeChecked(); await legend.click();
   await ticker.fill('SPY'); await ticker.press('Enter');
-  await expect(show).toBeVisible();
+  await expect(hide).toBeVisible();
   const salt = await page.evaluate(() => JSON.parse(localStorage.getItem('paca.vault.1')!).salt);
   const cipher = await VaultCipher.derive(PASSWORD, Uint8Array.from(Buffer.from(salt, 'base64')));
   await expect.poll(async () => {
     const saved = await page.evaluate(() => localStorage.getItem('paca.vault.1.workspace'));
     return saved && (await cipher.open(JSON.parse(saved),'paca.vault.1.workspace') as Workspace).charts[0];
-  }).toMatchObject({symbol:'SPY', projectionPreferences:{SPY:{showPast:false, adjustVolatility:false}}});
+  }).toMatchObject({symbol:'SPY', projectionPreferences:{SPY:{showPast:true, adjustVolatility:false}}});
   await page.reload(); await unlock(page); await broker.ready(page);
-  await expect(show).toBeVisible();
-  await legend.click(); await expect(adjust).not.toBeChecked(); await legend.click();
-  await show.click();
   await expect(hide).toBeVisible();
+  await legend.click(); await expect(adjust).not.toBeChecked(); await legend.click();
+  await hide.click();
+  await expect(show).toBeVisible();
   expect(broker.errors).toEqual([]); expect(broker.writes).toEqual([]);
 });
 

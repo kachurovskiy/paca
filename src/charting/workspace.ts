@@ -110,9 +110,8 @@ function projectionPreferences(source: unknown): Record<string, ProjectionPrefer
   const settings: Record<string, ProjectionPreferences> = {};
   for (const [symbol, entry] of Object.entries(source)) {
     if (!validSymbol(symbol) || !record(entry)) continue;
-    if (entry.showPast === false || entry.adjustVolatility === false) {
-      settings[symbol] = {showPast:entry.showPast !== false, adjustVolatility:entry.adjustVolatility !== false};
-    }
+    const showPast = entry.showPast === true, adjustVolatility = entry.adjustVolatility !== false;
+    if (showPast || !adjustVolatility) settings[symbol] = {showPast, adjustVolatility};
   }
   return settings;
 }

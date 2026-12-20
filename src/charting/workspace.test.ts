@@ -14,9 +14,9 @@ describe('chart workspace',()=>{
   });
   it('restores projection preferences only for their own ticker and chart', () => {
     const saved = initialWorkspace(['SPY']);
-    const projectionPreferences = {MSTR:{showPast:false}, IREN:{showPast:'false',adjustVolatility:false}, '*':{showPast:false}, SPY:null};
+    const projectionPreferences = {MSTR:{showPast:true}, IREN:{showPast:'true',adjustVolatility:false}, QQQ:{showPast:false}, '*':{showPast:true}, SPY:null};
     const charts = readWorkspace({get: () => ({...saved, charts:[{...saved.charts[0], projectionPreferences}, saved.charts[1]]})}, []).charts;
-    expect(charts[0].projectionPreferences).toEqual({MSTR:{showPast:false,adjustVolatility:true},IREN:{showPast:true,adjustVolatility:false}});
+    expect(charts[0].projectionPreferences).toEqual({MSTR:{showPast:true,adjustVolatility:true},IREN:{showPast:false,adjustVolatility:false}});
     expect(charts[1].projectionPreferences).toBeUndefined();
   });
 

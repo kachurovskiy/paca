@@ -110,7 +110,7 @@ export function ProjectionLegend({state, remove, anchor, intraday, picking, pick
   const [panel, setPanel] = useState<'summary' | 'skill' | 'past'>();
   const steps = p ? p.points.length - 1 : 0;
   const score = useProjectionSkill(state.history, steps, preferences.adjustVolatility !== false);
-  const showingPast = preferences.showPast !== false;
+  const showingPast = preferences.showPast === true;
   const visibilityLabel = showingPast ? 'Hide past projections' : 'Show past projections';
   const expanded = panel === 'summary' || (panel === 'skill' && !!p) || (panel === 'past' && !!past?.length);
   if (!p && !message) return null;

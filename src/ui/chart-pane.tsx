@@ -116,7 +116,7 @@ export function ChartPane({ session, config, active, maximized, tool, magnet, li
   const projected = useProjection(session, config, bars, ready, replay !== null, projectionStart);
   const {projection} = projected;
   const preferences = config.projectionPreferences?.[config.symbol] ?? {};
-  const past = useMemo(() => preferences.showPast === false ? undefined : projected.past?.filter(path => path.onChart),
+  const past = useMemo(() => preferences.showPast ? projected.past?.filter(path => path.onChart) : undefined,
     [preferences.showPast, projected.past]);
   dataRef.current=bars;
   // Only the active pane supplies analysis. Never label the previous load's
