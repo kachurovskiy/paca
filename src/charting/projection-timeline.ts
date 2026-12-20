@@ -6,7 +6,11 @@ import type { ViewRange } from './view-range';
 /** Seconds from New York midnight, including negative offsets for overnight bars.
  * Use a recent session with the median bar count so a half day, missing trades
  * or one overnight feed change doesn't set the scale for the entire forecast. */
-export function sessionOffsets(bars: readonly Candle[], interval: number, extended: boolean) {
+export function sessionOffsets(bars: readonly Candle[], interval: number, extended: boolean, continuous = false) {
+  if (continuous) {
+    const origin = (bars.at(-1)?.time ?? 0) % interval;
+    return Array.from({length:86400/interval}, (_,i) => origin+i*interval);
+  }
   const sessions: {start:number; end:number; midnight:number}[] = [];
   let end = bars.length;
   while (end && sessions.length < 15) {

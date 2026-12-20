@@ -10,7 +10,6 @@ export function useProjectionSkill(history: Candle[] | undefined, steps: number,
   return useMemo(() => trials && projectionSkill(trials), [trials]);
 }
 
-const dates = new Intl.DateTimeFormat('en-US', {timeZone:'America/New_York', month:'short', day:'numeric', year:'numeric'});
 const percent = (hits: number, total: number) => total ? `${(100 * hits / total).toFixed(0)}% · ${hits}/${total}` : '—';
 
 export function skillLabel(score?: ProjectionSkill) {
@@ -25,7 +24,8 @@ export function skillTone(score?: ProjectionSkill) {
   return value > 0 ? 'better' : value < 0 ? 'worse' : 'neutral';
 }
 
-export function HistoricalSkill({score, steps, cadence, intraday}: {
+export function HistoricalSkill({score, steps, cadence, intraday, dates}: {
+  dates: Intl.DateTimeFormat;
   score?: ProjectionSkill; steps: number; cadence: Cadence; intraday: boolean;
 }) {
   if (!score) return <div class="historical-skill" role="status">Testing past forecasts…</div>;

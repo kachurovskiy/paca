@@ -77,6 +77,15 @@ for(const standalone of [false,true]) test(`${standalone?'standalone':'developme
   await expect(row).toHaveCount(1);
   await expect(pane.locator('.bar-count')).toHaveText('72 bars');
   expect(calls.filter(u=>u.searchParams.get('timeframe')==='1Hour').at(-1)?.searchParams.get('start')).toBe(new Date(end-3600000).toISOString());
+  const calendars=()=>broker.requests.filter(u=>u.pathname.endsWith('/calendar')).length;
+  const prior=calendars();
+  await page.getByRole('button',{name:'Projection',exact:true}).click();
+  await page.getByLabel('Projection horizon').selectOption('1M');
+  await expect(pane.getByTitle('Projection details')).toContainText('daily · 1M');
+  await pane.getByTitle('Projection details').click();
+  const details=pane.getByRole('region',{name:'Projection details'});
+  await expect(details).toContainText('Oct 20, 2026 · 30 daily steps');
+  expect(calendars()).toBe(prior);
   expect(broker.requests.some(u=>u.pathname.includes('/stocks/')&&decodeURIComponent(u.href).match(/BTC\/?USD/))).toBe(false);
   expect(broker.errors).toEqual([]);
   expect(broker.writes).toEqual([]);

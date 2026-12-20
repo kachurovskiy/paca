@@ -1,6 +1,6 @@
 import { lowerBound } from '../core/bar-history';
-import { calendarTimeToUtc, nextDate } from '../core/exchange-session';
-import { forecast, historyThroughCandle, projectionWindow, requiredBars, type Projection, type projectionOptions } from './projection';
+import { nextDate } from '../core/exchange-session';
+import { forecast, historyThroughCandle, sessionEnd, projectionWindow, requiredBars, type Projection, type projectionOptions } from './projection';
 import type { Candle } from './types';
 
 export type PastProjection = Projection & { months: number; onChart: boolean; comparison: NonNullable<Projection['comparison']> };
@@ -13,13 +13,11 @@ function monthsBefore(date: string, months: number) {
   return target.toISOString().slice(0, 10);
 }
 
-const before = (bars: Candle[], date: string) =>
-  lowerBound(bars, calendarTimeToUtc(date, '20:00') / 1000, b => b.time);
-
 /** Compare with completed bars only. Intraday charts can still review daily forecasts
  * in the results list when the corresponding intraday candles aren't loaded. */
 export function* pastProjections(history: Candle[], date: string, options: ReturnType<typeof projectionOptions>,
-  intradayBars?: Candle[]): Generator<PastProjection> {
+  intradayBars?: Candle[], continuous = false): Generator<PastProjection> {
+  const before = (bars: Candle[], day: string) => lowerBound(bars,sessionEnd(day,continuous),b=>b.time);
   const complete = history.slice(0, -1);
   const displayed = intradayBars?.slice(0, before(intradayBars, nextDate(date, -1)));
   const minimum = requiredBars(options.at(-1)!.steps);
@@ -35,8 +33,8 @@ export function* pastProjections(history: Candle[], date: string, options: Retur
     const start = bars[intraday ? index : count - 1];
     if (start.time >= previous) continue;
     previous = start.time;
-    const window = projectionWindow(bars, start.time, steps, intraday)!;
-    const training = intraday ? historyThroughCandle(complete, start) : window.history;
+    const window = projectionWindow(bars, start.time, steps, intraday, continuous)!;
+    const training = intraday ? historyThroughCandle(complete, start, continuous) : window.history;
     const result = forecast(training, options, window.actual);
     if (result?.comparison) yield {...result, comparison:result.comparison, months, onChart: !displayed || intraday};
   }

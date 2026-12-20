@@ -7,20 +7,20 @@ export const horizons = { auto: 'Auto (max)', '5D': '5 days', '1M': '1 month', '
 export type HorizonSetting = keyof typeof horizons;
 export type Horizon = Exclude<HorizonSetting, 'auto'>;
 export type Cadence = 'daily' | 'weekly' | 'monthly';
-export function projectionSpec(timeframe: Timeframe, horizon: Horizon) {
+export function projectionSpec(timeframe: Timeframe, horizon: Horizon, continuous = false) {
   const cadence: Cadence = timeframe === '1Month' ? 'monthly' : timeframe === '1Week' ? 'weekly' : 'daily';
   const steps = {
-    daily: { '5D': 5, '1M': 21, '3M': 63, '6M': 126 },
+    daily: continuous ? { '5D': 5, '1M': 30, '3M': 91, '6M': 183 } : { '5D': 5, '1M': 21, '3M': 63, '6M': 126 },
     weekly: { '5D': 1, '1M': 4, '3M': 13, '6M': 26 },
     monthly: { '5D': 1, '1M': 1, '3M': 3, '6M': 6 },
   }[cadence][horizon];
   return { cadence, steps };
 }
 
-export function projectionOptions(timeframe: Timeframe, setting: HorizonSetting, adjustVolatility = true) {
+export function projectionOptions(timeframe: Timeframe, setting: HorizonSetting, adjustVolatility = true, continuous = false) {
   const choices: Horizon[] = setting === 'auto' ? ['6M', '3M', '1M', '5D'] : [setting];
   return choices.filter(id => id !== '5D' || timeframe !== '1Month')
-    .map(horizon => ({horizon, adjustVolatility, ...projectionSpec(timeframe, horizon)}));
+    .map(horizon => ({horizon, adjustVolatility, ...projectionSpec(timeframe, horizon, continuous)}));
 }
 
 /** Compute a single future slot without walking every date out to a distant cursor. */
@@ -37,9 +37,17 @@ export function estimatedDate(date: string, cadence: Cadence, steps: number) {
   return nextDate(date, offset + 2 * Math.floor(offset / 5) - day);
 }
 
-export function projectionDates(date: string, cadence: Cadence, steps: number, sessions: readonly string[]) {
-  const estimated = cadence === 'daily' && sessions.length < steps;
+export function projectionDate(time: number, continuous: boolean) {
+  return continuous ? new Date(time * 1000).toISOString().slice(0,10) : tradingDate(time * 1000);
+}
+export function sessionEnd(date: string, continuous: boolean) {
+  return continuous ? Date.parse(date) / 1000 + 86400 : calendarTimeToUtc(date, '20:00') / 1000;
+}
+
+export function projectionDates(date: string, cadence: Cadence, steps: number, sessions: readonly string[], continuous = false) {
+  const estimated = !continuous && cadence === 'daily' && sessions.length < steps;
   const times = Array.from({length: steps}, (_, i) => {
+    if (continuous) return Date.parse(cadence === 'daily' ? nextDate(date,i+1) : estimatedDate(date,cadence,i+1)) / 1000;
     const day = cadence === 'daily' && !estimated ? sessions[i] : estimatedDate(date, cadence, i+1);
     return calendarTimeToUtc(day, '00:00') / 1000;
   });
@@ -67,7 +75,7 @@ export interface Projection {
 }
 
 /** Stop at the selected candle. Subsequent prices are only for scoring the forecast. */
-export function projectionWindow(bars: Candle[], anchor: number | undefined, steps: number, intraday: boolean) {
+export function projectionWindow(bars: Candle[], anchor: number | undefined, steps: number, intraday: boolean, continuous = false) {
   const index = anchor === undefined ? bars.length - 1 : lowerBound(bars, anchor, b => b.time);
   const last = bars[index];
   if (!last || (anchor !== undefined && last.time !== anchor)) return;
@@ -78,7 +86,7 @@ export function projectionWindow(bars: Candle[], anchor: number | undefined, ste
   // final displayed close without walking every minute in a long history.
   const actual: Candle[] = [];
   const nextDay = (bar: Candle) => {
-    const boundary = calendarTimeToUtc(tradingDate(bar.time * 1000), '20:00') / 1000;
+    const boundary = sessionEnd(projectionDate(bar.time,continuous),continuous);
     return lowerBound(bars, boundary, b => b.time);
   };
   if (index < bars.length - 1) {
@@ -92,8 +100,8 @@ export function projectionWindow(bars: Candle[], anchor: number | undefined, ste
 }
 
 /** The anchor replaces its entire daily candle, whose later close was still unknown. */
-export function historyThroughCandle(daily: Candle[], anchor: Candle): Candle[] {
-  const cutoff = Date.parse(tradingDate(anchor.time * 1000)) / 1000;
+export function historyThroughCandle(daily: Candle[], anchor: Candle, continuous = false): Candle[] {
+  const cutoff = Date.parse(projectionDate(anchor.time,continuous)) / 1000;
   return [...daily.slice(0, lowerBound(daily, cutoff, b => b.time)), anchor];
 }
 

@@ -1,11 +1,12 @@
 import { useEffect, useMemo, useState } from 'preact/hooks';
 import type { Session } from '../app/session';
-import { tradingDate } from '../core/exchange-session';
+import { BITCOIN } from '../core/chart-symbol';
+import { chartLabels } from './future-date';
 import { candles } from '../charting/data';
 import { INTERVALS, type ChartConfig, type ProjectionPreferences } from '../charting/workspace';
 import { projectionTimeline, sessionOffsets } from '../charting/projection-timeline';
 import type { Candle } from '../charting/types';
-import { forecast, historyThroughCandle, projectionWindow, horizons, projectionOptions, projectionDates, requiredBars, type HorizonSetting, type Projection } from '../charting/projection';
+import { forecast, historyThroughCandle, projectionWindow, horizons, projectionOptions, projectionDate, projectionDates, requiredBars, type HorizonSetting, type Projection } from '../charting/projection';
 import { pastProjections, type PastProjection } from '../charting/past-projections';
 import { useProjectionChecks, useProjectionHistory } from './projection-history';
 import { money } from './hooks';
@@ -36,17 +37,18 @@ interface State { projection?: Projection; past?: PastProjection[]; history?: Ca
 
 export function useProjection(session: Session, config: ChartConfig, bars: Candle[], ready: boolean, replaying: boolean, anchor?: number) {
   const horizon = horizonFor(config);
+  const continuous = config.symbol === BITCOIN;
   const adjustVolatility = config.projectionPreferences?.[config.symbol]?.adjustVolatility !== false;
-  const options = useMemo(() => projectionOptions(config.timeframe, horizon ?? 'auto', adjustVolatility),
-    [config.timeframe, horizon, adjustVolatility]);
+  const options = useMemo(() => projectionOptions(config.timeframe, horizon ?? 'auto', adjustVolatility, continuous),
+    [config.timeframe, horizon, adjustVolatility, continuous]);
   const {cadence, steps} = options[0];
   const intraday = cadence === 'daily' && config.timeframe !== '1Day';
   const segment = useMemo(() => horizon && ready && !replaying
-    ? projectionWindow(bars, anchor, steps, intraday) : undefined, [bars, anchor, steps, intraday, horizon, ready, replaying]);
+    ? projectionWindow(bars, anchor, steps, intraday, continuous) : undefined, [bars, anchor, steps, intraday, horizon, ready, replaying, continuous]);
   const remaining = steps - (segment?.actual.length ?? 0);
   // Known steps already have chart timestamps. Only extend beyond the last observed bar.
-  const date = segment && remaining ? tradingDate(bars.at(-1)!.time * 1000) : '';
-  const key = segment && cadence === 'daily' && (intraday || date)
+  const date = segment && remaining ? projectionDate(bars.at(-1)!.time, continuous) : '';
+  const key = segment && cadence === 'daily' && (intraday || (!continuous && date))
     ? `${config.symbol}/${date}/${intraday}` : '';
   const [inputs, setInputs] = useState<Inputs>();
   useEffect(() => {
@@ -55,7 +57,7 @@ export function useProjection(session: Session, config: ChartConfig, bars: Candl
     const controller = new AbortController();
     const {signal} = controller;
     const daily = intraday ? session.market.bars(config.symbol, '1Day', signal).then(candles) : undefined;
-    const calendar = date ? session.market.futureSessions(date, signal).catch(() => []) : [];
+    const calendar = date && !continuous ? session.market.futureSessions(date, signal).catch(() => []) : [];
     Promise.all([calendar, daily]).then(([days, daily]) => {
       if (!signal.aborted) setInputs({key, days, daily});
     }).catch(() => {
@@ -63,11 +65,11 @@ export function useProjection(session: Session, config: ChartConfig, bars: Candl
     });
     return () => controller.abort();
   }, [session, key]);
-  const future = useMemo(() => date ? projectionDates(date, cadence, remaining, inputs?.days ?? [])
-    : {times:[], estimated:false}, [date, cadence, remaining, inputs]);
+  const future = useMemo(() => date ? projectionDates(date, cadence, remaining, inputs?.days ?? [], continuous)
+    : {times:[], estimated:false}, [date, cadence, remaining, inputs, continuous]);
   // A tick in the current session doesn't change the completed sessions used for spacing.
   const offsets = useMemo(() => date && intraday
-    ? sessionOffsets(bars, INTERVALS.find(t=>t.value===config.timeframe)!.seconds, config.extended) : [0],
+    ? sessionOffsets(bars, INTERVALS.find(t=>t.value===config.timeframe)!.seconds, config.extended, continuous) : [0],
     [date, intraday, config.symbol, config.timeframe, config.extended, bars[0]?.time]);
   const state = useMemo<State>(() => {
     if (!horizon) return {};
@@ -76,7 +78,7 @@ export function useProjection(session: Session, config: ChartConfig, bars: Candl
     if (!ready || (key && inputs?.key !== key)) return {message:'Loading history…'};
     if (!segment) return {message:'Start candle unavailable'};
     if (key && inputs?.error) return {message:inputs.error};
-    const history = intraday ? historyThroughCandle(inputs?.daily ?? [], segment.history[0]) : segment.history;
+    const history = intraday ? historyThroughCandle(inputs?.daily ?? [], segment.history[0], continuous) : segment.history;
     const minimum = requiredBars(options.at(-1)!.steps);
     if (history.length < minimum)
       return {message:`Need ${minimum} ${cadence} bars · ${history.length} available`};
@@ -88,15 +90,14 @@ export function useProjection(session: Session, config: ChartConfig, bars: Candl
 
   const complete = useProjectionHistory(anchor === undefined ? state.history : undefined);
   const displayed = useProjectionHistory(complete && intraday ? bars : undefined);
-  const checks = useMemo(() => complete && pastProjections(complete, date, options, displayed),
-    [complete, date, options, displayed]);
+  const checks = useMemo(() => complete && pastProjections(complete, date, options, displayed, continuous),
+    [complete, date, options, displayed, continuous]);
   const past = useProjectionChecks(checks);
   const stepsAhead = state.projection ? state.projection.steps - (state.projection.comparison?.actual.length ?? 0) : 0;
   const slots = useMemo(() => projectionTimeline(future.times, offsets, stepsAhead), [future, offsets, stepsAhead]);
-  return {...state, past, slots};
+  return {...state, past, slots, continuous};
 }
 
-const dateLabel = new Intl.DateTimeFormat('en-US', {timeZone:'America/New_York', month:'short', day:'numeric', year:'numeric'});
 
 export function projectedPrice(projection: Projection, value: number) {
   const change = (value / projection.points[0].median - 1) * 100;
@@ -109,11 +110,12 @@ const intradayLabel = new Intl.DateTimeFormat('en-US', {timeZone:'America/New_Yo
 
 export function ProjectionLegend({state, remove, anchor, intraday, picking, pick, reset, previous, next, inspect, preferences, updatePreferences}: {
   preferences: ProjectionPreferences; updatePreferences: (patch: ProjectionPreferences) => void;
-  state: State; remove: () => void; anchor?: number; intraday: boolean;
+  state: State & {continuous:boolean}; remove: () => void; anchor?: number; intraday: boolean;
   previous?: () => void; next?: () => void; inspect: (time:number) => void;
   picking: boolean; pick?: () => void; reset: () => void;
 }) {
-  const {projection: p, message, past} = state;
+  const {projection: p, message, past, continuous} = state;
+  const {crosshairDate:dateLabel,crosshairTime} = chartLabels(continuous);
   const [panel, setPanel] = useState<'summary' | 'skill' | 'past'>();
   const steps = p ? p.points.length - 1 : 0;
   const score = useProjectionSkill(state.history, steps, preferences.adjustVolatility !== false);
@@ -124,7 +126,7 @@ export function ProjectionLegend({state, remove, anchor, intraday, picking, pick
   const end = p?.points.at(-1), comparison = p?.comparison;
   const n = comparison?.actual.length ?? 0;
   const observed = comparison?.actual.at(-1);
-  const start = anchor !== undefined ? 'From ' + (intraday ? intradayLabel : dateLabel).format(anchor * 1000) : 'Projection';
+  const start = anchor !== undefined ? 'From ' + (intraday ? (continuous ? crosshairTime : intradayLabel) : dateLabel).format(anchor * 1000) : 'Projection';
   const label = p && end ? comparison
     ? `${n}/${p.points.length - 1} steps · Median ${projectedPrice(p, observed ? p.points[n].median : end.median)}` +
       (observed ? ` · Actual ${projectedPrice(p, observed.close)}` : ' · Awaiting closes')
@@ -156,7 +158,7 @@ export function ProjectionLegend({state, remove, anchor, intraday, picking, pick
         <button aria-label="Next start candle" title="Next candle" disabled={!next} onClick={next}><Icon name="chevron" size={14}/></button>
       </div>}
       {panel === 'past' && past?.length ?
-        <PastProjections paths={past} inspect={time => { setPanel(undefined); inspect(time); }}/> :
+        <PastProjections date={dateLabel} paths={past} inspect={time => { setPanel(undefined); inspect(time); }}/> :
         p && end ? <>
         {panel === 'summary' && comparison && <div class="projection-score">
           <strong>{n} of {p.points.length - 1} {p.cadence} steps observed</strong>
@@ -186,10 +188,11 @@ export function ProjectionLegend({state, remove, anchor, intraday, picking, pick
               : 'Uses historical percentage changes at their original size.'} The median can be smoother than individual paths.</small>
           </div>
         </>}
-        <HistoricalSkill score={score} steps={steps} cadence={p.cadence} intraday={intraday}/>
+        <HistoricalSkill dates={dateLabel} score={score} steps={steps} cadence={p.cadence} intraday={intraday}/>
         {panel === 'summary' && <>
           <p>The dashed line shows the median return after the {p.samples.length} closest historical patterns, each covering 20 price moves. The shaded band shows the middle half of those outcomes at each step. {comparison ? 'Only prices through the selected candle determine the forecast.' : 'Future prices can fall outside this range.'}</p>
-          {intraday && steps > n && <p>Each projected day spans a typical session on this chart. Hover anywhere in that session to see its projected close.</p>}
+          {intraday && !continuous && steps > n && <p>Each projected day spans a typical session on this chart. Hover anywhere in that session to see its projected close.</p>}
+          {continuous && <p>Bitcoin trades 24/7. Dates use UTC and include weekends.</p>}
           {p.estimated && <p>Estimated weekdays. Exchange holidays may differ.</p>}
           <details><summary>Pattern end dates</summary>{p.samples.map(t => dateLabel.format(t*1000)).join(' · ')}</details>
         </>}

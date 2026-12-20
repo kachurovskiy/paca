@@ -24,6 +24,38 @@ const now = Date.parse('2026-09-17T14:30:00Z');
 const snapshot = (symbol: string): Quote => ({symbol, price:100, previousClose:80, change:20, changePercent:25,
   bid:99, ask:101, volume:500, high:106, low:98, timestamp:new Date(now - 1000).toISOString()});
 
+it('keeps Bitcoin subscriptions, snapshots and reconnects out of stock execution quotes', async () => {
+  const spot = 'BTC/USD', stop = vi.fn();
+  const stocks: Partial<StreamHandlers> = {};
+  let crypto!: Pick<StreamHandlers,'onTrade'|'onStatus'>;
+  const stream: MarketStream = {
+    addListener(listener) { Object.assign(stocks,listener); return () => {}; },
+    setOwnerSubscriptions:vi.fn(), removeOwner:vi.fn(),
+    watchBitcoin(listener) { crypto=listener; return stop; },
+  };
+  const getSnapshots=vi.fn(async ([symbol]:string[])=>({[symbol]:snapshot(symbol)}));
+  const market=new Market({getSnapshots,getBars:vi.fn(),getTradingDates:vi.fn(),getPortfolioHistory:vi.fn()},
+    stream,()=>{},()=>now);
+  try {
+    market.watch(['BTC','BTCUSD',spot]);
+    expect(stream.setOwnerSubscriptions).toHaveBeenCalledWith('market',{trades:['BTC'],quotes:['BTC']});
+    stocks.onStatus!('ready','');
+    crypto.onStatus('error','unavailable');
+    await vi.waitFor(()=>expect(market.model.quotes[spot]?.price).toBe(100));
+    expect(market.model.status).toBe('ready');
+    expect(market.model.error).toBe('');
+    crypto.onStatus('ready','');
+    crypto.onTrade({symbol:spot,price:60000,timestamp:new Date(now).toISOString()});
+    await market.refresh();
+    await vi.waitFor(()=>expect(market.model.quotes[spot]?.price).toBe(60000));
+    expect(market.model.quotes.BTC.price).toBe(100);
+    expect(market.quote(spot)).toBeNull();
+    market.watch(['BTC']);
+    expect(stop).toHaveBeenCalledOnce();
+    await vi.waitFor(()=>expect(market.model.quotes[spot]).toBeUndefined());
+  } finally {market.dispose();}
+});
+
 function marketFixture(getSnapshots: MarketReads['getSnapshots']) {
   const events: Partial<StreamHandlers> = {};
   const stream: MarketStream = {

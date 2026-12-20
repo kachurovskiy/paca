@@ -2,7 +2,6 @@ import { useState } from 'preact/hooks';
 import type { PastProjection } from '../charting/past-projections';
 import { money } from './hooks';
 
-const date = new Intl.DateTimeFormat('en-US', {timeZone:'America/New_York', month:'short', day:'numeric', year:'numeric'});
 
 function returns(p: PastProjection) {
   const change = (price: number) => {
@@ -27,7 +26,7 @@ function ComparisonPlot({path}: {path: PastProjection}) {
   </svg>;
 }
 
-export function PastProjections({paths, inspect}: {paths: PastProjection[]; inspect: (time:number) => void}) {
+export function PastProjections({paths, inspect, date}: {date:Intl.DateTimeFormat; paths: PastProjection[]; inspect: (time:number) => void}) {
   const [months, setMonths] = useState(6);
   const path = paths.find(p => p.months === months) ?? paths[0];
   const end = path.points.at(-1)!;

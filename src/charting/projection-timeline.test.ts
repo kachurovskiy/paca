@@ -1,6 +1,6 @@
 import { expect, it } from 'vitest';
 import { calendarTimeToUtc } from '../core/exchange-session';
-import { projectionDates } from './projection';
+import { projectionDate, projectionDates, projectionSpec, projectionWindow, historyThroughCandle } from './projection';
 import { projectionTimeline, ProjectionView, sessionOffsets } from './projection-timeline';
 
 const hour = 3600;
@@ -51,6 +51,21 @@ it('uses interval-aligned fallback slots with too little history and leaves dail
   expect(sessionOffsets(partial,60,false)).toHaveLength(390);
   expect(projectionTimeline([1,2,3],[0],3)).toEqual([1,2,3]);
   expect(projectionTimeline([1,2,3],[4,5],0)).toEqual([]);
+});
+
+it('projects continuous UTC days through the weekend and daylight saving change',()=>{
+  const friday=Date.parse('2026-03-06T23:00:00Z')/1000;
+  const {steps}=projectionSpec('1Hour','6M',true);
+  expect(steps).toBe(183);
+  const {times,estimated}=projectionDates(projectionDate(friday,true),'daily',steps,[],true);
+  expect(estimated).toBe(false);
+  const offsets=sessionOffsets([{...bars('2026-03-06',4,1)[0],time:friday}],hour,false,true);
+  const slots=projectionTimeline(times,offsets,steps);
+  expect(slots).toHaveLength(183*24);
+  expect(slots.every((t,i)=>t===friday+(i+1)*hour)).toBe(true);
+  const prices=[friday,...slots.slice(0,48)].map(time=>({time,open:11,high:12,low:10,close:11,volume:1}));
+  expect(projectionWindow(prices,friday,2,true,true)?.actual).toEqual([prices[24],prices[48]]);
+  expect(historyThroughCandle([prices[1],prices[25]],prices[26],true)).toEqual([prices[1],prices[26]]);
 });
 
 it('preserves the original zoom and margin through horizon changes and new candles, respecting manual zoom',()=>{
