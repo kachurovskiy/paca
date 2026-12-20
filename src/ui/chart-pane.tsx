@@ -99,7 +99,8 @@ export function ChartPane({ session, config, active, maximized, tool, magnet, li
     if (!config.projection) { setProjectionStart(undefined); focusedProjection.current = ''; }
     if (!active || !config.projection || !canProject) setPicking(false);
   }, [active, !!config.projection, canProject]);
-  useEffect(() => {
+  // Escape must work as soon as the candle picker appears, even before the next paint.
+  useLayoutEffect(() => {
     if (!picking) return;
     const escape = (event: KeyboardEvent) => {
       if (event.key === 'Escape') { event.preventDefault(); setPicking(false); }

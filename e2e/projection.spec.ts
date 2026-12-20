@@ -376,6 +376,17 @@ test('project from a past candle, compare outcomes, repick a start and return to
   await expect(legend).toHaveText(initial);
   await chart.getByRole('button',{name:'Close projection details'}).click();
   const pick = chart.getByRole('button',{name:'Pick candle'});
+  // Cancel in the first instant the picker is active, before the next paint.
+  await canvas.evaluate(element=>{
+    const observer = new MutationObserver(()=>{
+      if (!element.hasAttribute('data-picking')) return;
+      observer.disconnect();
+      window.dispatchEvent(new KeyboardEvent('keydown',{key:'Escape',cancelable:true}));
+    });
+    observer.observe(element,{attributeFilter:['data-picking']});
+  });
+  await pick.click();
+  await expect(legend).toHaveText(initial);
   await pick.click();
   await expect(chart.getByText('Select a past candle')).toBeVisible();
   await page.keyboard.press('Escape');
