@@ -12,12 +12,44 @@ function page(start: number, size = 100): TradeActivitiesPage {
   return { activities, nextPageToken: size === 100 ? activities[99].id : null };
 }
 
-function portfolio(getTradeActivities: AccountReads['getTradeActivities'], put = async () => {}) {
-  const store = new HistoryStore({ getAllFromIndex: async () => [], countScopeKeys: async () => 0, put },
+function portfolio(getTradeActivities: AccountReads['getTradeActivities'], put: (store: string, value: unknown) => Promise<void> = async () => {}, saved: unknown[] = []) {
+  const store = new HistoryStore({ getAllFromIndex: async () => saved, countScopeKeys: async () => saved.length, put },
     { broker: 'alpaca', accountId: 'sample', environment: 'paper' });
   return new Portfolio({ getTradeActivities }, { getSnapshots: vi.fn(), getBars: vi.fn(), getTradingDates: vi.fn(), getPortfolioHistory: vi.fn() },
     { model: { observation: null, reconciliationError: null }, subscribe: () => () => {}, reconcile: vi.fn() }, store);
 }
+
+it('opens saved fills locally and shares the same read with an overlapping refresh', async () => {
+  const put = vi.fn(async (_table: string, _record: unknown) => {});
+  await portfolio(async () => page(0, 4), put).history();
+  const saved = [put.mock.calls[0][1]];
+  const read = vi.fn(async () => page(4, 2));
+  const restored = portfolio(read, undefined, saved);
+  await restored.restoreHistory();
+  const review = restored.entryReview();
+  expect(review?.all.count).toBe(2);
+  expect(restored.model.activitiesCheckedAt).toBeDefined();
+  restored.projection('UTC');
+  expect(restored.entryReview()).toBe(review);
+  expect(read).not.toHaveBeenCalled();
+
+  const service = portfolio(read, undefined, saved);
+  await Promise.all([service.restoreHistory(), service.history()]);
+  expect(read).toHaveBeenCalledExactlyOnceWith(expect.objectContaining({ pageToken: '3' }));
+  expect(service.model.activities).toHaveLength(6);
+  expect(service.entryReview()?.all.count).toBe(3);
+});
+
+it('does not use a partial import as ticket history', async () => {
+  const put = vi.fn(async (_table: string, _record: unknown) => {});
+  const read = vi.fn().mockResolvedValueOnce(page(0)).mockRejectedValueOnce(new Error('offline'));
+  await portfolio(read, put).history();
+  const restored = portfolio(read, undefined, [put.mock.calls[0][1]]);
+  await restored.restoreHistory();
+  expect(restored.model.activities).toHaveLength(100);
+  expect(restored.entryReview()).toBeUndefined();
+  expect(read).toHaveBeenCalledTimes(2);
+});
 
 it('imports past 100 pages without overlapping requests or rebuilding the preview after every page', async () => {
   const read = vi.fn(async ({ pageToken }: TradeActivityQuery = {}) => {

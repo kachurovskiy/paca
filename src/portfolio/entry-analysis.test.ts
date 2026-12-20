@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest';
-import { bestExit, entryGroups, entryStats, predictionCheck, selectEntries, tradeEntries } from './entry-analysis';
+import { bestExit, entryGroups, entryReview, entryStats, predictionCheck, selectEntries, tradeEntries } from './entry-analysis';
 import type { HistoryTrade } from './trades';
 
 function trade(id:string, start:string, end:string | null, profit:number, symbol='SPY'): HistoryTrade {
@@ -56,6 +56,47 @@ describe('trade characteristics',()=>{
 
 const initial = Array.from({length:20},(_,i)=>trade(String(i),'2026-01-05T14:00','2026-01-05T15:00',
   i<10 ? 1 : -1,i<10?'SPY':'QQQ'));
+
+describe('ticket history',()=>{
+  it('reproduces entry labels from the saved fills before an entry, including open positions',()=>{
+    const trades = [
+      trade('long','2026-04-07T13:00','2026-04-07T13:20:01',30),
+      {...trade('short','2026-04-07T13:05','2026-04-07T13:20:55',-40),side:'short' as const},
+      trade('open','2026-04-07T13:11',null,500,'QQQ'),
+    ];
+    const review = entryReview(tradeEntries(trades),trades);
+    expect(review.all).toMatchObject({count:2,wins:1,median:-5});
+    const sameMinute = review.preview(Date.parse('2026-04-07T13:20:59Z'),'SPY');
+    expect(sameMinute.rows).toContainEqual(expect.objectContaining({key:'previous',label:'Unknown'}));
+    expect(sameMinute.rows.some(r=>r.key==='side')).toBe(false);
+    expect(sameMinute.ticker?.count).toBe(2);
+    const next = trade('next','2026-04-07T13:21','2026-04-07T13:30',90);
+    const preview = review.preview(Date.parse(next.openedAt),'SPY','long');
+    const recorded = tradeEntries([...trades,next]).at(-1)!;
+    expect(preview.rows).toHaveLength(8);
+    for (const row of preview.rows) {
+      expect(row.label).toBe(recorded.traits[row.key]);
+      expect(row.skill).toBeNull();
+    }
+    expect(preview.ticker).toMatchObject({count:1,wins:1,median:30});
+    expect(review.preview(Date.parse(next.openedAt),'SPY','short').ticker).toMatchObject({count:1,wins:0,median:-40});
+    const tomorrow = review.preview(Date.parse('2026-04-08T04:00Z'),'QQQ','short');
+    expect(tomorrow.ticker).toBeUndefined();
+    expect(tomorrow.rows.map(r=>r.label)).toEqual(['20:00–04:00','Other times','Loss','First','First in ticker','QQQ','Short','Wednesday']);
+  });
+
+  it('keeps the property score separate from the record for a particular ticker',()=>{
+    const trades = [...initial, ...Array.from({length:10},(_,i)=>trade('later'+i,
+      '2026-01-0'+(6+i%2)+'T14:00','2026-01-0'+(6+i%2)+'T15:00',1))];
+    const review = entryReview(tradeEntries(trades),trades);
+    const now = Date.parse('2026-01-08T15:00Z');
+    expect(review.tested).toBe(10);
+    const qqq = review.preview(now,'QQQ');
+    expect(qqq.rows[0]).toMatchObject({key:'symbol',skill:expect.any(Number),stats:{count:10,wins:0}});
+    expect(qqq.rows[0].skill).toBeGreaterThan(0);
+    expect(review.preview(now,'NEW').rows[0]).toMatchObject({key:'symbol',label:'NEW',stats:undefined});
+  });
+});
 
 describe('win probability check',()=>{
   it('only learns from trades fully closed before the entry date, excluding overlapping and same-day exits',()=>{

@@ -10,6 +10,7 @@ export const properties = {
 export type Property = keyof typeof properties;
 // Final size, average price and holding time can depend on later fills.
 const predictors = ['window','afternoon','previous','order','repeat','symbol','side','weekday'] as const;
+export type Predictor = typeof predictors[number];
 export const warmup = 20;
 const boundaries = ['04:00','09:30','10:30','14:00','16:00','20:00'];
 const windows = boundaries.map((start,i) => start+'–'+boundaries[(i+1)%boundaries.length]);
@@ -37,6 +38,20 @@ export interface Entry {
   exitDay: string;
   profit: number;
   traits: Record<Property,string>;
+}
+
+function entryTraits({day,time}: ReturnType<typeof eastern>, symbol: string, count: number, repeat: boolean,
+  lastProfit: number | undefined) {
+  const window = boundaries.filter(start=>time>=start).length-1;
+  return {
+    window:windows.at(window)!,
+    afternoon:time >= '14:00' && time < '20:00' ? '14:00–20:00' : 'Other times',
+    weekday:weekdays[(new Date(day).getUTCDay()+6)%7],
+    order:sequence[!count ? 0 : count < 3 ? 1 : 2],
+    repeat:repeat ? 'Repeat' : 'First in ticker',
+    previous:lastProfit === undefined ? 'Unknown' : !cleanProfit(lastProfit) ? 'Flat' : lastProfit > 0 ? 'Win' : 'Loss',
+    symbol,
+  };
 }
 
 /** Compute context once, before filtering the sample. Open positions count as prior entries only. */
@@ -68,9 +83,6 @@ export function tradeEntries(trades: readonly HistoryTrade[]) {
       lastMinute = completed;
       lastProfit += exit.trade.realizedPl;
     }
-    const previous = !cursor ? 'Unknown' : !cleanProfit(lastProfit) ? 'Flat' : lastProfit > 0 ? 'Win' : 'Loss';
-    const time = stamp.time;
-    const window = boundaries.filter(start=>time>=start).length-1;
     // Entries at one instant all see the same earlier positions.
     let next = i;
     for (; next<orderedTrades.length && compareTimes(first.trade.openedAt,orderedTrades[next].trade.openedAt) === 0; next++) {
@@ -81,13 +93,9 @@ export function tradeEntries(trades: readonly HistoryTrade[]) {
       const amount = qty * entryPrice, minutes = (end-start)/60000;
       const exitDay = eastern(end).day;
       const profit = cleanProfit(trade.realizedPl);
-      entries.push({trade, day, time, exitDay, profit, traits:{
-        window:windows.at(window)!,
-        afternoon:time >= '14:00' && time < '20:00' ? '14:00–20:00' : 'Other times',
-        weekday:weekdays[(new Date(day).getUTCDay()+6)%7],
-        order:sequence[!count ? 0 : count < 3 ? 1 : 2],
-        repeat:symbols.has(symbol) ? 'Repeat' : 'First in ticker',
-        previous, symbol, side:trade.side === 'short' ? 'Short' : 'Long',
+      entries.push({trade, ...stamp, exitDay, profit, traits:{
+        ...entryTraits(stamp,symbol,count,symbols.has(symbol),cursor ? lastProfit : undefined),
+        side:trade.side === 'short' ? 'Short' : 'Long',
         amount:amounts[amount<10000 ? 0 : amount<50000 ? 1 : amount<100000 ? 2 : 3],
         quantity:shares[qty<100 ? 0 : qty<500 ? 1 : qty<1000 ? 2 : 3],
         price:prices[entryPrice<20 ? 0 : entryPrice<100 ? 1 : 2],
@@ -189,5 +197,42 @@ export function predictionCheck(entries: Entry[]) {
   const scores = trackers.map(({key,days}) => ({
     key, skill:improvement(days), early:improvement(days.slice(0,half)), late:improvement(days.slice(half)),
   }));
-  return {tested, dates, scores:scores.sort((a,b)=>(b.skill??0)-(a.skill??0))};
+  return {tested, dates, ready:dates >= 2 && tested >= 10, scores:scores.sort((a,b)=>(b.skill??0)-(a.skill??0))};
+}
+
+/** Index a complete import once. Changing the ticket or clock only looks up the matching groups. */
+export function entryReview(entries: Entry[], trades: readonly HistoryTrade[]) {
+  const check = predictionCheck(entries);
+  const groups = check.scores.map(score=>({
+    ...score, stats:new Map(entryGroups(entries,score.key).map(group=>[group.label,group])),
+  }));
+  const tickerStats = (side: string) => new Map(entryGroups(entries.filter(e=>e.traits.side===side),'symbol')
+    .map(group=>[group.label,group]));
+  const bySide = {long:tickerStats('Long'), short:tickerStats('Short')};
+  const starts = trades.map(t=>({symbol:t.symbol, time:Date.parse(t.openedAt)})).sort((a,b)=>a.time-b.time);
+  const exits = new Map<number,number>();
+  for (const {trade} of entries) {
+    const minute = Math.floor(Date.parse(trade.closedAt!)/60000);
+    exits.set(minute,(exits.get(minute) ?? 0)+trade.realizedPl);
+  }
+  const minutes = [...exits.keys()].sort((a,b)=>b-a);
+  function preview(now: number, symbol: string, side?: 'long' | 'short') {
+    const stamp = eastern(now);
+    let count = 0, repeat = false;
+    for (let i=starts.length-1; i>=0; i--) {
+      if (starts[i].time >= now) continue;
+      if (eastern(starts[i].time).day !== stamp.day) break;
+      count++;
+      if (starts[i].symbol === symbol) repeat = true;
+    }
+    const last = minutes.find(m=>m < Math.floor(now/60000));
+    const traits = {...entryTraits(stamp,symbol,count,repeat,last === undefined ? undefined : exits.get(last)),
+      side:side && (side === 'long' ? 'Long' : 'Short')};
+    const rows = groups.flatMap(({key,stats,skill})=>{
+      const label = traits[key];
+      return label ? [{key,label,stats:stats.get(label),skill:check.ready ? skill : null}] : [];
+    });
+    return {...stamp, rows, ticker:side ? bySide[side].get(symbol) : rows.find(r=>r.key==='symbol')?.stats};
+  }
+  return {all:entryStats(entries), tested:check.tested, preview};
 }

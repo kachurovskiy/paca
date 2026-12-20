@@ -3,7 +3,7 @@ import type { MarketReads } from '../broker/reads';
 import type { Account, AccountObservation, MarketClock, Order, Period, PortfolioHistory, Position, TradeActivity } from '../core/types';
 import { reconstructTrades, reconstructDirectionalTrades } from './trades';
 import { aggregateTradeHistory } from './analytics';
-import { tradeEntries } from './entry-analysis';
+import { entryReview, tradeEntries } from './entry-analysis';
 import type { HistoryStore } from './history-store';
 import { aggregateTickerHistory } from './tickers';
 
@@ -22,6 +22,7 @@ export interface PortfolioModel {
   account: Account | null; positions: readonly Position[]; orders: readonly Order[]; clock: MarketClock | null;
   syncedAt: number | null; error: string; history: PortfolioHistory | null; historyError: string;
   historyProgress: HistoryProgress | null; activities: readonly TradeActivity[]; activitiesComplete: boolean;
+  activitiesCheckedAt?: number;
 }
 export class Portfolio {
   model: PortfolioModel = { account: null, positions: [], orders: [], clock: null, syncedAt: null, error: '',
@@ -29,13 +30,14 @@ export class Portfolio {
   private disposed = false;
   private cachedHistory?: {
     activities: readonly TradeActivity[];
-    timeZone: string;
     trades: ReturnType<typeof reconstructTrades>;
-    summary: ReturnType<typeof aggregateTradeHistory>;
+    summary?: { timeZone: string; value: ReturnType<typeof aggregateTradeHistory> };
     analysis?: ReturnType<typeof tradeEntries>;
+    review?: ReturnType<typeof entryReview>;
   };
   private historyRequest = 0;
   private importController?: AbortController;
+  private historyLoad?: Promise<void>;
   private listeners = new Set<() => void>();
   private readonly unwatchAccount: () => void;
   constructor(private readonly reads: Pick<AccountReads, 'getTradeActivities'>, private readonly market: MarketReads,
@@ -66,6 +68,27 @@ export class Portfolio {
   }
   pauseHistory(): void { this.importController?.abort(); }
 
+  // Opening the ticket and visiting History can overlap during decryption.
+  private loadHistory() {
+    return this.historyLoad ??= this.store.load().finally(() => { this.historyLoad = undefined; });
+  }
+
+  /** Read just this account's saved pages. Only an explicit import contacts the broker. */
+  async restoreHistory(): Promise<void> {
+    if (this.disposed || this.model.historyProgress || this.model.activitiesCheckedAt !== undefined) return;
+    const { store } = this;
+    try {
+      await this.loadHistory();
+      if (this.model.historyProgress || this.disposed || (!store.complete && !store.count)) return;
+      this.publish({ activities: store.snapshot(), activitiesComplete: store.complete, activitiesCheckedAt: store.savedAt });
+    } catch (error) {
+      if (!this.model.historyProgress) this.publish({ historyProgress: {
+        phase: 'failed', startedAt: this.now(), pages: 0, saved: 0, added: 0,
+        error: error instanceof Error ? error.message : 'Saved history unavailable.',
+      } });
+    }
+  }
+
   async history(): Promise<void> {
     if (this.disposed || this.importController) return;
     this.importController = new AbortController();
@@ -80,12 +103,15 @@ export class Portfolio {
       this.publish({
         historyProgress: { phase, startedAt, pages, saved: store.count, added: store.count - baseline,
           through: store.through, savedAt: store.savedAt, error },
-        ...(changed && (phase !== 'importing' || preview) ? { activities: store.snapshot(), activitiesComplete: store.complete } : {}),
+        ...(phase !== 'importing' || preview ? {
+          activitiesCheckedAt: store.savedAt,
+          ...(changed ? { activities: store.snapshot(), activitiesComplete: store.complete } : {}),
+        } : {}),
       });
     };
     report('restoring');
     try {
-      await store.load();
+      await this.loadHistory();
       baseline = store.count;
       if (signal.aborted) return report('paused');
       report('checking');
@@ -106,18 +132,32 @@ export class Portfolio {
     }
   }
 
-  projection(timeZone: string) {
+  private tradeHistory() {
     const { activities, activitiesComplete } = this.model;
-    if (this.cachedHistory?.activities !== activities || this.cachedHistory.timeZone !== timeZone ||
-        !!this.cachedHistory.analysis !== activitiesComplete) {
+    if (this.cachedHistory?.activities !== activities || !!this.cachedHistory.analysis !== activitiesComplete) {
       const trades = activitiesComplete ? reconstructDirectionalTrades(activities) : reconstructTrades(activities);
-      this.cachedHistory = { activities, timeZone, trades, summary: aggregateTradeHistory(trades, timeZone),
+      this.cachedHistory = { activities, trades,
         analysis: activitiesComplete ? tradeEntries(trades.trades) : undefined };
     }
-    const { trades, summary, analysis } = this.cachedHistory;
+    return this.cachedHistory;
+  }
+
+  entryReview() {
+    if (!this.model.activitiesComplete) return;
+    const history = this.tradeHistory();
+    if (!history.analysis?.length) return;
+    return history.review ??= entryReview(history.analysis, history.trades.trades);
+  }
+
+  projection(timeZone: string) {
+    const history = this.tradeHistory();
+    const { trades, analysis } = history;
+    if (history.summary?.timeZone !== timeZone) {
+      history.summary = { timeZone, value: aggregateTradeHistory(trades, timeZone) };
+    }
     const fresh = this.model.syncedAt !== null && this.now() - this.model.syncedAt <= 30_000;
     const marks = new Map(fresh ? this.model.positions.map(p => [p.symbol, p.currentPrice]) : []);
-    return { trades, summary, analysis, complete: activitiesComplete,
+    return { trades, summary: history.summary.value, analysis, complete: this.model.activitiesComplete,
       tickers: aggregateTickerHistory(trades.trades, symbol => marks.get(symbol)) };
   }
   dispose(): void { this.disposed = true; this.pauseHistory(); this.unwatchAccount(); this.listeners.clear(); this.historyRequest++; }

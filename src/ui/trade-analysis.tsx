@@ -29,8 +29,7 @@ function Skill({value}: {value: number | null}) {
 }
 
 function PredictionCheck({entries, property, choose}: {entries:Entry[]; property:Property; choose:(key:Property)=>void}) {
-  const {scores, tested, dates} = useMemo(()=>predictionCheck(entries),[entries]);
-  const ready = dates >= 2 && tested >= 10;
+  const {scores, tested, dates, ready} = useMemo(()=>predictionCheck(entries),[entries]);
   return <section class="prediction-check" aria-label="Prediction check">
     <h3>Prediction check</h3>
     <p>{number(tested)} tested trades · {number(dates)} entry dates</p>
