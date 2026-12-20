@@ -20,3 +20,9 @@ export function chartSymbol(input: string): string {
 export const validChartSymbol = (value: unknown): value is string => isCryptoPair(value) || validSymbol(value);
 export const chartFeed = (symbol: string, feed: StockFeed) => isCryptoPair(symbol) ? 'crypto' : feed;
 export type ChartFeed = ReturnType<typeof chartFeed>;
+
+// Keep six significant digits on small pairs, including prices quoted in BTC.
+export function chartPrecision(symbol: string, price: number, stockDigits = 2): number {
+  if (!isCryptoPair(symbol) || !Number.isFinite(price) || !price) return stockDigits;
+  return Math.max(2, Math.min(12, 5 - Math.floor(Math.log10(Math.abs(price)))));
+}

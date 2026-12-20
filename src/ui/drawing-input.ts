@@ -92,7 +92,7 @@ export function attachDrawingInput({element, chart, main, layer, state, bars, ti
     layer.preview(drawing);
     if(ruler){
       const [a,b]=drawing.points;
-      const {price,span}=measurement(a,b,times(),interval());
+      const {price,span}=measurement(a,b,times(),interval(),drawing.symbol);
       ruler.readout.value=price+' · '+span;
     }
   };

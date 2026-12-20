@@ -1,6 +1,6 @@
 import { useState } from 'preact/hooks';
 import type { PastProjection } from '../charting/past-projections';
-import { money } from './hooks';
+import { chartPrice } from './hooks';
 
 
 function returns(p: PastProjection) {
@@ -26,7 +26,7 @@ function ComparisonPlot({path}: {path: PastProjection}) {
   </svg>;
 }
 
-export function PastProjections({paths, inspect, date}: {date:Intl.DateTimeFormat; paths: PastProjection[]; inspect: (time:number) => void}) {
+export function PastProjections({paths, inspect, date, symbol}: {symbol:string; date:Intl.DateTimeFormat; paths: PastProjection[]; inspect: (time:number) => void}) {
   const [months, setMonths] = useState(6);
   const path = paths.find(p => p.months === months) ?? paths[0];
   const end = path.points.at(-1)!;
@@ -37,8 +37,8 @@ export function PastProjections({paths, inspect, date}: {date:Intl.DateTimeForma
     <div>{path.horizon} horizon · {observed.length}/{path.steps} {path.cadence} steps{observed.length < path.steps && ' · Partial'}</div>
     <ComparisonPlot path={path}/>
     <div class="past-values">
-      <span>Median <b>{money(end.median)} ({median})</b></span>
-      <span>Actual <b>{money(observed.at(-1)!.close)} ({actual})</b></span>
+      <span>Median <b>{chartPrice(symbol, end.median)} ({median})</b></span>
+      <span>Actual <b>{chartPrice(symbol, observed.at(-1)!.close)} ({actual})</b></span>
     </div>
     {path.onChart
       ? <button class="past-inspect" onClick={() => inspect(path.anchor)}>Show on chart</button>

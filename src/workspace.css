@@ -30,7 +30,7 @@ svg{flex-shrink:0}
 .workspace-toolbar button[aria-pressed=true]{color:var(--accent-text);background:var(--selected)}
 .symbol-search{padding-right:7px;gap:3px}
 .symbol-search>svg{color:var(--secondary)}
-.symbol-search input{width:72px;color:var(--text);padding-left:5px}
+.symbol-search input{width:104px;color:var(--text);padding-left:5px}
 .symbol-search button{font-size:.75rem;color:var(--muted);padding-inline:4px}
 .timeframe-buttons{padding-right:8px;gap:0}
 .timeframe-buttons button{padding-inline:7px}

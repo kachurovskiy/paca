@@ -1,7 +1,7 @@
 import { useMemo, useRef, useState } from 'preact/hooks';
 import type { Quote } from '../core/types';
 import { chartSymbol, isCryptoPair, validChartSymbol } from '../core/chart-symbol';
-import { number } from './hooks';
+import { chartPrice } from './hooks';
 import { Icon } from './icons';
 
 const ROW = 36;
@@ -34,7 +34,7 @@ export function Watchlist({symbols,quotes,selected,choose,change,notice}:{symbol
     <div class="watchlist-columns">{(['symbol','price','change'] as const).map((key,i)=><button onClick={()=>sortBy(key)} aria-label={`Sort by ${key}`} title={`Sort by ${key}`}>{['Symbol','Last','Chg%'][i]}{sort===key&&<span>{descending?' ↓':' ↑'}</span>}</button>)}</div>
     <div class="watchlist-items" ref={viewport} onScroll={e=>setTop(e.currentTarget.scrollTop)}>
       {start>0&&<div aria-hidden="true" style={{height:start*ROW}}/>}
-      {rows.slice(start,start+24).map(s=>{const q=quotes[s];return <div key={s} class={s===selected?'selected':''} style={{height:ROW}}><button aria-pressed={s===selected} title={isCryptoPair(s)?`${s} spot · 24/7`:s==='BTC'?'Grayscale Bitcoin Mini Trust ETF · Use BTC/USD for spot Bitcoin':s} onClick={()=>choose(s)}><strong><span class={`ticker-mark tone-${s.charCodeAt(0)%5}`} aria-hidden="true">{s==='BTC/USD'?'₿':s[0]}</span>{s}</strong><span>{q?number(q.price):'—'}</span><span class={q?.changePercent==null?'neutral':q.changePercent>=0?'positive':'negative'}>{q?.changePercent!=null?`${q.changePercent>=0?'+':''}${q.changePercent.toFixed(2)}%`:'—'}</span></button><button aria-label={`Remove ${s} from watchlist`} title={`Remove ${s}`} onClick={()=>change(symbols.filter(v=>v!==s))}><Icon name="close" size={12}/></button></div>;})}
+      {rows.slice(start,start+24).map(s=>{const q=quotes[s];return <div key={s} class={s===selected?'selected':''} style={{height:ROW}}><button aria-pressed={s===selected} title={isCryptoPair(s)?`${s} spot · 24/7`:s==='BTC'?'Grayscale Bitcoin Mini Trust ETF · Use BTC/USD for spot Bitcoin':s} onClick={()=>choose(s)}><strong>{s.length<8&&<span class={`ticker-mark tone-${s.charCodeAt(0)%5}`} aria-hidden="true">{s==='BTC/USD'?'₿':s[0]}</span>}{s}</strong><span>{q?chartPrice(s,q.price,false):'—'}</span><span class={q?.changePercent==null?'neutral':q.changePercent>=0?'positive':'negative'}>{q?.changePercent!=null?`${q.changePercent>=0?'+':''}${q.changePercent.toFixed(2)}%`:'—'}</span></button><button aria-label={`Remove ${s} from watchlist`} title={`Remove ${s}`} onClick={()=>change(symbols.filter(v=>v!==s))}><Icon name="close" size={12}/></button></div>;})}
       {rows.length>start+24&&<div aria-hidden="true" style={{height:(rows.length-start-24)*ROW}}/>}
       {!rows.length&&<p class="watchlist-empty">{query?'No matching symbols':'Add your first symbol below.'}</p>}
     </div>

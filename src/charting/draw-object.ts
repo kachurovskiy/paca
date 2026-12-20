@@ -1,3 +1,4 @@
+import { chartPrecision } from '../core/chart-symbol';
 import { translatePrice } from './bars-pattern';
 import { measurement, priceChange } from './measurement';
 import { volumeProfile } from './volume-profile';
@@ -29,6 +30,7 @@ export function drawObject(ctx:CanvasRenderingContext2D, d:Drawing, p:XY[], spac
   const {width:w, height:h, priceY, timeX, bars, index} = space;
   const [a,b=a,c=b,e=c] = p, {x,y}=a, {x:x2,y:y2}=b, dx=x2-x, dy=y2-y;
   const [start,end=start,third=end] = d.points, delta=end.price-start.price;
+  const formatPrice = (value:number) => value.toFixed(chartPrecision(d.symbol,value));
   const left=Math.min(x,x2), right=Math.max(x,x2), top=Math.min(y,y2);
   const tool=d.tool, stamp=stamps[tool], labels=patterns[tool];
   if(positionTool(tool))return {drawing:d,positionHit:drawPosition(ctx,d,x,x2,w,priceY)};
@@ -95,13 +97,13 @@ export function drawObject(ctx:CanvasRenderingContext2D, d:Drawing, p:XY[], spac
     case 'Horizontal': case 'Horizontal ray': case 'Cross line':
       line(tool==='Horizontal ray'?x:0,y,w,y);
       if(tool==='Cross line')line(x,0,x,h);
-      text(start.price.toFixed(2),tool==='Horizontal ray'?x+6:8,y-5);
+      text(formatPrice(start.price),tool==='Horizontal ray'?x+6:8,y-5);
       break;
     case 'Vertical': line(x,0,x,h);break;
     case 'Ray': case 'Extended line':ray(a,b,tool==='Extended line');break;
     case 'Measure': {
       if(right<0||left>w||Math.max(y,y2)<0||top>h)break;
-      const {price,span}=measurement(start,end,space.times,space.interval);
+      const {price,span}=measurement(start,end,space.times,space.interval,d.symbol);
       const color=drawingColor(d);
       const midX=x+dx/2, midY=y+dy/2;
       ctx.fillStyle=color+'30';ctx.fillRect(x,y,dx,dy);
@@ -130,7 +132,7 @@ export function drawObject(ctx:CanvasRenderingContext2D, d:Drawing, p:XY[], spac
       if(tool==='Price range')arrow(a,{x,y:y2});
       else if(tool==='Date range')arrow(a,{x:x2,y});
       else arrow(a,b);
-      const {price,span}=measurement(start,end,space.times,space.interval);
+      const {price,span}=measurement(start,end,space.times,space.interval,d.symbol);
       const value=tool==='Date range'?span:tool==='Price range'?price:price+' · '+span;
       text(value,Math.max(4,Math.min(w-ctx.measureText(value).width-5,left+4)),Math.max(14,top-6));
       break;
@@ -179,7 +181,7 @@ export function drawObject(ctx:CanvasRenderingContext2D, d:Drawing, p:XY[], spac
         if(py===null)continue;
         const edge=extension?w:right;
         line(extension?c.x:left,py,edge,py);
-        text(level+'  '+price.toFixed(2),extension?c.x+4:edge+4,py-3);
+        text(level+'  '+formatPrice(price),extension?c.x+4:edge+4,py-3);
       }
       break;
     }
@@ -323,7 +325,7 @@ export function drawObject(ctx:CanvasRenderingContext2D, d:Drawing, p:XY[], spac
     }
     case 'Forecast': case 'Arrow':
       arrow(a,b);
-      if(tool==='Forecast')text(end.price.toFixed(2)+' · '+priceChange(start.price,end.price),x2+5,y2-5);
+      if(tool==='Forecast')text(formatPrice(end.price)+' · '+priceChange(start.price,end.price,d.symbol),x2+5,y2-5);
       break;
     case 'Arrow up': case 'Arrow down':
       ctx.lineWidth=3;arrow({x,y:y+(tool==='Arrow up'?24:-24)},a);break;
@@ -370,7 +372,7 @@ export function drawObject(ctx:CanvasRenderingContext2D, d:Drawing, p:XY[], spac
     }
     case 'Text':text(d.text||'Text',x+4,y-4);break;
     case 'Price label':case 'Note':case 'Callout':case 'Signpost':case 'Price note': {
-      const value=tool.startsWith('Price')?start.price.toFixed(2):d.text||'Note';
+      const value=tool.startsWith('Price')?formatPrice(start.price):d.text||'Note';
       const px=x2+6,py=y2-(tool==='Signpost'?40:12);
       line(x,y,px,py);
       path.rect(px,py-16,ctx.measureText(value).width+14,22);fill=true;

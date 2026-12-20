@@ -9,7 +9,7 @@ import type { Candle } from '../charting/types';
 import { forecast, historyThroughCandle, projectionWindow, horizons, projectionOptions, projectionDate, projectionDates, requiredBars, type HorizonSetting, type Projection } from '../charting/projection';
 import { pastProjections, type PastProjection } from '../charting/past-projections';
 import { useProjectionChecks, useProjectionHistory } from './projection-history';
-import { money } from './hooks';
+import { chartPrice } from './hooks';
 import { Icon } from './icons';
 import { PastProjections } from './past-projections';
 import { HistoricalSkill, skillLabel, skillTone, useProjectionSkill } from './projection-skill';
@@ -95,13 +95,13 @@ export function useProjection(session: Session, config: ChartConfig, bars: Candl
   const past = useProjectionChecks(checks);
   const stepsAhead = state.projection ? state.projection.steps - (state.projection.comparison?.actual.length ?? 0) : 0;
   const slots = useMemo(() => projectionTimeline(future.times, offsets, stepsAhead), [future, offsets, stepsAhead]);
-  return {...state, past, slots, continuous};
+  return {...state, past, slots, continuous, symbol:config.symbol};
 }
 
 
-export function projectedPrice(projection: Projection, value: number) {
+export function projectedPrice(symbol: string, projection: Projection, value: number) {
   const change = (value / projection.points[0].median - 1) * 100;
-  const price = value < 1 ? '$' + value.toFixed(4) : money(value);
+  const price = value < 1 && !isCryptoPair(symbol) ? '$' + value.toFixed(4) : chartPrice(symbol, value);
   return `${price} (${change > 0 ? '+' : ''}${change.toFixed(2)}%)`;
 }
 
@@ -110,11 +110,11 @@ const intradayLabel = new Intl.DateTimeFormat('en-US', {timeZone:'America/New_Yo
 
 export function ProjectionLegend({state, remove, anchor, intraday, picking, pick, reset, previous, next, inspect, preferences, updatePreferences}: {
   preferences: ProjectionPreferences; updatePreferences: (patch: ProjectionPreferences) => void;
-  state: State & {continuous:boolean}; remove: () => void; anchor?: number; intraday: boolean;
+  state: State & {continuous:boolean; symbol:string}; remove: () => void; anchor?: number; intraday: boolean;
   previous?: () => void; next?: () => void; inspect: (time:number) => void;
   picking: boolean; pick?: () => void; reset: () => void;
 }) {
-  const {projection: p, message, past, continuous} = state;
+  const {projection: p, message, past, continuous, symbol} = state;
   const {crosshairDate:dateLabel,crosshairTime} = chartLabels(continuous);
   const [panel, setPanel] = useState<'summary' | 'skill' | 'past'>();
   const steps = p ? p.points.length - 1 : 0;
@@ -128,9 +128,9 @@ export function ProjectionLegend({state, remove, anchor, intraday, picking, pick
   const observed = comparison?.actual.at(-1);
   const start = anchor !== undefined ? 'From ' + (intraday ? (continuous ? crosshairTime : intradayLabel) : dateLabel).format(anchor * 1000) : 'Projection';
   const label = p && end ? comparison
-    ? `${n}/${p.points.length - 1} steps · Median ${projectedPrice(p, observed ? p.points[n].median : end.median)}` +
-      (observed ? ` · Actual ${projectedPrice(p, observed.close)}` : ' · Awaiting closes')
-    : `${p.cadence} · ${p.horizon} · ${p.samples.length} patterns · ${projectedPrice(p, end.median)}` : message;
+    ? `${n}/${p.points.length - 1} steps · Median ${projectedPrice(symbol, p, observed ? p.points[n].median : end.median)}` +
+      (observed ? ` · Actual ${projectedPrice(symbol, p, observed.close)}` : ' · Awaiting closes')
+    : `${p.cadence} · ${p.horizon} · ${p.samples.length} patterns · ${projectedPrice(symbol, p, end.median)}` : message;
   return <div class="projection-legend">
     {picking ? <span role="status">Select a past candle</span> :
       <button type="button" class="projection-summary" aria-expanded={panel === 'summary'} onClick={() => setPanel(panel === 'summary' ? undefined : 'summary')}
@@ -154,19 +154,19 @@ export function ProjectionLegend({state, remove, anchor, intraday, picking, pick
       <button class="icon-button" aria-label="Close projection details" onClick={() => setPanel(undefined)}><Icon name="close" size={15}/></button>
       {panel === 'summary' && anchor !== undefined && <div class="projection-position">
         <button aria-label="Previous start candle" title="Previous candle" disabled={!previous} onClick={previous}><Icon name="chevron" size={14}/></button>
-        <span>{start}{p && <> · <b>{money(p.points[0].median)}</b></>}</span>
+        <span>{start}{p && <> · <b>{chartPrice(symbol, p.points[0].median)}</b></>}</span>
         <button aria-label="Next start candle" title="Next candle" disabled={!next} onClick={next}><Icon name="chevron" size={14}/></button>
       </div>}
       {panel === 'past' && past?.length ?
-        <PastProjections date={dateLabel} paths={past} inspect={time => { setPanel(undefined); inspect(time); }}/> :
+        <PastProjections symbol={symbol} date={dateLabel} paths={past} inspect={time => { setPanel(undefined); inspect(time); }}/> :
         p && end ? <>
         {panel === 'summary' && comparison && <div class="projection-score">
           <strong>{n} of {p.points.length - 1} {p.cadence} steps observed</strong>
           {observed ? <>
             <div>Through {dateLabel.format(observed.time * 1000)}</div>
             <dl>
-              <dt>Projected median</dt><dd>{projectedPrice(p, p.points[n].median)}</dd>
-              <dt>Actual close</dt><dd>{projectedPrice(p, observed.close)}</dd>
+              <dt>Projected median</dt><dd>{projectedPrice(symbol, p, p.points[n].median)}</dd>
+              <dt>Actual close</dt><dd>{projectedPrice(symbol, p, observed.close)}</dd>
               <dt>Inside middle 50%</dt><dd>{comparison.inside} of {n}</dd>
               <dt>Mean absolute error</dt><dd>{comparison.meanError!.toFixed(2)} pp</dd>
             </dl>
@@ -176,7 +176,7 @@ export function ProjectionLegend({state, remove, anchor, intraday, picking, pick
         {panel === 'summary' && <>
           <p>{dateLabel.format(end.time*1000)} · {steps} {p.cadence} {steps === 1 ? 'step' : 'steps'}</p>
           {past?.length === 0 && <p>No six-month starts with enough history. Load earlier candles to check further back.</p>}
-          <p>Median <b>{projectedPrice(p, end.median)}</b><br/>Middle 50% <b>{money(end.low)} – {money(end.high)}</b></p>
+          <p>Median <b>{projectedPrice(symbol, p, end.median)}</b><br/>Middle 50% <b>{chartPrice(symbol, end.low)} – {chartPrice(symbol, end.high)}</b></p>
           <div class="projection-volatility">
             <label class="checkbox"><input type="checkbox" checked={p.adjustVolatility}
               onChange={event => updatePreferences({adjustVolatility:event.currentTarget.checked})}/>Adjust for volatility</label>

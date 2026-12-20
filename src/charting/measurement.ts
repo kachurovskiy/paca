@@ -1,3 +1,4 @@
+import { chartPrecision } from '../core/chart-symbol';
 import { indexAtTime } from './view-range';
 import type { ChartPoint } from './workspace';
 
@@ -8,9 +9,9 @@ function duration(seconds: number, interval: number): string {
   return [days && days+'d', hours && hours+'h', rest && rest+'m'].filter(Boolean).join(' ') || '0m';
 }
 
-export function priceChange(start: number, end: number): string {
+export function priceChange(start: number, end: number, symbol = ''): string {
   const change = end - start, sign = change > 0 ? '+' : '';
-  return sign + change.toFixed(Math.min(start,end) < 1 ? 4 : 2) +
+  return sign + change.toFixed(chartPrecision(symbol,start,Math.min(start,end) < 1 ? 4 : 2)) +
     ' (' + sign + (100 * change / start).toFixed(2) + '%)';
 }
 
@@ -20,6 +21,6 @@ export function timeChange(start: number, end: number, times: readonly number[],
   return count + (count === 1 ? ' bar' : ' bars') + ' · ' + duration(Math.abs(end-start), interval);
 }
 
-export function measurement(a: ChartPoint, b: ChartPoint, times: readonly number[], interval: number) {
-  return { price: priceChange(a.price,b.price), span: timeChange(a.time,b.time,times,interval) };
+export function measurement(a: ChartPoint, b: ChartPoint, times: readonly number[], interval: number, symbol?: string) {
+  return { price: priceChange(a.price,b.price,symbol), span: timeChange(a.time,b.time,times,interval) };
 }

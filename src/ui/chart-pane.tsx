@@ -3,7 +3,7 @@ import { createChart, CandlestickSeries, BarSeries, LineSeries, AreaSeries, Base
   type IChartApi, type ISeriesApi, type SeriesType, type UTCTimestamp, type Time, type IPriceLine } from 'lightweight-charts';
 import type { Session } from '../app/session';
 import { isWorkingOrder } from '../core/orders';
-import { isCryptoPair } from '../core/chart-symbol';
+import { chartPrecision, isCryptoPair } from '../core/chart-symbol';
 import { regularCandle, exchangeCalendarBars } from '../charting/data';
 import { attachHistoryScroll, useChartHistory } from './chart-history';
 import { INDICATORS, UP as up, DOWN as down, heikinAshi, indicatorLabel, plotColor } from '../charting/indicators';
@@ -18,7 +18,7 @@ import { BandFill, DrawingLayer } from '../charting/primitives';
 import { INTERVALS, type ChartConfig, type Drawing, type DrawingTool } from '../charting/workspace';
 import { ViewRangeLink, candleAt, candleIndex, indexAtTime, timeAtIndex } from '../charting/view-range';
 import { SeriesData } from '../charting/series-data';
-import { money, useFeature } from './hooks';
+import { chartPrice, useFeature } from './hooks';
 import { positionLevels } from '../charting/position-drawing';
 import { positionTool } from '../charting/tools';
 import { PositionEditor } from './position-editor';
@@ -221,6 +221,10 @@ export function ChartPane({ session, config, active, maximized, tool, magnet, li
   useEffect(()=>{
     runtime.current?.chart.priceScale('right').applyOptions({invertScale:!!config.inverted});
   },[config.inverted,config.type]);
+  const precision=chartPrecision(config.symbol,bars.at(-1)?.close??0);
+  useEffect(()=>{
+    runtime.current?.main.applyOptions({priceFormat:{type:'price',precision,base:10**precision,minMove:10**-precision}});
+  },[session,config.id,config.type,precision]);
   const identity=useRef('');
   useEffect(()=>{
     const r=runtime.current;if(!r)return;
@@ -385,7 +389,7 @@ export function ChartPane({ session, config, active, maximized, tool, magnet, li
   const forecast = hoveredPath && hoveredPath.points.find(p => futureHover ? p.time >= hoverTime : p.time === hoverTime);
   const last=hover??bars.at(-1), seconds=INTERVALS.find(t=>t.value===config.timeframe)!.seconds;
   const remaining=last?Math.ceil(last.time+seconds-now/1000):0;
-  const saveImage=()=>{try{const canvas=runtime.current?.chart.takeScreenshot(true);if(!canvas)return;const link=document.createElement('a');link.download=`paca-${config.symbol}-${config.timeframe}.png`;link.href=canvas.toDataURL('image/png');link.click();}catch(e){notice(`PNG export: ${e instanceof Error?e.message:'unavailable'}`);}};
+  const saveImage=()=>{try{const canvas=runtime.current?.chart.takeScreenshot(true);if(!canvas)return;const link=document.createElement('a');link.download=`paca-${config.symbol.replace('/','-')}-${config.timeframe}.png`;link.href=canvas.toDataURL('image/png');link.click();}catch(e){notice(`PNG export: ${e instanceof Error?e.message:'unavailable'}`);}};
   const toggle=(instance:IndicatorInstance)=>change({indicators:config.indicators.map(i=>i.id===instance.id?{...i,hidden:!i.hidden}:i)});
   return <section class={`chart-pane ${active?'active':''}`} aria-label={`${config.symbol} chart`} data-chart-id={config.id} onPointerDown={activate}
     onPointerDownCapture={event => {
@@ -400,8 +404,8 @@ export function ChartPane({ session, config, active, maximized, tool, magnet, li
     <div class="chart-heading"><button class="chart-symbol" onClick={activate}>{config.symbol}</button><span>{INTERVALS.find(t=>t.value===config.timeframe)?.label}</span><span class="chart-source">{cryptoPair?'CRYPTO':(config.symbol==='BTC'?'ETF · ':'')+market.feed.toUpperCase()}</span>
       {(config.symbol==='BTC'||config.symbol==='ETH')&&<button class="spot-link" title={`Open spot ${config.symbol}/USD`} onClick={()=>change({symbol:config.symbol+'/USD'})}>View {config.symbol}/USD</button>}
       <div class="chart-actions"><button class="icon-button" title="Indicators" aria-label={`Indicators for ${config.symbol}`} onClick={indicators}><Icon name="indicators" size={16}/></button><button class="icon-button" title="Save chart as PNG" aria-label={`Save ${config.symbol} chart`} onClick={saveImage}><Icon name="camera" size={16}/></button><button class="icon-button" title="Maximize chart" aria-label={maximized?'Restore charts':`Maximize ${config.symbol}`} onClick={maximize}><Icon name={maximized?'collapse':'expand'} size={16}/></button></div></div>
-    {forecast && hoveredPath ? <div class="chart-ohlc projected"><strong>Projection · {chartLabels(cryptoPair).crosshairDate.format(forecast.time*1000)} · {projectedPrice(hoveredPath, forecast.median)}</strong> {hover?.time === forecast.time ? <>· Actual {projectedPrice(hoveredPath, hover.close)}</> : <>· Middle 50% {money(forecast.low)} – {money(forecast.high)}</>}</div> :
-    <div class="chart-ohlc">{last?<><span>O <b>{last.open.toFixed(2)}</b></span><span>H <b>{last.high.toFixed(2)}</b></span><span>L <b>{last.low.toFixed(2)}</b></span><span>C <b class={last.close>=last.open?'positive':'negative'}>{last.close.toFixed(2)}</b></span></>:<span>{loading?'Loading candles…':'No candles'}</span>}</div>}
+    {forecast && hoveredPath ? <div class="chart-ohlc projected"><strong>Projection · {chartLabels(cryptoPair).crosshairDate.format(forecast.time*1000)} · {projectedPrice(config.symbol, hoveredPath, forecast.median)}</strong> {hover?.time === forecast.time ? <>· Actual {projectedPrice(config.symbol, hoveredPath, hover.close)}</> : <>· Middle 50% {chartPrice(config.symbol,forecast.low)} – {chartPrice(config.symbol,forecast.high)}</>}</div> :
+    <div class="chart-ohlc">{last?<><span>O <b>{last.open.toFixed(precision)}</b></span><span>H <b>{last.high.toFixed(precision)}</b></span><span>L <b>{last.low.toFixed(precision)}</b></span><span>C <b class={last.close>=last.open?'positive':'negative'}>{last.close.toFixed(precision)}</b></span></>:<span>{loading?'Loading candles…':cryptoPair?`No candles for ${config.symbol} · Check the pair and timeframe`:'No candles'}</span>}</div>}
     <ProjectionLegend state={projected} remove={()=>change({projection:undefined})} anchor={projectionStart}
       intraday={seconds < 86400} picking={picking} inspect={projectFrom}
       preferences={preferences} updatePreferences={patch=>{
@@ -445,7 +449,7 @@ export function ChartPane({ session, config, active, maximized, tool, magnet, li
       : <div class="drawing-edit"><span>Drawing selected</span><input type="color" aria-label="Drawing color" value={drawingColor(selectedDrawing)} onChange={e=>editDrawing({...selectedDrawing,color:e.currentTarget.value})}/><button onClick={removeDrawing}>Delete</button></div>)}
     <div class="chart-bottom"><button aria-pressed={replay!==null} onClick={()=>{const next=replay===null?Math.max(1,Math.floor(replayLength*.7)):null;setReplay(next);setPlaying(false);replayChanged(next!==null);}} disabled={!replayLength||loading||loadingOlder}>{replay===null?'Replay':'Exit replay'}</button>
       {replay!==null?<><button onClick={()=>setPlaying(!playing)}>{playing?'Pause':'Play'}</button><button aria-label="Next candle" onClick={()=>setReplay(Math.min(replayLength,replay+1))}>Step</button><input aria-label="Replay position" type="range" min="1" max={replayLength} value={replay} onInput={e=>setReplay(Number(e.currentTarget.value))}/><select aria-label="Replay speed" value={speed} onChange={e=>setSpeed(Number(e.currentTarget.value))}>{[.5,1,2,5,10].map(s=><option value={s}>{s}×</option>)}</select><span>{replay}/{replayLength}</span></>
-        :<><span class="chart-live-price">{config.type==='Heikin Ashi'?'Synthetic OHLC · ':''}{money(market.quotes[config.symbol]?.price)}{remaining>0&&remaining<=seconds&&seconds<86400?` · ${Math.floor(remaining/60)}:${String(remaining%60).padStart(2,'0')}`:''}</span><button onClick={()=>{link.views.lead(config.id);latest();}}>Latest</button></>}
+        :<><span class="chart-live-price">{config.type==='Heikin Ashi'?'Synthetic OHLC · ':''}{chartPrice(config.symbol,market.quotes[config.symbol]?.price)}{remaining>0&&remaining<=seconds&&seconds<86400?` · ${Math.floor(remaining/60)}:${String(remaining%60).padStart(2,'0')}`:''}</span><button onClick={()=>{link.views.lead(config.id);latest();}}>Latest</button></>}
       {replay===null&&<><span class="bar-count" title="Loaded candles">{history.length.toLocaleString()} bars</span><button aria-label={`Load older history for ${config.symbol}`} title="Load earlier candles now or pan toward the start of the chart" disabled={loading||loadingOlder||!moreHistory||!history.length} onClick={()=>void loadOlder()}>{loadingOlder?'Loading…':moreHistory?'Earlier':'All available'}</button><button aria-label={`Fit loaded history for ${config.symbol}`} title="Fit all loaded candles" disabled={!bars.length} onClick={()=>{link.views.lead(config.id);runtime.current?.chart.timeScale().fitContent();}}>All</button></>}
       <span class="chart-timezone">{cryptoPair?'UTC':'New York'}</span></div>
   </section>;
