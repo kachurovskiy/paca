@@ -40,6 +40,69 @@ async function setupTrade(page: Page, standalone = false, count = 30, configure?
   return { broker, setup, fill, risk, qty, limit, stop };
 }
 
+test('the ticket compares actual trades by direction, time and symbol without changing the order', async ({page},info) => {
+  const {broker,setup,fill,qty} = await setupTrade(page,true);
+  const history = page.getByRole('region',{name:'Your trade history'});
+  const requests = () => broker.requests.filter(url=>url.pathname.endsWith('/activities/FILL'));
+  const comparison = history.getByRole('table',{name:'Closed trade comparison'});
+  const traits = history.getByRole('table',{name:'Matching entry traits'});
+  const sample = (i:number, day:number, hour:number) => [0,1].map(exit=>({
+    activity_type:'FILL', type:'fill', id:i+'-'+exit, order_id:i+'-'+exit, symbol:'SPY',
+    side:i%2===exit?'buy':'sell', qty:'1', price:exit?'102':'100',
+    transaction_time:new Date(Date.UTC(2026,8,day,hour,2*i%40+exit)).toISOString(),
+  }));
+  broker.activities = Array.from({length:30},(_,i)=>sample(i,i<20?14:i<25?15:16,15)).flat();
+  await expect(setup.getByRole('region',{name:'Your trade history'})).toBeVisible();
+  expect(requests()).toHaveLength(0);
+  await history.getByRole('button',{name:'Load history'}).click();
+  await expect(comparison.locator('tbody tr')).toHaveText([
+    'SPY · Long100% 15/15+$2.00','10:30–14:0050% 15/30$0.00','All longs100% 15/15+$2.00','All trades50% 15/30$0.00',
+  ]);
+  await expect(qty).toHaveValue('1');
+  await page.screenshot({path:info.outputPath('setup-history.png')});
+  await history.locator('summary').click();
+  await expect(traits.locator('tbody tr')).toHaveCount(8);
+  await expect(traits.locator('tbody tr').first()).toContainText('DirectionLong100% 15/15+');
+  await expect(history).toContainText('10 later trades');
+  await setup.getByRole('button',{name:'Short',exact:true}).click();
+  await expect(comparison.locator('tbody tr').first()).toHaveText('SPY · Short0% 0/15-$2.00');
+  await expect(traits.locator('tbody tr').first()).toContainText('DirectionShort0% 0/15+');
+  await fill.click();
+  await setup.getByRole('button',{name:'Close setup'}).click();
+  await history.getByRole('button',{name:/History · SPY · Short.*0\/15 wins/}).click();
+  await expect(comparison.locator('tbody tr').first()).toContainText('SPY · Short');
+  await expect(qty).toHaveValue('33');
+  await page.getByRole('button',{name:'Reset ticket'}).click();
+  await expect(comparison.locator('tbody tr').first()).toHaveText('SPY50% 15/30$0.00');
+  await page.reload();
+  await unlock(page);
+  await broker.ready(page);
+  await expect(history.getByRole('button',{name:/History · SPY.*15\/30 wins/})).toBeVisible();
+  await page.screenshot({path:info.outputPath('manual-history.png')});
+  await history.getByRole('button',{name:/History · SPY/}).click();
+  await expect(comparison.locator('tbody tr').first()).toHaveText('SPY50% 15/30$0.00');
+  expect(requests()).toHaveLength(1);
+  await broker.advance(page,210*MINUTE);
+  await expect(comparison).toContainText('14:00–16:00No closes');
+  broker.activities.push(...sample(30,17,14));
+  await history.getByRole('button',{name:'Refresh'}).click();
+  await expect(comparison).toContainText('16/31');
+  expect(requests().map(url=>url.searchParams.get('page_token'))).toEqual([null,'29-1']);
+  const ticker = page.getByLabel('Chart ticker');
+  await ticker.fill('QQQ');
+  await ticker.press('Enter');
+  await expect(comparison.locator('tbody tr').first()).toHaveText('QQQNo closes');
+  await history.locator('summary').click();
+  await expect(traits).toContainText('Previous exitWin');
+  await expect(traits).toContainText('Entry orderSecond or third');
+  await page.setViewportSize({width:390,height:844});
+  await history.screenshot({path:info.outputPath('ticket-history-mobile.png')});
+  expect(await history.evaluate(el=>el.scrollWidth<=el.clientWidth)).toBe(true);
+  expect(requests()).toHaveLength(2);
+  expect(broker.writes).toEqual([]);
+  expect(broker.errors).toEqual([]);
+});
+
 test('a failed comparison leaves primary analysis available and clears when removed', async ({page}) => {
   const {broker, fill} = await setupTrade(page);
   const primary = page.locator('[data-chart-id="chart-1"]');

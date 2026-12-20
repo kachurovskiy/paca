@@ -1,3 +1,4 @@
+import type { ComponentChildren } from 'preact';
 import { holdingPeriod, minimumBars } from '../charting/similar-setups';
 import { matchReturn } from '../charting/setup-plot';
 import type { TradePlan } from '../charting/trade-plan';
@@ -7,6 +8,7 @@ import { money, number } from './hooks';
 import './trade-suggestion.css';
 
 interface Props {
+  children: ComponentChildren;
   setup: TradeSetup;
   busy: boolean;
   applied: boolean;
@@ -15,7 +17,7 @@ interface Props {
   notice: (message: string) => void;
 }
 
-export function TradeSuggestion({ setup, busy, applied, apply, reset, notice }: Props) {
+export function TradeSuggestion({ setup, busy, applied, apply, reset, notice, children }: Props) {
   const { input, interval, trend, result, proposal } = setup;
   const { plan } = result;
   const fill = (extended: boolean) => {
@@ -80,6 +82,7 @@ export function TradeSuggestion({ setup, busy, applied, apply, reset, notice }: 
       <p>{result.reason}</p>
       {applied && <button class="text-button" type="button" disabled={busy} onClick={reset}>Reset ticket</button>}
     </>}
+    {children}
     {setup.side && setup.bars && <SimilarSetups setup={setup} notice={notice}/>}
   </section>;
 }

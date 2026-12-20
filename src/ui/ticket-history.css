@@ -1,0 +1,27 @@
+.ticket-history {
+  margin-top:12px;padding-top:6px;border-top:1px solid var(--line);font-size:.75rem;
+  font-variant-numeric:tabular-nums;line-height:1.4
+}
+.ticket-history>div {display:flex;align-items:center;justify-content:space-between;gap:4px}
+.quick-trade>.ticket-history {margin:0 0 10px;padding:2px 0;border-bottom:1px solid var(--line)}
+.quick-trade>.ticket-history>small {margin-bottom:5px}
+.ticket-history .ticket-toggle {display:flex;align-items:center;gap:5px}
+.ticket-history .ticket-toggle[aria-expanded=false] {width:100%}
+.ticket-toggle b {margin-right:auto;font-weight:550}
+.ticket-toggle::after {content:'▸'}
+.ticket-toggle[aria-expanded=true]::after {transform:rotate(90deg)}
+.ticket-history strong {font-size:.875rem}
+.ticket-history .text-button {font-size:inherit;color:var(--accent-text);min-height:28px}
+.ticket-history table {font-size:inherit;white-space:normal;margin-top:3px;overflow-wrap:anywhere}
+.ticket-history th,.ticket-history td {padding:4px 0 4px 3px;text-align:right}
+.ticket-history th {position:static;background:none}
+.ticket-history th:first-child {text-align:left;padding-left:0}
+.ticket-history tbody th {color:var(--text)}
+.ticket-history tbody tr:last-child>* {border:0}
+.ticket-history thead th {font-size:.6875rem}
+.ticket-history small {color:var(--muted);font-size:.6875rem}
+.ticket-history>small,.ticket-history th small {display:block}
+.ticket-history summary {cursor:pointer;color:var(--accent-text);padding:5px 0;margin-top:2px}
+.ticket-history p {font-size:inherit;margin:4px 0;color:var(--muted)}
+.ticket-history .pnl.positive {color:var(--positive)}
+.ticket-history .pnl.negative {color:var(--negative)}

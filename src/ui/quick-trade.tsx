@@ -7,6 +7,7 @@ import type { ChartConfig } from '../charting/workspace';
 import type { TradeSetup } from './trade-setup';
 import type { TradePlan } from '../charting/trade-plan';
 import { TradeSuggestion } from './trade-suggestion';
+import { TicketHistory } from './ticket-history';
 import type { Position } from '../core/types';
 import { isWorkingOrder } from '../core/orders';
 import { tradingSession } from '../core/trading-session';
@@ -115,13 +116,19 @@ export function QuickTrade({session,chart,setup,replaying,notice,onCloseReady}:{
     <div class="section-heading"><h2>Crypto <strong>{symbol}</strong></h2></div>
     <p class="trade-help">Spot price in {symbol.endsWith('/USD')?'US dollars':symbol.split('/')[1]} · {market.cryptoLive?'Live':'Snapshots'} · Chart only</p>
   </section>;
+  const direction=setup.side??planSide;
+  const history=!replaying&&<TicketHistory portfolio={session.portfolio} symbol={symbol} now={setup.now} compact={!setup.open}
+    side={direction ? direction==='buy'?'long':'short' : position?.side}/>;
   return <section class="quick-trade" aria-label="Quick trade"><div class="section-heading"><h2>Trade <strong>{symbol}</strong></h2>
       <span class={`mode-badge ${session.environment}`}>{session.environment}</span>
       <button type="button" class="setup-trigger" aria-expanded={setup.open} onClick={setup.toggle}>Setup</button>
     </div>
-    {setup.open&&<TradeSuggestion setup={setup} busy={busy} applied={!!applied} apply={applyPlan} reset={resetPlan} notice={notice}/>}
+    {setup.open&&<TradeSuggestion setup={setup} busy={busy} applied={!!applied} apply={applyPlan} reset={resetPlan} notice={notice}>
+      {history}
+    </TradeSuggestion>}
     {applied&&!setup.open&&<button type="button" class="text-button" disabled={busy} onClick={resetPlan}>Reset ticket</button>}
     <div class="quote-spread"><div><small>Bid</small><strong class="negative">{money(quote?.bid)}</strong></div><span>{quote?.ask!=null&&quote.bid!=null?`Spread ${(quote.ask-quote.bid).toFixed(2)}`:'Quote unavailable'}</span><div><small>Ask</small><strong class="positive">{money(quote?.ask)}</strong></div></div>
+    {!setup.open&&history}
     <div class="trade-type"><button aria-pressed={type==='market'} onClick={()=>{setType('market');setExtended(false);}}>Market</button><button aria-pressed={type==='limit'} onClick={()=>setType('limit')}>Limit</button></div>
     <label>Shares<input aria-label="Order quantity" inputMode="numeric" type="number" min="1" max="100000" step="1" value={quantity} onInput={e=>setQuantity(e.currentTarget.value)}/></label>
     <div class="quantity-presets">{[1,10,100,500].map(q=><button onClick={()=>setQuantity(String(q))}>{q}</button>)}</div>

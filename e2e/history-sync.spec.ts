@@ -94,6 +94,39 @@ test('Pause, a failed continuation and Resume keep exactly the last saved page',
   expect(broker.writes).toEqual([]);
 });
 
+test('the ticket respects paused imports and updates a complete comparison on a new fill', async ({page})=>{
+  const {broker,status,cursors} = await start(page,false,[2]);
+  await page.getByRole('button',{name:'Pause import'}).click();
+  await expect(status).toContainText('Import paused');
+  await page.getByRole('link',{name:'terminal',exact:true}).click();
+  const history = page.getByRole('region',{name:'Your trade history'});
+  await expect(history).toContainText('100 fills saved');
+  await expect(history.getByRole('table')).toHaveCount(0);
+  expect(cursors).toEqual([null,'fill-100']);
+  await history.getByRole('button',{name:'Resume import'}).click();
+  await expect(history).toContainText('101/101');
+  await history.locator('summary').click();
+  await expect(history).toContainText('No prediction scores yet');
+  expect(cursors).toEqual([null,'fill-100','fill-100','fill-200']);
+
+  await broker.advance(page,180_000);
+  const at = new Date(broker.now-60_000).toISOString();
+  broker.activities.push(...fills(204).slice(-2).map((fill,i)=>({
+    ...fill,transaction_time:i ? at : new Date(broker.now-120_000).toISOString(),
+  })));
+  broker.orders.push({id:'order-203',symbol:'SPY',side:'sell',qty:'1',filled_qty:'1',status:'filled',type:'market',
+    client_order_id:'recent-sell',submitted_at:at,updated_at:at,filled_at:at,filled_avg_price:'102'});
+  const reconcile = page.getByRole('button',{name:'Reconcile',exact:true});
+  await reconcile.click();
+  await expect(history).toContainText('102/102');
+  await expect(history).toContainText('Previous exitWin');
+  await reconcile.click();
+  await expect(history.getByRole('button',{name:'Refresh'})).toBeEnabled();
+  expect(cursors.slice(4)).toEqual(['fill-202']);
+  expect(broker.writes).toEqual([]);
+  expect(broker.errors).toEqual([]);
+});
+
 test('Resume after 1,700 fills accepts a short sale at a page boundary and its cover on the next page', async ({ page }) => {
   const broker = new BrokerFixture();
   const rows = fills(1802);
