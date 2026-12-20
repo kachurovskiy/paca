@@ -23,11 +23,10 @@ export function attachFutureDate(element: HTMLElement, chart: IChartApi, timelin
     const x = axis.logicalToCoordinate(index);
     if (x === null || x < 0 || x > axis.width()) return hide();
     let text: string;
-    if (known !== undefined) text = crosshairDate.format(known * 1000);
+    if (known !== undefined) text = (interval() < 86400 ? crosshairTime : crosshairDate).format(known * 1000);
     else {
       const steps = index - times.length + 1;
-      // Beyond a daily projection on an intraday chart, continue in daily steps.
-      const seconds = last > real ? Math.max(interval(), 86400) : interval();
+      const seconds = interval();
       if (seconds < 86400) text = 'Est. ' + crosshairTime.format((last + steps * seconds) * 1000);
       else {
         const cadence: Cadence = seconds === 86400 ? 'daily' : seconds === 604800 ? 'weekly' : 'monthly';

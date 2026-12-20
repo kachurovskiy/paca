@@ -2,7 +2,8 @@ import { useEffect, useMemo, useState } from 'preact/hooks';
 import type { Session } from '../app/session';
 import { tradingDate } from '../core/exchange-session';
 import { candles } from '../charting/data';
-import type { ChartConfig, ProjectionPreferences } from '../charting/workspace';
+import { INTERVALS, type ChartConfig, type ProjectionPreferences } from '../charting/workspace';
+import { projectionTimeline, sessionOffsets } from '../charting/projection-timeline';
 import type { Candle } from '../charting/types';
 import { forecast, historyThroughCandle, projectionWindow, horizons, projectionOptions, projectionDates, requiredBars, type HorizonSetting, type Projection } from '../charting/projection';
 import { pastProjections, type PastProjection } from '../charting/past-projections';
@@ -33,7 +34,7 @@ export function ProjectionControl({chart, change}: {chart: ChartConfig; change: 
 interface Inputs { key: string; days: string[]; daily?: Candle[]; error?: string }
 interface State { projection?: Projection; past?: PastProjection[]; history?: Candle[]; message?: string }
 
-export function useProjection(session: Session, config: ChartConfig, bars: Candle[], ready: boolean, replaying: boolean, anchor?: number): State {
+export function useProjection(session: Session, config: ChartConfig, bars: Candle[], ready: boolean, replaying: boolean, anchor?: number) {
   const horizon = horizonFor(config);
   const adjustVolatility = config.projectionPreferences?.[config.symbol]?.adjustVolatility !== false;
   const options = useMemo(() => projectionOptions(config.timeframe, horizon ?? 'auto', adjustVolatility),
@@ -64,6 +65,10 @@ export function useProjection(session: Session, config: ChartConfig, bars: Candl
   }, [session, key]);
   const future = useMemo(() => date ? projectionDates(date, cadence, remaining, inputs?.days ?? [])
     : {times:[], estimated:false}, [date, cadence, remaining, inputs]);
+  // A tick in the current session doesn't change the completed sessions used for spacing.
+  const offsets = useMemo(() => date && intraday
+    ? sessionOffsets(bars, INTERVALS.find(t=>t.value===config.timeframe)!.seconds, config.extended) : [0],
+    [date, intraday, config.symbol, config.timeframe, config.extended, bars[0]?.time]);
   const state = useMemo<State>(() => {
     if (!horizon) return {};
     if (replaying) return {message:'Paused during replay'};
@@ -76,17 +81,19 @@ export function useProjection(session: Session, config: ChartConfig, bars: Candl
     if (history.length < minimum)
       return {message:`Need ${minimum} ${cadence} bars · ${history.length} available`};
     const projection = forecast(history, options, anchor === undefined ? undefined : segment.actual,
-      count => ({times: future.times.slice(0, count), estimated: future.estimated}));
+      count => ({times: future.times.slice(0, count).map(t => t + offsets.at(-1)!), estimated: future.estimated}));
     if (!projection) return {message:horizon === 'auto' ? 'Too few separate patterns for any horizon.' : 'Too few separate patterns. Try a shorter horizon.'};
     return {history, projection};
-  }, [horizon, replaying, ready, segment, anchor, future, key, inputs, intraday, bars.length, options, cadence]);
+  }, [horizon, replaying, ready, segment, anchor, future, key, inputs, intraday, bars.length, options, cadence, offsets]);
 
   const complete = useProjectionHistory(anchor === undefined ? state.history : undefined);
   const displayed = useProjectionHistory(complete && intraday ? bars : undefined);
   const checks = useMemo(() => complete && pastProjections(complete, date, options, displayed),
     [complete, date, options, displayed]);
   const past = useProjectionChecks(checks);
-  return {...state, past};
+  const stepsAhead = state.projection ? state.projection.steps - (state.projection.comparison?.actual.length ?? 0) : 0;
+  const slots = useMemo(() => projectionTimeline(future.times, offsets, stepsAhead), [future, offsets, stepsAhead]);
+  return {...state, past, slots};
 }
 
 const dateLabel = new Intl.DateTimeFormat('en-US', {timeZone:'America/New_York', month:'short', day:'numeric', year:'numeric'});
@@ -182,6 +189,7 @@ export function ProjectionLegend({state, remove, anchor, intraday, picking, pick
         <HistoricalSkill score={score} steps={steps} cadence={p.cadence} intraday={intraday}/>
         {panel === 'summary' && <>
           <p>The dashed line shows the median return after the {p.samples.length} closest historical patterns, each covering 20 price moves. The shaded band shows the middle half of those outcomes at each step. {comparison ? 'Only prices through the selected candle determine the forecast.' : 'Future prices can fall outside this range.'}</p>
+          {intraday && steps > n && <p>Each projected day spans a typical session on this chart. Hover anywhere in that session to see its projected close.</p>}
           {p.estimated && <p>Estimated weekdays. Exchange holidays may differ.</p>}
           <details><summary>Pattern end dates</summary>{p.samples.map(t => dateLabel.format(t*1000)).join(' · ')}</details>
         </>}

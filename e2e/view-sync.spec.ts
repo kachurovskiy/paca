@@ -1,5 +1,6 @@
 import { expect, test, type Page } from '@playwright/test';
-import type { CandlestickData, IChartApi } from 'lightweight-charts';
+import { calendarTimeToUtc, nextDate } from '../src/core/exchange-session';
+import type { CandlestickData, IChartApi, UTCTimestamp } from 'lightweight-charts';
 import { BrokerFixture, unlock } from './support/broker';
 
 type ChartWindow = Window & { __pacaChartTest: Record<string,IChartApi> };
@@ -189,10 +190,44 @@ test('vertical panning releases auto scale only in the dragged pane and resets o
   expect(broker.errors).toEqual([]);
 });
 
-test('a daily projection extends one pane without adding prices or stretching linked histories',async({page})=>{
-  const broker=await setup(page,800);
-  await aligned(page,.01);
-  const original=(await ranges(page))['chart-1']!;
+test('hourly projections use the same session width as historical bars with Ext on and off',async({page},info)=>{
+  const broker=await setup(page);
+  await page.getByRole('button',{name:'1 chart',exact:true}).click();
+  const day='2026-09-17';
+  const weekdays=(offset:number,n:number)=>Array.from({length:n},(_,i)=>nextDate(day,i+offset))
+    .filter(date=>![0,6].includes(new Date(date).getUTCDay()));
+  const dates=weekdays(1,200);
+  const hourly=weekdays(-210,211).flatMap(date=>Array.from({length:date===day?7:16},(_,i)=>
+    calendarTimeToUtc(date,String(i+4).padStart(2,'0')+':00')));
+  const daily=weekdays(-1650,1651).map(date=>calendarTimeToUtc(date,'00:00'));
+  await page.route('**/v2/calendar?*',route=>route.fulfill({json:dates.map(date=>({date,open:'09:30',close:'16:00'}))}));
+  await page.route('**/v2/stocks/SPY/bars?*',route=>{
+    const times=new URL(route.request().url()).searchParams.get('timeframe')==='1Day'?daily:hourly;
+    return route.fulfill({json:{bars:times.map((time,i)=>{
+      const c=101+Math.sin(i/7)*3+Math.sin(i/15);
+      return {t:new Date(time).toISOString(),o:c,c,h:c+1,l:c-1,v:100};
+    }),next_page_token:null}});
+  });
+  const chart=page.locator('[data-chart-id="chart-1"]');
+  await page.getByRole('button',{name:'1h',exact:true}).click();
+  await expect(chart.locator('.bar-count')).toHaveText(hourly.length.toLocaleString('en-US')+' bars');
+  await page.getByRole('button',{name:'Projection',exact:true}).click();
+  await expect(chart.getByTitle('Projection details')).toContainText('daily · 6M');
+  const scale=()=>page.evaluate(()=>{
+    const api=(window as unknown as ChartWindow).__pacaChartTest['chart-1'];
+    const bars=api.panes()[0].getSeries()[0].data(),axis=api.timeScale();
+    return {real:bars.length,history:bars.length-axis.getVisibleLogicalRange()!.from,extra:axis.getVisibleLogicalRange()!.to-bars.length+1,
+      end:axis.getVisibleRange()!.to as UTCTimestamp};
+  });
+  await chart.screenshot({path:info.outputPath('hourly-extended.png')});
+  await expect.poll(scale).toMatchObject({real:hourly.length,history:expect.closeTo(126*16,1),extra:expect.closeTo(126*16+5,1),end:calendarTimeToUtc(dates[125],'19:00')/1000});
+  await page.getByLabel('Ext',{exact:true}).uncheck();
+  await expect.poll(scale).toMatchObject({real:(hourly.length-7)/16*6+1,history:expect.closeTo(126*6,1),extra:expect.closeTo(126*6+5,1),end:calendarTimeToUtc(dates[125],'15:00')/1000});
+  await chart.screenshot({path:info.outputPath('hourly-regular.png')});
+  expect(broker.errors).toEqual([]);
+});
+
+async function mockProjectionHistory(page:Page,broker:BrokerFixture){
   await page.route('**/v2/stocks/SPY/bars?*',route=>{
     if(new URL(route.request().url()).searchParams.get('timeframe')!=='1Day')return route.fallback();
     return route.fulfill({json:{bars:Array.from({length:1100},(_,i)=>{
@@ -200,6 +235,35 @@ test('a daily projection extends one pane without adding prices or stretching li
       return {t:new Date(broker.now-(1100-i)*86_400_000).toISOString(),o:c,c,h:c+1,l:c-1,v:100};
     }),next_page_token:null}});
   });
+}
+
+test('a minute chart fits a six-month projection and restores the original zoom when disabled',async({page},info)=>{
+  const broker=await setup(page,5000);
+  await page.getByRole('button',{name:'1 chart',exact:true}).click();
+  await page.getByRole('button',{name:'1m',exact:true}).click();
+  const view=()=>page.evaluate(()=>{
+    const api=(window as unknown as ChartWindow).__pacaChartTest['chart-1'];
+    const bars=api.panes()[0].getSeries()[0].data();
+    const range=api.timeScale().getVisibleLogicalRange();
+    return {step:Number(bars[1]?.time)-Number(bars[0]?.time),length:bars.length,from:range?.from,to:range?.to};
+  });
+  await expect.poll(view).toMatchObject({step:60,length:5000,from:expect.any(Number)});
+  const prior=await view();
+  await mockProjectionHistory(page,broker);
+  const control=page.getByRole('button',{name:'Projection',exact:true});
+  await control.click();
+  await expect.poll(view).toMatchObject({length:5000,from:expect.closeTo(0,1),to:expect.closeTo(5000+126*1440+4,1)});
+  await page.locator('.chart-canvas').screenshot({path:info.outputPath('minute.png')});
+  await control.click();
+  await expect.poll(view).toMatchObject({from:expect.closeTo(prior.from!,1),to:expect.closeTo(prior.to!,1)});
+  expect(broker.errors).toEqual([]);
+});
+
+test('a daily projection extends one pane without adding prices or stretching linked histories',async({page})=>{
+  const broker=await setup(page,800);
+  await aligned(page,.01);
+  const original=(await ranges(page))['chart-1']!;
+  await mockProjectionHistory(page,broker);
   const control=page.getByRole('button',{name:'Projection',exact:true});
   await control.click();
   await page.getByLabel('Projection horizon').selectOption('6M');
@@ -209,19 +273,24 @@ test('a daily projection extends one pane without adding prices or stretching li
     const range=chart.timeScale().getVisibleLogicalRange()!;
     return {real:candles.length, last:Number(candles.at(-1)?.time), margin:range.to-candles.length+1};
   });
-  await expect.poll(state).toMatchObject({real:800, margin:expect.closeTo(131,2)});
+  // This fixture has continuous five-minute bars, including the overnight session.
+  const margin=126*24*12+5;
+  await expect.poll(state).toMatchObject({real:800, margin:expect.closeTo(margin,2)});
   const views=await ranges(page);
+  expect(views['chart-1']!.from).toBeCloseTo((await state()).last-799*300,1);
   for(const [id,view] of Object.entries(views)){
+    if(id==='chart-1')continue;
     expect(view!.from).toBeCloseTo(original.from,1);
-    if(id!=='chart-1')expect(view!.to).toBeCloseTo(original.to,1);
+    expect(view!.to).toBeCloseTo(original.to,1);
   }
   const last=(await state()).last;
   broker.tradePrice=104;
   await broker.advance(page,300_000);
-  await expect.poll(state).toMatchObject({real:801,last:last+300,margin:expect.closeTo(131,2)});
+  await expect.poll(state).toMatchObject({real:801,last:last+300,margin:expect.closeTo(margin,2)});
   await control.click();
   await aligned(page,.01);
   await expect.poll(state).toMatchObject({real:801,margin:expect.closeTo(5,2)});
+  expect((await ranges(page))['chart-1']!.from).toBeCloseTo(original.from+300,1);
   expect(broker.errors).toEqual([]);
   expect(broker.writes).toEqual([]);
 });

@@ -9,6 +9,7 @@ import { INDICATORS, UP as up, DOWN as down, heikinAshi, indicatorLabel, plotCol
 import type { Candle, IndicatorInstance } from '../charting/types';
 import { drawingColor } from '../charting/drawing-colors';
 import { ProjectionLayer } from '../charting/projection-layer';
+import { ProjectionView } from '../charting/projection-timeline';
 import { projectedPrice, ProjectionLegend, useProjection } from './chart-projection';
 import { matchReturn, SetupLayer } from '../charting/setup-plot';
 import type { TradeSetup } from './trade-setup';
@@ -33,7 +34,7 @@ export class ChartLink {
   subscribe(listener: CrosshairListener) { this.listeners.add(listener); return () => this.listeners.delete(listener); }
   move(source: string, time: number | null) { if(this.publishing) return; this.publishing=true; try { this.listeners.forEach(l=>l(source,time)); } finally {this.publishing=false;} }
 }
-type ChartRuntime = { chart: IChartApi; main: ISeriesApi<SeriesType>; data: SeriesData; baseline?: number; indicators: ISeriesApi<SeriesType>[]; studyKey?: string; studies: Map<string,{series:ISeriesApi<SeriesType>[];fills:BandFill[]}>; lines: IPriceLine[]; layer: DrawingLayer; setupLayer: SetupLayer; projectionLayer: ProjectionLayer; calendar?: ISeriesApi<'Line'>; compare?: ISeriesApi<'Line'>; compareSymbol?: string };
+type ChartRuntime = { chart: IChartApi; main: ISeriesApi<SeriesType>; data: SeriesData; baseline?: number; indicators: ISeriesApi<SeriesType>[]; studyKey?: string; studies: Map<string,{series:ISeriesApi<SeriesType>[];fills:BandFill[]}>; lines: IPriceLine[]; layer: DrawingLayer; setupLayer: SetupLayer; projectionLayer: ProjectionLayer; calendar?: ISeriesApi<'Line'>; slots?: number[]; compare?: ISeriesApi<'Line'>; compareSymbol?: string };
 function editorAbove(drawing: Drawing, runtime?: ChartRuntime) {
   if (!runtime) return false;
   const {target, stop} = positionLevels(drawing.tool, drawing.points);
@@ -58,6 +59,7 @@ export function ChartPane({ session, config, active, maximized, tool, magnet, li
   current.current={config,tool,magnet,change,active,syncCrosshair,activate,done,hidden,locked};
   const dataRef=useRef<Candle[]>([]),input=useRef<ReturnType<typeof attachDrawingInput>>();
   const times=useRef<number[]>([]), observed=useRef<number[]>([]);
+  const projectionView=useMemo(()=>new ProjectionView(),[config.id,config.type]);
   const [hoverTime,setHoverTime]=useState<number>();
   const compared = useChartHistory(session.market, market, config.compare, config.timeframe);
   const primary = useChartHistory(session.market, market, config.symbol, config.timeframe, compared.loadOlder);
@@ -114,7 +116,7 @@ export function ChartPane({ session, config, active, maximized, tool, magnet, li
     if (!config.projection) change({projection:'1M'});
   };
   const projected = useProjection(session, config, bars, ready, replay !== null, projectionStart);
-  const {projection} = projected;
+  const {projection, slots:future} = projected;
   const preferences = config.projectionPreferences?.[config.symbol] ?? {};
   const past = useMemo(() => preferences.showPast ? projected.past?.filter(path => path.onChart) : undefined,
     [preferences.showPast, projected.past]);
@@ -137,20 +139,19 @@ export function ChartPane({ session, config, active, maximized, tool, magnet, li
     const borderColor=color('--line'), gridColor=color('--grid'), blue=color('--accent');
     const crosshairLine={color:color('--muted'),labelBackgroundColor:color('--text')};
     const currentInterval=()=>INTERVALS.find(t=>t.value===current.current.config.timeframe)!.seconds;
-    const intraday=(time:Time)=>currentInterval()<86400 && Number(time)<=(dataRef.current.at(-1)?.time??Infinity);
     const chart=createChart(host.current,{autoSize:true,
       layout:{background:{type:ColorType.Solid,color:color('--surface')},textColor:color('--secondary'),fontFamily:'DM Sans Variable, system-ui',fontSize:12,
         panes:{separatorColor:borderColor,separatorHoverColor:color('--border'),enableResize:true}},
       grid:{vertLines:{color:gridColor},horzLines:{color:gridColor}},
       crosshair:{mode:CrosshairMode.Normal,vertLine:crosshairLine,horzLine:crosshairLine},
       leftPriceScale:{borderColor},rightPriceScale:{borderColor,minimumWidth:62},
-      timeScale:{borderColor,timeVisible:true,secondsVisible:false,rightOffset:5,minBarSpacing:.01,lockVisibleTimeRangeOnResize:true,
+      timeScale:{borderColor,timeVisible:true,secondsVisible:false,rightOffset:5,minBarSpacing:.001,lockVisibleTimeRangeOnResize:true,
         tickMarkFormatter:(time:Time,type:TickMarkType)=>{
           // Let the chart label calendar boundaries using the year and month it grouped the bars into.
           if(type===TickMarkType.Year || type===TickMarkType.Month)return null;
-          return (type!==TickMarkType.DayOfMonth && intraday(time)?timeLabel:dateLabel).format(Number(time)*1000);
+          return (type!==TickMarkType.DayOfMonth && currentInterval()<86400?timeLabel:dateLabel).format(Number(time)*1000);
         }},
-      localization:{locale:'en-US',timeFormatter:(time:Time)=>(intraday(time)?crosshairTime:crosshairDate).format(Number(time)*1000)}});
+      localization:{locale:'en-US',timeFormatter:(time:Time)=>(currentInterval()<86400?crosshairTime:crosshairDate).format(Number(time)*1000)}});
     let main: ISeriesApi<SeriesType>;
     const common={priceLineVisible:true,lastValueVisible:true};
     if(['Candles','Hollow candles','Heikin Ashi'].includes(config.type))main=chart.addSeries(CandlestickSeries,{...common,upColor:config.type==='Hollow candles'?'transparent':up,downColor:down,borderUpColor:up,borderDownColor:down,wickUpColor:up,wickDownColor:down});
@@ -171,8 +172,8 @@ export function ChartPane({ session, config, active, maximized, tool, magnet, li
         // Sync the observed window only. A daily projection on a minute chart
         // must not introduce months of empty minutes on the other panes.
         const real=observed.current, extra=times.current.length-real.length;
-        const to=range.to>real.length-1 ? Math.max(real.length-1,range.to-extra) : range.to;
-        return {from:timeAtIndex(range.from,real,interval),to:timeAtIndex(to,real,interval)};},
+        const {from,to}=projectionView.observed(range,real.length,extra);
+        return {from:timeAtIndex(from,real,interval),to:timeAtIndex(to,real,interval)};},
       apply:range=>{if(!times.current.length)return;const interval=currentInterval();
         const real=observed.current, to=indexAtTime(range.to,real,interval);
         chart.timeScale().setVisibleLogicalRange({from:indexAtTime(range.from,real,interval),to:to+(to>=real.length-1?times.current.length-real.length:0)});}
@@ -259,14 +260,20 @@ export function ChartPane({ session, config, active, maximized, tool, magnet, li
         comparisonBars=comparison.filter(b=>(config.extended||interval>=86400||regularCandle(b))&&(!bars.length||b.time<=bars.at(-1)!.time));
         r.data.write(r.compare,comparisonBars.map(b=>({time:timestamp(b.time),value:b.close})));
       }else if(r.compare)r.data.write(r.compare,[]);
-      const previousSteps=times.current.length-observed.current.length;
-      const real=observed.current=comparisonBars.length?[...new Set([...barTimes,...comparisonBars.map(b=>b.time)])].sort((a,b)=>a-b):barTimes;
+      const previousReal=observed.current.length, previousSteps=times.current.length-previousReal;
+      const real=comparisonBars.length?[...new Set([...barTimes,...comparisonBars.map(b=>b.time)])].sort((a,b)=>a-b):barTimes;
       // Historical steps share real timestamps. Only add whitespace beyond the observed window.
-      const future=projection?.points.slice(1 + (projection.comparison?.actual.length ?? 0)).map(p=>p.time)??[];
-      if(future.length&&!r.calendar)r.calendar=r.chart.addSeries(LineSeries,{priceLineVisible:false,lastValueVisible:false,crosshairMarkerVisible:false});
-      if(r.calendar)r.data.write(r.calendar,future.map(time=>({time:timestamp(time)})));
+      if(!future.length)times.current=real;
+      else if(r.slots!==future || real.length!==previousReal || real.some((t,i)=>t!==observed.current[i])){
+        times.current=real.concat(future);
+      }
+      observed.current=real;
+      if(r.slots!==future){
+        if(future.length&&!r.calendar)r.calendar=r.chart.addSeries(LineSeries,{priceLineVisible:false,lastValueVisible:false,crosshairMarkerVisible:false});
+        r.calendar?.setData(future.map(time=>({time:timestamp(time)})));
+        r.slots=future;
+      }
       r.projectionLayer.update(projection, past);
-      times.current=future.length?[...real,...future]:real;
       const key=`${source}:${config.type}`;
       const focus = projection?.comparison ? `${key}/${projection.anchor}/${projection.points.length}` : '';
       const overview = interval >= 86400 && config.projection === 'auto' ? past?.[1] ?? past?.[0] : undefined;
@@ -285,10 +292,14 @@ export function ChartPane({ session, config, active, maximized, tool, magnet, li
         r.chart.timeScale().setVisibleLogicalRange({from, to:times.current.length + 4});
         focusedProjection.current = identity.current = key;
       }
-      else if(bars.length&&identity.current!==key){if(!link.views.align(config.id))r.chart.timeScale().setVisibleLogicalRange({from:Math.max(0,real.length-100),to:times.current.length+4});identity.current=key;}
+      else if(bars.length&&identity.current!==key){
+        if(!link.views.align(config.id))r.chart.timeScale().setVisibleLogicalRange(projectionView.range(real.length,future.length,interval));
+        identity.current=key;
+      }
       else if(projectionStart===undefined && previousSteps!==future.length && real.length && (future.length || rightOffset>=0)){
-        const from=prior && rightOffset>=0 && prior.from<real.length-1 ? prior.from : Math.max(0,real.length-100);
-        r.chart.timeScale().setVisibleLogicalRange({from,to:times.current.length+4});
+        const previous=prior && rightOffset>=0 && prior.from<previousReal-1
+          ? projectionView.observed(prior,previousReal,previousSteps) : undefined;
+        r.chart.timeScale().setVisibleLogicalRange(projectionView.range(real.length,future.length,interval,previous,previousReal));
       }
       else if(link.views.follows(config.id)&&link.views.align(config.id)){/* Keep the shared time window as this pane refreshes. */}
       else if(rightOffset>=0){
@@ -298,13 +309,13 @@ export function ChartPane({ session, config, active, maximized, tool, magnet, li
     });
     // Data can advance the time window while range notifications are muted (including rolling history).
     link.views.changed(config.id);
-  },[source,bars,projection,past,projectionStart,config.projection,config.type,config.indicators,hideStudies,comparison,config.compare]);
+  },[source,bars,projection,past,future,projectionStart,config.projection,config.type,config.indicators,hideStudies,comparison,config.compare]);
   const visibleDrawings=useMemo(()=>hidden?[]:config.drawings.filter(d=>d.symbol===config.symbol&&!d.hidden),
     [hidden,config.drawings,config.symbol]);
   useEffect(()=>{
     const interval=INTERVALS.find(t=>t.value===config.timeframe)!.seconds;
     runtime.current?.layer.update(visibleDrawings,bars,times.current,interval);
-  },[visibleDrawings,config.timeframe,config.type,bars,projection,comparison,config.compare]);
+  },[visibleDrawings,config.timeframe,config.type,bars,projection,future,comparison,config.compare]);
   useEffect(()=>{
     const r=runtime.current;if(!r)return;for(const l of r.lines)r.main.removePriceLine(l);r.lines=[];
     if(replay!==null||hideOrders)return;
@@ -323,8 +334,8 @@ export function ChartPane({ session, config, active, maximized, tool, magnet, li
   // should never move the chart while someone is inspecting the candles.
   const latest = () => {
     const scale=runtime.current?.chart.timeScale();
-    if (times.current.length > observed.current.length)
-      scale?.setVisibleLogicalRange({from:Math.max(0,observed.current.length-100),to:times.current.length+4});
+    const extra=times.current.length-observed.current.length;
+    if (extra) scale?.setVisibleLogicalRange(projectionView.range(observed.current.length,extra,seconds));
     else scale?.scrollToRealTime();
   };
   const navigation = setup?.navigate;
@@ -346,7 +357,7 @@ export function ChartPane({ session, config, active, maximized, tool, magnet, li
     };
     navigation.current = visit;
     return () => { if (navigation.current === visit) navigation.current = undefined; };
-  }, [navigation, config.id, link]);
+  }, [navigation, config.id, config.timeframe, projectionView, link]);
   const selectedDrawing=selected&&visibleDrawings.find(d=>d.id===selected);
   useLayoutEffect(()=>{if(selected&&!selectedDrawing)setSelected(undefined);},[selected,selectedDrawing]);
   const editDrawing=(next:Drawing)=>change({drawings:config.drawings.map(d=>d.id===next.id?next:d)});
@@ -354,7 +365,9 @@ export function ChartPane({ session, config, active, maximized, tool, magnet, li
   const startIndex = projectionStart === undefined || !canProject ? -1 : candleIndex(bars, projectionStart);
   const hoveredPath = hoverTime && projection && (hoverTime > projection.anchor ? projection :
     past?.find(path => hoverTime > path.anchor && hoverTime <= path.points.at(-1)!.time));
-  const forecast = hoveredPath && hoveredPath.points.find(p => p.time === hoverTime);
+  // Every slot within a projected session refers to its single daily estimate.
+  const futureHover = hoverTime !== undefined && hoverTime > (bars.at(-1)?.time ?? Infinity);
+  const forecast = hoveredPath && hoveredPath.points.find(p => futureHover ? p.time >= hoverTime : p.time === hoverTime);
   const last=hover??bars.at(-1), seconds=INTERVALS.find(t=>t.value===config.timeframe)!.seconds;
   const remaining=last?Math.ceil(last.time+seconds-now/1000):0;
   const saveImage=()=>{try{const canvas=runtime.current?.chart.takeScreenshot(true);if(!canvas)return;const link=document.createElement('a');link.download=`paca-${config.symbol}-${config.timeframe}.png`;link.href=canvas.toDataURL('image/png');link.click();}catch(e){notice(`PNG export: ${e instanceof Error?e.message:'unavailable'}`);}};

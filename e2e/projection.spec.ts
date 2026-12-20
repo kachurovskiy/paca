@@ -211,12 +211,13 @@ test('projection extends only the chosen chart and is independent of candles, or
   const rect = (await chart.locator('.chart-canvas').boundingBox())!;
   const labels = await chartLabels(page);
   const sessions = dates.slice(0,63).map(sessionLabel);
-  const readDates = () => labels.evaluate(set => [...set].filter(text => /, 20\d\d$/.test(text)));
+  const readDates = () => labels.evaluate(set => [...set].filter(text => /, 20\d\d, \d+:\d+ [AP]M$/.test(text)));
   await page.mouse.move(rect.x+(rect.width-70)*.85, rect.y+rect.height*.5);
   await expect(chart.locator('.chart-ohlc')).toContainText('Projection');
   await chart.screenshot({path:info.outputPath('projection-date.png')});
-  await expect.poll(readDates).toContainEqual(expect.stringMatching(/, 20\d\d$/));
-  const date = (await readDates()).at(-1)!;
+  await expect.poll(readDates).not.toHaveLength(0);
+  const slot = (await readDates()).at(-1)!;
+  const date = slot.slice(0,slot.lastIndexOf(','));
   expect(sessions).toContain(date);
   await expect(chart.locator('.chart-ohlc')).toContainText(date);
   const tool = page.getByLabel('Drawing tool',{exact:true});
@@ -224,8 +225,8 @@ test('projection extends only the chosen chart and is independent of candles, or
   await tool.selectOption('Dot');
   await page.mouse.move(rect.x+(rect.width-70)*.85, rect.y+rect.height*.5);
   await expect(axisDate).toBeVisible();
-  await expect(axisDate).toHaveText(date);
-  await page.mouse.move(rect.x+rect.width*.31, rect.y+rect.height*.5);
+  await expect(axisDate).toHaveText(slot);
+  await legend.hover();
   await expect(axisDate).toBeHidden();
   await tool.selectOption('Cursor');
   const download=page.waitForEvent('download');
