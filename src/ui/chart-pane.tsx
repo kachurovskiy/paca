@@ -299,10 +299,12 @@ export function ChartPane({ session, config, active, maximized, tool, magnet, li
     // Data can advance the time window while range notifications are muted (including rolling history).
     link.views.changed(config.id);
   },[source,bars,projection,past,projectionStart,config.projection,config.type,config.indicators,hideStudies,comparison,config.compare]);
+  const visibleDrawings=useMemo(()=>hidden?[]:config.drawings.filter(d=>d.symbol===config.symbol&&!d.hidden),
+    [hidden,config.drawings,config.symbol]);
   useEffect(()=>{
     const interval=INTERVALS.find(t=>t.value===config.timeframe)!.seconds;
-    runtime.current?.layer.update(hidden?[]:config.drawings.filter(d=>d.symbol===config.symbol),bars,times.current,interval);
-  },[hidden,config.drawings,config.symbol,config.timeframe,config.type,bars,projection,comparison,config.compare]);
+    runtime.current?.layer.update(visibleDrawings,bars,times.current,interval);
+  },[visibleDrawings,config.timeframe,config.type,bars,projection,comparison,config.compare]);
   useEffect(()=>{
     const r=runtime.current;if(!r)return;for(const l of r.lines)r.main.removePriceLine(l);r.lines=[];
     if(replay!==null||hideOrders)return;
@@ -345,7 +347,8 @@ export function ChartPane({ session, config, active, maximized, tool, magnet, li
     navigation.current = visit;
     return () => { if (navigation.current === visit) navigation.current = undefined; };
   }, [navigation, config.id, link]);
-  const selectedDrawing=selected&&config.drawings.find(d=>d.id===selected&&d.symbol===config.symbol);
+  const selectedDrawing=selected&&visibleDrawings.find(d=>d.id===selected);
+  useLayoutEffect(()=>{if(selected&&!selectedDrawing)setSelected(undefined);},[selected,selectedDrawing]);
   const editDrawing=(next:Drawing)=>change({drawings:config.drawings.map(d=>d.id===next.id?next:d)});
   const removeDrawing=()=>{change({drawings:config.drawings.filter(d=>d.id!==selected)});setSelected(undefined);};
   const startIndex = projectionStart === undefined || !canProject ? -1 : candleIndex(bars, projectionStart);

@@ -89,7 +89,7 @@ export const INTERVALS: { value: Timeframe; label: string; seconds: number }[] =
 export const CHART_TYPES = ['Candles', 'Hollow candles', 'Heikin Ashi', 'Bars', 'Line', 'Line with markers', 'Step line', 'Area', 'Baseline', 'Columns'] as const;
 export type ChartType = typeof CHART_TYPES[number];
 export type { ChartPoint } from './types';
-export interface Drawing { id: string; symbol: string; tool: DrawingTool; points: ChartPoint[]; color: string; text?: string }
+export interface Drawing { id: string; symbol: string; tool: DrawingTool; points: ChartPoint[]; color: string; text?: string; hidden?: boolean }
 export interface PriceAlert { id: string; symbol: string; price: number; direction: 'crossing' | 'up' | 'down'; triggeredAt?: string; createdAt: string }
 export interface ProjectionPreferences { showPast?: boolean; adjustVolatility?: boolean }
 export interface ChartConfig { id: string; projection?: HorizonSetting; projectionPreferences?: Record<string, ProjectionPreferences>; symbol: string; timeframe: Timeframe; type: ChartType; scale: 'normal' | 'log' | 'percent' | 'indexed'; inverted?: boolean; extended: boolean; indicators: IndicatorInstance[]; drawings: Drawing[]; compare: string }
@@ -135,7 +135,8 @@ export function readWorkspace(vault: Pick<Vault, 'get'>, symbols: string[]): Wor
     const drawings: Drawing[] = Array.isArray(s.drawings) ? s.drawings.filter((d): d is Drawing => record(d) && typeof d.id === 'string' && validSymbol(d.symbol)
       && drawingTool(d.tool) && Array.isArray(d.points) && validPointCount(d.tool,d.points.length) && d.points.every(point) && typeof d.color === 'string' && /^#[0-9a-f]{6}$/i.test(d.color)
       && (!positionTool(d.tool) || d.points.length===2 || (d.points[1].time===d.points[2].time && validPosition(d.tool,positionLevels(d.tool,d.points))))
-      && (d.text === undefined || typeof d.text === 'string' && d.text.length <= 200)) : [];
+      && (d.text === undefined || typeof d.text === 'string' && d.text.length <= 200))
+      .map(d => d.hidden === undefined || typeof d.hidden === 'boolean' ? d : {...d, hidden:false}) : [];
     return { ...chart, symbol: validSymbol(s.symbol) ? s.symbol : chart.symbol,
       timeframe: INTERVALS.some(t => t.value === s.timeframe) ? s.timeframe as Timeframe : chart.timeframe,
       projectionPreferences: projectionPreferences(s.projectionPreferences),

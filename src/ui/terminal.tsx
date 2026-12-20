@@ -1,5 +1,5 @@
 import { stockPosition } from '../core/stock';
-import { useEffect, useLayoutEffect, useRef, useState } from 'preact/hooks';
+import { useEffect, useLayoutEffect, useMemo, useRef, useState } from 'preact/hooks';
 import type { Session } from '../app/session';
 import type { Vault } from '../core/vault';
 import type { Candle } from '../charting/types';
@@ -46,6 +46,7 @@ export function TerminalView({session,vault,symbols,changeWatchlist}:{session:Se
   };addEventListener('keydown',shortcut);return()=>removeEventListener('keydown',shortcut);},[workspace]);
   const link=useRef(new ChartLink()),prices=useRef(new Map<string,number>()),closePosition=useRef<(p:Position)=>Promise<void>>(),commandBusy=useRef(false);
   const visible=workspace.charts.slice(0,workspace.count),active=visible.find(c=>c.id===workspace.active)??visible[0];
+  const drawings=useMemo(()=>active.drawings.filter(d=>d.symbol===active.symbol),[active.drawings,active.symbol]);
   const setup=useTradeSetup(session,active,activeBars,workspace.riskPercent,
     riskPercent=>setWorkspace(w=>({...w,riskPercent})),!!replays[active.id]);
   const owner=(chart:ChartConfig)=>workspace.syncDrawings?{...chart,id:'shared'}:chart;
@@ -107,7 +108,7 @@ export function TerminalView({session,vault,symbols,changeWatchlist}:{session:Se
         setWorkspace(w=>({...w,syncDrawings:!w.syncDrawings,charts:w.syncDrawings?w.charts:shareDrawings(w.charts)}));
       }}
       objects={objects&&sidebar} toggleObjects={()=>{setObjects(!objects||!sidebar);setSidebar(true);}}
-      drawingCount={active.drawings.filter(d=>d.symbol===active.symbol).length} studyCount={active.indicators.length}
+      drawingCount={drawings.length} studyCount={active.indicators.length}
       remove={(drawings,studies)=>update(active.id,{
         ...(drawings?{drawings:active.drawings.filter(d=>d.symbol!==active.symbol)}:{}),
         ...(studies?{indicators:[]}:{}),
@@ -131,9 +132,28 @@ export function TerminalView({session,vault,symbols,changeWatchlist}:{session:Se
         change={patch=>update(c.id,patch)} indicators={()=>{setDialog(c.id);setWorkspace(w=>({...w,active:c.id}));}} replayChanged={replaying=>setReplays(r=>({...r,[c.id]:replaying}))}/>) }
     </ChartGrid>
     {sidebar&&<aside class={`workspace-sidebar ${setup.open?'with-setup':''}`}><div class="sidebar-content">
-      {objects?<section class="object-tree"><div class="section-heading"><h2>Object tree</h2><button class="icon-button" aria-label="Back to watchlist" onClick={()=>setObjects(false)}><Icon name="close"/></button></div><div class="object-tree-symbol">{active.symbol}<span>{active.drawings.filter(d=>d.symbol===active.symbol).length} drawings · {active.indicators.length} studies</span></div>
-        <div class="object-list">{active.drawings.filter(d=>d.symbol===active.symbol).map(d=><div key={d.id}><Icon name={toolIcon(d.tool)}/><span>{d.text||d.tool}<small>{money(d.points[0]?.price)}</small></span><button class="icon-button" aria-label={`Delete ${d.tool} drawing`} onClick={()=>update(active.id,{drawings:active.drawings.filter(v=>v.id!==d.id)})}><Icon name="trash" size={15}/></button></div>)}
-        {!active.drawings.some(d=>d.symbol===active.symbol)&&<p class="watchlist-empty">Choose a drawing tool on the left, then click the chart.</p>}</div>
+      {objects?<section class="object-tree">
+        <div class="section-heading"><h2>Object tree</h2><button class="icon-button" aria-label="Back to watchlist" onClick={()=>setObjects(false)}><Icon name="close"/></button></div>
+        <div class="object-tree-symbol">{active.symbol}<span>{drawings.length} drawings · {active.indicators.length} studies</span></div>
+        {controls.hideDrawings&&drawings.length>0&&<div class="object-tree-mask">Drawings hidden
+          <button onClick={()=>setControls({...controls,hideDrawings:false})}>Restore visibility</button>
+        </div>}
+        <div class="object-list">
+          {drawings.map(d=>{
+            const visibility=`${d.hidden?'Show':'Hide'} ${d.tool} drawing`;
+            return <div key={d.id} data-hidden={d.hidden||undefined}>
+              <Icon name={toolIcon(d.tool)}/>
+              <span title={d.text||d.tool}>{d.text||d.tool}<small>{money(d.points[0]?.price)}{d.hidden&&' · Hidden'}</small></span>
+              <button class="icon-button" aria-label={visibility} title={visibility}
+                onClick={()=>update(active.id,{drawings:active.drawings.map(v=>v===d?{...d,hidden:!d.hidden}:v)})}>
+                <Icon name={d.hidden?'eyeOff':'eye'} size={17}/>
+              </button>
+              <button class="icon-button" aria-label={`Delete ${d.tool} drawing`} title="Delete drawing"
+                onClick={()=>update(active.id,{drawings:active.drawings.filter(v=>v!==d)})}><Icon name="trash" size={15}/></button>
+            </div>;
+          })}
+          {!drawings.length&&<p class="watchlist-empty">Choose a drawing tool on the left, then click the chart.</p>}
+        </div>
         <button class="manage-studies" onClick={()=>setDialog(active.id)}><Icon name="indicators"/>Manage {active.indicators.length} studies</button>
       </section>:<Watchlist symbols={symbols} quotes={market.quotes} selected={active.symbol} choose={choose} change={changeWatchlist} notice={setNotice}/>}
       <QuickTrade session={session} chart={active} setup={setup} replaying={!!replays[active.id]} notice={setNotice} onCloseReady={fn=>{closePosition.current=fn;}}/>

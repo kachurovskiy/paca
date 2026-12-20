@@ -1,5 +1,6 @@
 import { test, expect, type Page } from '@playwright/test';
 import { BrokerFixture, PASSWORD, unlock } from './support/broker';
+import { chartLabels } from './support/chart-labels';
 import { VaultCipher } from '../src/core/vault';
 import type { Workspace } from '../src/charting/workspace';
 import { DRAWING_TOOLS, freehand, pointsNeeded, pathTool, textTool } from '../src/charting/tools';
@@ -79,6 +80,62 @@ test('future whitespace shows a time-axis estimate when placing and moving a bar
   await expect(date).toBeHidden();
   await expect(page.locator('.object-list small')).toHaveCount(1);
   expect(broker.errors).toEqual([]);
+});
+
+test('the object tree hides one drawing across undo, global visibility and reload',async({page},info)=>{
+  const {broker,x,y,tool}=await setup(page);
+  const items=page.locator('.object-list>div');
+  const first=items.first(), editor=page.locator('.drawing-edit');
+  const hide=first.getByRole('button',{name:'Hide Horizontal drawing'});
+  const show=first.getByRole('button',{name:'Show Horizontal drawing'});
+  const before=await chartLabels(page);
+  for(const height of [.35,.65]){
+    await tool.selectOption('Horizontal');
+    await page.mouse.click(x(.3),y(height));
+  }
+  await expect(items).toHaveCount(2);
+  const prices=await items.locator('small').allTextContents();
+  const labels=prices.map(p=>p.replace('$',''));
+  await expect.poll(()=>before.evaluate(set=>[...set])).toEqual(expect.arrayContaining(labels));
+  await page.mouse.click(x(.6),y(.35));
+  await expect(editor).toBeVisible();
+  await hide.click();
+  await expect(show).toBeVisible();
+  await expect(editor).toHaveCount(0);
+  await expect(items.last().getByRole('button',{name:'Hide Horizontal drawing'})).toBeVisible();
+  await page.screenshot({path:info.outputPath('object-visibility.png')});
+  await page.mouse.click(x(.6),y(.35));
+  await expect(editor).toHaveCount(0);
+  await page.mouse.click(x(.6),y(.65));
+  await expect(editor).toBeVisible();
+  await page.keyboard.press('Control+z');
+  await expect(hide).toBeVisible();
+  await expect(items.locator('small')).toHaveText(prices);
+  await page.keyboard.press('Control+Shift+z');
+  await expect(show).toBeVisible();
+  await page.getByRole('button',{name:'Hide drawings',exact:true}).click();
+  await page.getByRole('button',{name:'Restore visibility'}).click();
+  await expect(show).toBeVisible();
+  await tool.selectOption('Eraser');
+  await page.mouse.click(x(.6),y(.35));
+  await expect(items).toHaveCount(2);
+  const salt=await page.evaluate(()=>JSON.parse(localStorage.getItem('paca.vault.1')!).salt);
+  const cipher=await VaultCipher.derive(PASSWORD,Uint8Array.from(Buffer.from(salt,'base64')));
+  await expect.poll(async()=>{
+    const saved=await page.evaluate(()=>localStorage.getItem('paca.vault.1.workspace'));
+    return saved&&(await cipher.open(JSON.parse(saved),'paca.vault.1.workspace') as Workspace).charts[0].drawings.map(d=>!!d.hidden);
+  }).toEqual([true,false]);
+  await page.reload();await unlock(page);await broker.ready(page);
+  await page.getByRole('button',{name:'Object tree',exact:true}).click();
+  await expect(show).toBeVisible();
+  const after=await chartLabels(page);
+  await show.click();
+  await expect(items.locator('small')).toHaveText(prices);
+  // Hit testing uses the painted paths. The tree text updates before the next canvas frame.
+  await expect.poll(()=>after.evaluate(set=>[...set])).toEqual(expect.arrayContaining(labels));
+  await page.mouse.click(x(.6),y(.35));
+  await expect(editor).toBeVisible();
+  expect(broker.errors).toEqual([]);expect(broker.writes).toEqual([]);
 });
 
 test('drawing gestures create selectable, undoable objects and the eraser uses the painted line',async({page})=>{
@@ -185,6 +242,12 @@ test('group shortcuts, repeat, lock, visibility, sync and bulk removal work toge
   await expect(price).toHaveCount(0);
   await button('Sync drawings in layout').click();
   await expect(price).toHaveCount(2);
+  await button('Hide Horizontal drawing').first().click();
+  await page.locator('[data-chart-id="chart-1"] .chart-symbol').click();
+  await expect(button('Show Horizontal drawing')).toHaveCount(1);
+  await page.keyboard.press('Control+z');
+  await page.locator('[data-chart-id="chart-2"] .chart-symbol').click();
+  await expect(button('Hide Horizontal drawing')).toHaveCount(2);
   await button('Remove options').click();
   await page.getByRole('menuitem',{name:'Remove drawings (2)'}).click();
   await expect(price).toHaveCount(0);

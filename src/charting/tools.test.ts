@@ -36,6 +36,7 @@ test('layout sync merges independent drawings by ID and restores one copy per sy
   for(const chart of workspace.charts.slice(0,2)){
     chart.drawings=[{id:chart.id,symbol:chart.symbol,tool:'Horizontal',points:[{time:100,price:50}],color:'#123456'}];
   }
+  workspace.charts[0].drawings[0].hidden=true;
   workspace.syncDrawings=true;
   workspace.charts=shareDrawings(workspace.charts);
   const stored=workspaceForStorage(workspace);
@@ -44,8 +45,16 @@ test('layout sync merges independent drawings by ID and restores one copy per sy
   expect(restored.syncDrawings).toBe(true);
   for(const chart of restored.charts){
     expect(chart.drawings.map(d=>d.symbol)).toEqual(['SPY','QQQ']);
+    expect(chart.drawings.map(d=>d.hidden)).toEqual([true,undefined]);
   }
   expect(shareDrawings(restored.charts)[0].drawings).toHaveLength(2);
+});
+
+test('invalid visibility flags leave valid drawings available',()=>{
+  const workspace=initialWorkspace(['SPY']);
+  const line={id:'line',symbol:'SPY',tool:'Horizontal',points:[{time:100,price:50}],color:'#123456',hidden:'false'};
+  const saved={...workspace,charts:[{...workspace.charts[0],drawings:[line]}]};
+  expect(readWorkspace({get:()=>saved},[]).charts[0].drawings).toEqual([{...line,hidden:false}]);
 });
 
 test('a range profile distributes only selected candle volume, including flat bars at the high',()=>{
