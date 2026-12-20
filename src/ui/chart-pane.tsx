@@ -145,7 +145,8 @@ export function ChartPane({ session, config, active, maximized, tool, magnet, li
       grid:{vertLines:{color:gridColor},horzLines:{color:gridColor}},
       crosshair:{mode:CrosshairMode.Normal,vertLine:crosshairLine,horzLine:crosshairLine},
       leftPriceScale:{borderColor},rightPriceScale:{borderColor,minimumWidth:62},
-      timeScale:{borderColor,timeVisible:true,secondsVisible:false,rightOffset:5,minBarSpacing:.001,lockVisibleTimeRangeOnResize:true,
+      // Group subpixel bars only for rendering. Hover, indicators and drawings use the full series.
+      timeScale:{borderColor,timeVisible:true,secondsVisible:false,rightOffset:5,minBarSpacing:.001,enableConflation:true,lockVisibleTimeRangeOnResize:true,
         tickMarkFormatter:(time:Time,type:TickMarkType)=>{
           // Let the chart label calendar boundaries using the year and month it grouped the bars into.
           if(type===TickMarkType.Year || type===TickMarkType.Month)return null;
