@@ -38,6 +38,8 @@ async function setup(page:Page, standalone:boolean, lastDay:number) {
   return {broker,days,pane,canvas,fit,handles,painted};
 }
 
+for(const timezoneId of ['UTC','Europe/Berlin','America/Los_Angeles','Pacific/Kiritimati']) test.describe(timezoneId,()=>{
+  test.use({timezoneId});
 for(const standalone of [false,true]) test(`${standalone?'standalone':'development'} a future 1h Ext trend line endpoint stays in future space on 1D`, async ({page})=>{
   const {broker,days,canvas,fit,handles,painted}=await setup(page,standalone,17);
   const hourly=page.getByRole('button',{name:'1h',exact:true});
@@ -58,7 +60,12 @@ for(const standalone of [false,true]) test(`${standalone?'standalone':'developme
   await tool.selectOption('Trend line');
   await page.mouse.click(x(.32),y(.6));
   await page.mouse.move(x(.82),y(.3));
-  await expect(date).toHaveText(/^Est\. Sep 18, 2026, 0?[1-9]:00 AM$/);
+  // This fixture's cursor position selects 10:00 UTC. Its local date can differ
+  // from the exchange date retained by the daily candle after switching intervals.
+  const expected=await page.evaluate(time=>'Est. '+new Intl.DateTimeFormat('en-US',{
+    month:'short',day:'numeric',year:'numeric',hour:'2-digit',minute:'2-digit',
+  }).format(time),Date.parse('2026-09-18T10:00:00Z'));
+  await expect(date).toHaveText(expected);
   const original=await date.innerText();
   await page.mouse.click(x(.82),y(.3));
   await expect(tool).toHaveValue('Cursor');
@@ -79,6 +86,7 @@ for(const standalone of [false,true]) test(`${standalone?'standalone':'developme
   await hoverEnd();
   await expect(date).toHaveText(original);
   expect(broker.errors).toEqual([]);
+});
 });
 
 for(const standalone of [false,true]) test(`${standalone?'standalone':'development'} daily trend line handles follow their hourly wicks through session and interval changes`, async ({page})=>{
