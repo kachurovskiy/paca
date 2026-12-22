@@ -9,6 +9,7 @@ import { HistoryStatus } from './history-progress';
 import { HistoryInsights } from './history-insights';
 import { rate, ratio } from './outcome-charts';
 import { PerformanceChart, type PerformanceMetric } from './performance-chart';
+import { localTimeZone } from './time-zone';
 
 const periods: { value: Period; label: string }[] = [{ value: '1D', label: '1D' }, { value: '1W', label: '1W' }, { value: '1M', label: '1M' }, { value: 'ALL', label: 'All time' }];
 
@@ -51,7 +52,7 @@ export function PortfolioView({ session, history = false }: { session: Session; 
           <Segmented label="Performance period" value={period} onChange={setPeriod} options={periods} /></div></div>
         {model.historyError && !loading && <p role="alert">{model.historyError}</p>}
         {loading ? <div class="empty-state chart-loading" role="status">Loading performance…</div> : model.history && values.length ? <PerformanceChart history={model.history} metric={metric} /> : <div class="empty-state chart-loading">Performance unavailable.</div>}
-        <div class="chart-caption"><small>{metric === 'pnl' ? 'P/L excluding cash transfers' : 'Account equity'} · USD{!loading && model.history && <> · {number(values.length)} observations</>}</small><small>New York time (ET)</small></div></section>}
+        <div class="chart-caption"><small>{metric === 'pnl' ? 'P/L excluding cash transfers' : 'Account equity'} · USD{!loading && model.history && <> · {number(values.length)} observations</>}</small><small>{localTimeZone}</small></div></section>}
   </div>;
 }
 

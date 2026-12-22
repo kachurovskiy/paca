@@ -1,18 +1,22 @@
 import type { IChartApi, Logical } from 'lightweight-charts';
 import { nextDate, tradingDate } from '../core/exchange-session';
 import { estimatedDate, type Cadence } from '../charting/projection';
+import { localTimeZone } from './time-zone';
 
 function labels(timeZone:string) {
   const date = {timeZone,month:'short',day:'numeric'} as const;
   return {
+    yearLabel:new Intl.DateTimeFormat('en-US',{timeZone,year:'numeric'}),
+    monthLabel:new Intl.DateTimeFormat('en-US',{timeZone,month:'short'}),
     dateLabel:new Intl.DateTimeFormat('en-US',date),
-    timeLabel:new Intl.DateTimeFormat('en-US',{timeZone,hour:'2-digit',minute:'2-digit',hour12:false}),
+    timeLabel:new Intl.DateTimeFormat('en-US',{timeZone,hour:'2-digit',minute:'2-digit',hourCycle:'h23'}),
     crosshairDate:new Intl.DateTimeFormat('en-US',{...date,year:'numeric'}),
     crosshairTime:new Intl.DateTimeFormat('en-US',{...date,year:'numeric',hour:'2-digit',minute:'2-digit'}),
   };
 }
-const equity = labels('America/New_York'), utc = labels('UTC');
-export const chartLabels = (continuous:boolean) => continuous ? utc : equity;
+const local = labels(localTimeZone), equity = labels('America/New_York'), utc = labels('UTC');
+// Daily/weekly/monthly bars represent calendar periods, not local midnight instants.
+export const chartLabels = (continuous:boolean, intraday = false) => intraday ? local : continuous ? utc : equity;
 
 /** The chart paints its own date for known slots unless the cursor is hidden or a drawing owns the pointer. */
 export function attachFutureDate(element: HTMLElement, chart: IChartApi, timeline: () => readonly number[],
@@ -31,7 +35,7 @@ export function attachFutureDate(element: HTMLElement, chart: IChartApi, timelin
     if (known !== undefined && (known <= real || (!captured && tool !== 'Arrow cursor' && tool !== 'Dot'))) return hide();
     const x = axis.logicalToCoordinate(index);
     if (x === null || x < 0 || x > axis.width()) return hide();
-    const {crosshairDate,crosshairTime}=chartLabels(continuous());
+    const {crosshairDate,crosshairTime}=chartLabels(continuous(), interval() < 86400);
     let text: string;
     if (known !== undefined) text = (interval() < 86400 ? crosshairTime : crosshairDate).format(known * 1000);
     else {

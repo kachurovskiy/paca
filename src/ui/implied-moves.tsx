@@ -4,6 +4,7 @@ import { chartOnly } from '../core/chart-symbol';
 import { IMPLIED_PERIODS, impliedPeriods, impliedMoves, type ImpliedInputs, type ImpliedPeriod } from '../charting/implied-moves';
 import type { ChartConfig } from '../charting/workspace';
 import { chartPrice } from './hooks';
+import { localTimeZone } from './time-zone';
 import './implied-moves.css';
 
 export function ImpliedMoveControl({chart, change}: {chart:ChartConfig; change:(periods?:ImpliedPeriod[])=>void}) {
@@ -50,7 +51,7 @@ export function useImpliedMoves(session:Session, config:ChartConfig, ready:boole
   return {enabled, inputs, moves, message, periods};
 }
 
-const dateTime = new Intl.DateTimeFormat('en-US', {timeZone:'America/New_York', month:'short', day:'numeric', hour:'numeric', minute:'2-digit', timeZoneName:'short'});
+const dateTime = new Intl.DateTimeFormat('en-US', {timeZone:localTimeZone, month:'short', day:'numeric', hour:'numeric', minute:'2-digit', timeZoneName:'short'});
 export function ImpliedMoveLegend({state, symbol, remove}: {state:ReturnType<typeof useImpliedMoves>; symbol:string; remove:()=>void}) {
   const [open, setOpen] = useState(false);
   useEffect(() => setOpen(false), [symbol, state.enabled]);

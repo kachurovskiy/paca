@@ -56,7 +56,7 @@ test('the ticket compares actual trades by direction, time and symbol without ch
   expect(requests()).toHaveLength(0);
   await history.getByRole('button',{name:'Load history'}).click();
   await expect(comparison.locator('tbody tr')).toHaveText([
-    'SPY · Long100% 15/15+$2.00','10:30–14:0050% 15/30$0.00','All longs100% 15/15+$2.00','All trades50% 15/30$0.00',
+    'SPY · Long100% 15/15+$2.00','10:30–14:00 ET50% 15/30$0.00','All longs100% 15/15+$2.00','All trades50% 15/30$0.00',
   ]);
   await expect(qty).toHaveValue('1');
   await page.screenshot({path:info.outputPath('setup-history.png')});
@@ -83,7 +83,7 @@ test('the ticket compares actual trades by direction, time and symbol without ch
   await expect(comparison.locator('tbody tr').first()).toHaveText('SPY50% 15/30$0.00');
   expect(requests()).toHaveLength(1);
   await broker.advance(page,210*MINUTE);
-  await expect(comparison).toContainText('14:00–16:00No closes');
+  await expect(comparison).toContainText('14:00–16:00 ETNo closes');
   broker.activities.push(...sample(30,17,14));
   await history.getByRole('button',{name:'Refresh'}).click();
   await expect(comparison).toContainText('16/31');

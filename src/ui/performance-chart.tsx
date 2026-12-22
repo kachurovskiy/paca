@@ -1,6 +1,7 @@
 import { useEffect, useRef, useState } from 'preact/hooks';
 import type { PortfolioHistory } from '../core/types';
 import { money } from './hooks';
+import { localTimeZone } from './time-zone';
 
 export type PerformanceMetric = 'pnl' | 'equity';
 
@@ -29,11 +30,11 @@ export function PerformanceChart({ history, metric }: { history: PortfolioHistor
   const name = profit ? 'Portfolio P/L excluding cash transfers' : 'Portfolio equity', gradient = `performance-${metric}-fill`;
   const tickCount = Math.min(points.length, width < 500 ? 2 : 5);
   const intraday = last - first < 86_400_000;
-  const formatTime = (time: number) => new Date(time).toLocaleString('en-US', { timeZone: 'America/New_York',
+  const formatTime = (time: number) => new Date(time).toLocaleString('en-US', { timeZone: localTimeZone,
     ...(intraday ? { hour: '2-digit', minute: '2-digit', hour12: false } : { month: 'short', day: 'numeric', ...(last - first > 365 * 86_400_000 ? { year: '2-digit' } : {}) }),
   });
   return <div ref={container} class="performance-chart-container"><svg class="performance-chart" viewBox={`0 0 ${width} ${height}`} role="img" aria-label={name}>
-    <title>{name} in US dollars, with dates in New York time</title>
+    <title>{name} in US dollars, with dates in {localTimeZone}</title>
     <defs><linearGradient id={gradient} x1="0" y1="0" x2="0" y2="1"><stop offset="0%" stop-color={color} stop-opacity=".16" /><stop offset="100%" stop-color={color} stop-opacity=".01" /></linearGradient></defs>
     <text x={left} y={18} class="axis-label">{profit ? 'P/L' : 'Equity'} · USD</text>
     {[0, 1, 2, 3, 4].map(tick => {

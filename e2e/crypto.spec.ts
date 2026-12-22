@@ -64,7 +64,7 @@ test('crypto pairs share a live feed and retain their price units across watchli
   await expect(pane.locator('.chart-live-price')).toContainText('$2,100.00');
   await shib.click();
   await expect(pane.locator('.bar-count')).toHaveText('72 bars');
-  await expect(pane.locator('.chart-timezone')).toHaveText('UTC');
+  await expect(pane.locator('.chart-timezone')).toHaveText(await page.evaluate(()=>Intl.DateTimeFormat().resolvedOptions().timeZone));
   await expect(page.getByRole('region',{name:'Quick trade'})).toHaveCount(0);
   sockets[0].send(JSON.stringify([{T:'t',S:'SHIB/USD',p:.0000123456,t:new Date(broker.now+1000).toISOString(),s:100}]));
   await expect(pane.locator('.chart-ohlc')).toContainText('0.0000123456');

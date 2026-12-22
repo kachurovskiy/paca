@@ -27,6 +27,7 @@ import { positionTool } from '../charting/tools';
 import { PositionEditor } from './position-editor';
 import { attachDrawingInput } from './drawing-input';
 import { attachFutureDate, chartLabels } from './future-date';
+import { localTimeZone } from './time-zone';
 import { chartMenu, priceModes } from './chart-menu';
 import { PopupMenu, type MenuSpec } from './popup-menu';
 import { Icon } from './icons';
@@ -157,12 +158,14 @@ export function ChartPane({ session, config, active, maximized, tool, magnet, li
       // Group subpixel bars only for rendering. Hover, indicators and drawings use the full series.
       timeScale:{borderColor,timeVisible:true,secondsVisible:false,rightOffset:5,minBarSpacing:.001,enableConflation:true,lockVisibleTimeRangeOnResize:true,
         tickMarkFormatter:(time:Time,type:TickMarkType)=>{
-          // Let the chart label calendar boundaries using the year and month it grouped the bars into.
-          if(type===TickMarkType.Year || type===TickMarkType.Month)return null;
-          const {timeLabel,dateLabel}=chartLabels(continuous());
-          return (type!==TickMarkType.DayOfMonth && currentInterval()<86400?timeLabel:dateLabel).format(Number(time)*1000);
+          const intraday=currentInterval()<86400;
+          if(!intraday&&(type===TickMarkType.Year||type===TickMarkType.Month))return null;
+          const labels=chartLabels(continuous(),intraday);
+          const format=type===TickMarkType.Year?labels.yearLabel:type===TickMarkType.Month?labels.monthLabel
+            :type!==TickMarkType.DayOfMonth&&intraday?labels.timeLabel:labels.dateLabel;
+          return format.format(Number(time)*1000);
         }},
-      localization:{locale:'en-US',timeFormatter:(time:Time)=>chartLabels(continuous())[currentInterval()<86400?'crosshairTime':'crosshairDate'].format(Number(time)*1000)}});
+      localization:{locale:'en-US',timeFormatter:(time:Time)=>chartLabels(continuous(),currentInterval()<86400)[currentInterval()<86400?'crosshairTime':'crosshairDate'].format(Number(time)*1000)}});
     let main: ISeriesApi<SeriesType>;
     const common={priceLineVisible:true,lastValueVisible:true};
     if(['Candles','Hollow candles','Heikin Ashi'].includes(config.type))main=chart.addSeries(CandlestickSeries,{...common,upColor:config.type==='Hollow candles'?'transparent':up,downColor:down,borderUpColor:up,borderDownColor:down,wickUpColor:up,wickDownColor:down});
@@ -469,6 +472,6 @@ export function ChartPane({ session, config, active, maximized, tool, magnet, li
       {replay!==null?<><button onClick={()=>setPlaying(!playing)}>{playing?'Pause':'Play'}</button><button aria-label="Next candle" onClick={()=>setReplay(Math.min(replayLength,replay+1))}>Step</button><input aria-label="Replay position" type="range" min="1" max={replayLength} value={replay} onInput={e=>setReplay(Number(e.currentTarget.value))}/><select aria-label="Replay speed" value={speed} onChange={e=>setSpeed(Number(e.currentTarget.value))}>{[.5,1,2,5,10].map(s=><option value={s}>{s}×</option>)}</select><span>{replay}/{replayLength}</span></>
         :<><span class="chart-live-price">{config.type==='Heikin Ashi'?'Synthetic OHLC · ':''}{chartPrice(config.symbol,market.quotes[config.symbol]?.price)}{remaining>0&&remaining<=seconds&&seconds<86400?` · ${Math.floor(remaining/60)}:${String(remaining%60).padStart(2,'0')}`:''}</span><button onClick={()=>{link.views.lead(config.id);latest();}}>Latest</button></>}
       {replay===null&&<><span class="bar-count" title={observation?'Published values':'Loaded candles'}>{history.length.toLocaleString()} {observation?'points':'bars'}</span>{!observation&&<button aria-label={`Load older history for ${config.symbol}`} title="Load earlier candles now or pan toward the start of the chart" disabled={loading||loadingOlder||!moreHistory||!history.length} onClick={()=>void loadOlder()}>{loadingOlder?'Loading…':moreHistory?'Earlier':'All available'}</button>}<button aria-label={`Fit loaded history for ${config.symbol}`} title="Fit all loaded candles" disabled={!bars.length} onClick={()=>{link.views.lead(config.id);runtime.current?.chart.timeScale().fitContent();}}>All</button></>}
-      <span class="chart-timezone">{cryptoPair||observation?'UTC':'New York'}</span></div>
+      <span class="chart-timezone" title="Local time zone">{localTimeZone}</span></div>
   </section>;
 }

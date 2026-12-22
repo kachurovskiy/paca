@@ -185,7 +185,7 @@ function TradeRows({trades,profiles,property}: {
         </tr>
         {entry && open && <tr><td colSpan={columns}>
           <dl class="trade-traits">
-            <div><dt>Opened (ET)</dt><dd>{entry.day} {entry.time}</dd></div>
+            <div><dt>Opened (local)</dt><dd><Timestamp value={trade.openedAt}/></dd></div>
             {keys.map(k=><div key={k}><dt>{properties[k]}</dt><dd>{entry.traits[k]}</dd></div>)}
           </dl>
         </td></tr>}

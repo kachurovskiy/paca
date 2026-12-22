@@ -2,6 +2,7 @@ import { useEffect, useMemo, useState } from 'preact/hooks';
 import type { Session } from '../app/session';
 import { isCryptoPair } from '../core/chart-symbol';
 import { chartLabels } from './future-date';
+import { localTimeZone } from './time-zone';
 import { candles } from '../charting/data';
 import { INTERVALS, type ChartConfig, type ProjectionPreferences } from '../charting/workspace';
 import { projectionTimeline, sessionOffsets } from '../charting/projection-timeline';
@@ -105,7 +106,7 @@ export function projectedPrice(symbol: string, projection: Projection, value: nu
   return `${price} (${change > 0 ? '+' : ''}${change.toFixed(2)}%)`;
 }
 
-const intradayLabel = new Intl.DateTimeFormat('en-US', {timeZone:'America/New_York', month:'short', day:'numeric',
+const intradayLabel = new Intl.DateTimeFormat('en-US', {timeZone:localTimeZone, month:'short', day:'numeric',
   year:'numeric', hour:'numeric', minute:'2-digit', timeZoneName:'short'});
 
 export function ProjectionLegend({state, remove, anchor, intraday, picking, pick, reset, previous, next, inspect, preferences, updatePreferences}: {
@@ -115,7 +116,7 @@ export function ProjectionLegend({state, remove, anchor, intraday, picking, pick
   picking: boolean; pick?: () => void; reset: () => void;
 }) {
   const {projection: p, message, past, continuous, symbol} = state;
-  const {crosshairDate:dateLabel,crosshairTime} = chartLabels(continuous);
+  const {crosshairDate:dateLabel} = chartLabels(continuous);
   const [panel, setPanel] = useState<'summary' | 'skill' | 'past'>();
   const steps = p ? p.points.length - 1 : 0;
   const score = useProjectionSkill(state.history, steps, preferences.adjustVolatility !== false);
@@ -126,7 +127,7 @@ export function ProjectionLegend({state, remove, anchor, intraday, picking, pick
   const end = p?.points.at(-1), comparison = p?.comparison;
   const n = comparison?.actual.length ?? 0;
   const observed = comparison?.actual.at(-1);
-  const start = anchor !== undefined ? 'From ' + (intraday ? (continuous ? crosshairTime : intradayLabel) : dateLabel).format(anchor * 1000) : 'Projection';
+  const start = anchor !== undefined ? 'From ' + (intraday ? intradayLabel : dateLabel).format(anchor * 1000) : 'Projection';
   const label = p && end ? comparison
     ? `${n}/${p.points.length - 1} steps · Median ${projectedPrice(symbol, p, observed ? p.points[n].median : end.median)}` +
       (observed ? ` · Actual ${projectedPrice(symbol, p, observed.close)}` : ' · Awaiting closes')
@@ -192,7 +193,7 @@ export function ProjectionLegend({state, remove, anchor, intraday, picking, pick
         {panel === 'summary' && <>
           <p>The dashed line shows the median return after the {p.samples.length} closest historical patterns, each covering 20 price moves. The shaded band shows the middle half of those outcomes at each step. {comparison ? 'Only prices through the selected candle determine the forecast.' : 'Future prices can fall outside this range.'}</p>
           {intraday && !continuous && steps > n && <p>Each projected day spans a typical session on this chart. Hover anywhere in that session to see its projected close.</p>}
-          {continuous && <p>Crypto trades 24/7. Dates use UTC and include weekends.</p>}
+          {continuous && <p>Crypto trades 24/7. Daily periods use UTC and include weekends. Intraday times use your local time zone.</p>}
           {p.estimated && <p>Estimated weekdays. Exchange holidays may differ.</p>}
           <details><summary>Pattern end dates</summary>{p.samples.map(t => dateLabel.format(t*1000)).join(' · ')}</details>
         </>}

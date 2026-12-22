@@ -4,15 +4,17 @@ import type { Portfolio } from '../portfolio/service';
 import { Pnl } from './controls';
 import { number } from './hooks';
 import { rate } from './outcome-charts';
+import { localTimeZone } from './time-zone';
 import './ticket-history.css';
 
 type Stats = ReturnType<typeof entryStats>;
 type Review = ReturnType<typeof entryReview>;
 const checked = new Intl.DateTimeFormat('en-US', {
-  timeZone:'America/New_York', month:'short', day:'numeric', year:'numeric',
-  hour:'2-digit', minute:'2-digit', hourCycle:'h23',
+  timeZone:localTimeZone, month:'short', day:'numeric', year:'numeric',
+  hour:'2-digit', minute:'2-digit', hourCycle:'h23', timeZoneName:'short',
 });
-const labels: Partial<Record<Predictor,string>> = {afternoon:'Afternoon', repeat:'Same ticker'};
+const currentTime = new Intl.DateTimeFormat('en-US', {timeZone:localTimeZone, hour:'2-digit', minute:'2-digit', hourCycle:'h23', timeZoneName:'short'});
+const labels: Partial<Record<Predictor,string>> = {window:'Entry window (ET)', afternoon:'Afternoon (ET)', repeat:'Same ticker'};
 
 function Wins({stats}: {stats?:Stats}) {
   return stats ? <td><b>{rate(stats.winRate)}</b> <small>{number(stats.wins)}/{number(stats.count)}</small></td>
@@ -26,22 +28,22 @@ function Result({label, stats}: {label:string; stats?:Stats}) {
   </tr>;
 }
 
-function Comparison({review, preview, title}: {
-  review:Review; preview:ReturnType<Review['preview']>; title:string;
+function Comparison({review, preview, title, now}: {
+  review:Review; preview:ReturnType<Review['preview']>; title:string; now:number;
 }) {
-  const {rows, time, ticker} = preview;
+  const {rows, ticker} = preview;
   const window = rows.find(r=>r.key==='window')!;
   const scored = rows.some(r=>r.skill!==null);
   const best = rows.find(row=>row.stats && row.skill!==null && row.skill>=.05);
   const extra = best && best.key!=='window' && best.stats!==ticker;
   return <>
     <table aria-label="Closed trade comparison">
-      <thead><tr><th>Now · {time} ET</th><th>Wins</th><th>Median P/L</th></tr></thead>
+      <thead><tr><th>Now · {currentTime.format(now)}</th><th>Wins</th><th>Median P/L</th></tr></thead>
       <tbody>
         <Result label={title} stats={ticker}/>
-        <Result label={window.label} stats={window.stats}/>
+        <Result label={window.label+' ET'} stats={window.stats}/>
         {extra && <Result label={best.key==='side' ? 'All '+best.label.toLowerCase()+'s'
-          : best.key==='previous' ? 'Previous · '+best.label : best.label} stats={best.stats}/>}
+          : best.key==='previous' ? 'Previous · '+best.label : best.label+(best.key==='afternoon'?' ET':'')} stats={best.stats}/>}
         <Result label="All trades" stats={review.all}/>
       </tbody>
     </table>
@@ -106,9 +108,9 @@ export function TicketHistory({portfolio, symbol, side, now, compact}: Props) {
       </button>}
     </div>
     {phase==='failed' && <p>Refresh failed. See History for details.</p>}
-    {review && preview ? show && <Comparison review={review} preview={preview} title={title}/>
+    {review && preview ? show && <Comparison review={review} preview={preview} title={title} now={now}/>
       : activitiesComplete ? <p>No closed trades yet.</p>
       : loading || activities.length ? <p>{number(historyProgress?.saved ?? activities.length)} fills saved. Analysis needs a complete import.</p> : null}
-    {show && activitiesComplete && activitiesCheckedAt!==undefined && <small>Checked {checked.format(activitiesCheckedAt)} ET</small>}
+    {show && activitiesComplete && activitiesCheckedAt!==undefined && <small>Checked {checked.format(activitiesCheckedAt)}</small>}
   </section>;
 }

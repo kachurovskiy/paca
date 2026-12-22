@@ -5,6 +5,7 @@ import type { TradePlan } from '../charting/trade-plan';
 import { dollars, type TradeSetup } from './trade-setup';
 import { Icon } from './icons';
 import { money, number } from './hooks';
+import { chartLabels } from './future-date';
 import './trade-suggestion.css';
 
 interface Props {
@@ -87,11 +88,9 @@ export function TradeSuggestion({ setup, busy, applied, apply, reset, notice, ch
   </section>;
 }
 
-const signalDate = new Intl.DateTimeFormat('en-US', { timeZone: 'America/New_York', year: 'numeric', month: 'short', day: 'numeric' });
-const signalTime = new Intl.DateTimeFormat('en-US', { timeZone: 'America/New_York', hour: '2-digit', minute: '2-digit', hourCycle: 'h23' });
-
 function SimilarSetups({ setup, notice }: Pick<Props, 'setup' | 'notice'>) {
   const { interval, matches, navigate, bars } = setup;
+  const {crosshairDate:signalDate,timeLabel:signalTime} = chartLabels(false, interval.seconds < 86400);
   function show(time: number | null) {
     if (navigate.current) navigate.current(time);
     else notice('Turn off “Hide trade setup” in Hide options to view examples.');
@@ -117,7 +116,7 @@ function SimilarSetups({ setup, notice }: Pick<Props, 'setup' | 'notice'>) {
     </>}
     <details>
       <summary>How matches work</summary>
-      <p>Up to five separate examples, closest first. Paca compares 21 bars of price movement, recent highs and lows, and volatility on this chart. The latest bar can still change. Times are in New York.</p>
+      <p>Up to five separate examples, closest first. Paca compares 21 bars of price movement, recent highs and lows, and volatility on this chart. The latest bar can still change. Times use your local time zone.</p>
       <p>Each simulation uses the same stop rules as Setup. A gap through the stop exits at the open. Otherwise it exits at the stop price or the tenth close. No fees, spread or slippage are included.</p>
     </details>
   </section>;
