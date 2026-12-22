@@ -73,7 +73,11 @@ export class Trading {
       requireFact(!error, error ?? 'Invalid stop loss.');
     }
     requireFact(request.extendedHours ? ['regular','extended','overnight'].includes(session) : session === 'regular', 'The selected trading session is closed.');
-    requireFact(freshQuote(this.market.quote(request.symbol), this.now(), request.type === 'stop' ? 'market' : request.type), 'A fresh price and quote are required.');
+    // Explicit limits supply their own price, even when a quiet session has no recent quote.
+    // Market orders and stop validation still depend on a fresh trade.
+    if (request.type !== 'limit' || request.stopLoss) {
+      requireFact(freshQuote(this.market.quote(request.symbol), this.now(), 'market'), 'A fresh market price is required.');
+    }
   }
   tick(): Promise<void> {
     if (this.tickPending || this.disposed) return Promise.resolve();
@@ -155,7 +159,12 @@ export class Trading {
             captured.quantity = Math.abs(position.qty);
           }
         }
-        const checkOrders = () => requireFact(!hasOrderConflict(captured, position, orders, this.market.quote(captured.symbol)?.price), 'Resolve this symbol’s existing order first.');
+        const checkOrders = () => {
+          const quote = this.market.quote(captured.symbol);
+          // Adding beside an existing stop depends on a current price, even for an explicit limit.
+          const price = freshQuote(quote, this.now(), 'market') ? quote?.price : null;
+          requireFact(!hasOrderConflict(captured, position, orders, price), 'Resolve this symbol’s existing order first.');
+        };
         checkOrders();
         const capital = capitalAvailable(facts.account, [...this.manual.values()], captured.extendedHours);
         const preview = previewManual(captured, facts.account, position, this.market.quote(captured.symbol), capital.availableCents / 100, this.owner.scope.environment);

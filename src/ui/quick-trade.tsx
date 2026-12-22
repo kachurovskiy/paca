@@ -10,6 +10,7 @@ import { TradeSuggestion } from './trade-suggestion';
 import { TicketHistory } from './ticket-history';
 import type { Position } from '../core/types';
 import { isWorkingOrder } from '../core/orders';
+import { freshQuote } from '../core/quote';
 import { tradingSession } from '../core/trading-session';
 import { suggestedManualLimit, type ManualOrder } from '../trading/manual-order';
 import { hasOrderConflict, stopsForFullClose } from '../trading/order-conflicts';
@@ -97,7 +98,9 @@ export function QuickTrade({session,chart,setup,replaying,notice,onCloseReady}:{
     try{
       const attachStop=intent!=='close'&&stopEnabled;
       if(attachStop&&(extended||tradingSession(session.portfolio.model.clock,Date.now())!=='regular'))throw new Error('Orders with a stop loss require regular hours only.');
-      const value=type==='limit'?(limit.trim()&&ticker===symbol?Number(limit):suggestedManualLimit(side,session.market.quote(ticker))??undefined):undefined;
+      const enteredLimit=!!limit.trim()&&ticker===symbol,executionQuote=session.market.quote(ticker);
+      if(type==='limit'&&!enteredLimit&&!freshQuote(executionQuote,Date.now(),'limit'))throw new Error('A fresh quote is required to choose a limit price. Enter a limit price manually.');
+      const value=type==='limit'?(enteredLimit?Number(limit):suggestedManualLimit(side,executionQuote)??undefined):undefined;
       const result=await session.trading.submitManual(crypto.randomUUID(),{symbol:ticker,intent,side,type,quantity:qty,limitPrice:value,timeInForce:!Number.isInteger(qty)?'day':duration,extendedHours:extended,...(intent==='close'?{closeAll:fraction===1}:{}),...(attachStop?{stopLossPrice:Number(stopPrice)}:{})});
       const status=result.status==='acknowledged'||result.status==='resolved'?`${ticker}: ${side==='buy'?'Buy':'Sell'} ${number(result.order?.qty??qty)} — ${result.order?.status??'accepted'}.`:result.status==='uncertain'?`${ticker}: response uncertain. Reconcile before another order.${intent==='close'&&result.error?` ${result.error}`:''}`:`${ticker}: ${result.error??result.status}`;
       setLast(status);notice(status);await session.portfolio.refresh();

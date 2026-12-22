@@ -6,6 +6,7 @@ import { AccountOwnership } from './ownership';
 import { Trading } from './executor';
 import { recordKey, type ExecutionStorage, type ManualCommand } from './records';
 import type { ManualOrder } from './manual-order';
+import type { ExecutionMarket } from './market';
 import { capitalAvailable } from './capital';
 
 const NOW=Date.parse('2026-09-17T15:00:00Z');
@@ -26,11 +27,55 @@ async function setup(environment:'paper'|'live'='paper',assertAccess:()=>void=()
   }),cancelOrder:vi.fn(async id=>{orders=orders.map(o=>o.id===id?{...o,status:'canceled'}:o);})};
   const locks={request:(_name:string,_opts:LockOptions,work:(lock:Lock)=>Promise<void>)=>work({name:'test',mode:'exclusive'} as Lock)} as LockManager;
   const owner=await AccountOwnership.acquire({broker:'alpaca',accountId:'test-account',environment},locks);
-  const market={ready:()=>true,quote:(symbol:string)=>({symbol,price,bid:price-.01,ask:price+.01,quoteAt:now,tradeAt:now,receivedAt:now,feed:'sip' as const})};
+  const market:ExecutionMarket={ready:()=>true,quote:(symbol:string)=>({symbol,price,bid:price-.01,ask:price+.01,quoteAt:now,tradeAt:now,receivedAt:now,feed:'sip'})};
   const trading=new Trading(owner,reads,writes,market,storage,()=>now,assertAccess);active.push(trading);await trading.initialize();
   const draft:ManualOrder={symbol:'SPY',side:'sell',intent:'open_short',type:'market',quantity:10,timeInForce:'day',extendedHours:false};
-  return {trading,reads,writes,storage,saved,account,draft,orders,positions:(value:Position[])=>{positions=value;},time:(value:number)=>{now=value;},price:(value:number)=>{price=value;}};
+  return {trading,reads,writes,market,storage,saved,account,draft,orders,positions:(value:Position[])=>{positions=value;},time:(value:number)=>{now=value;},price:(value:number)=>{price=value;}};
 }
+describe('manual order price requirements',()=>{
+  const limit:ManualOrder={symbol:'GIS',side:'buy',intent:'open_long',type:'limit',quantity:200,limitPrice:30.5,timeInForce:'day',extendedHours:true};
+  for(const time of ['2026-09-17T10:00:00Z','2026-09-17T15:00:00Z','2026-09-17T22:00:00Z','2026-09-18T02:00:00Z']){
+    it.each(['missing','stale'])('submits 200 GIS at 30.50 with a %s quote at '+time,async state=>{
+      const h=await setup(),now=Date.parse(time),old=now-300_000;h.time(now);
+      h.market.quote=()=>state==='missing'?null:{symbol:'GIS',price:31,bid:30.9,ask:31.1,tradeAt:old,quoteAt:old,receivedAt:old,feed:time.includes('T02:')?'boats':'sip'};
+      const result=await h.trading.submitManual('gis-limit',limit);
+      expect(result.status).toBe('acknowledged');expect(result.commitmentCents).toBe(610000);
+      expect(h.writes.submitOrder).toHaveBeenCalledExactlyOnceWith({symbol:'GIS',side:'buy',qty:200,type:'limit',limitPrice:30.5,timeInForce:'day',extendedHours:true,clientOrderId:'paca-gis-limit'});
+    });
+  }
+  it.each(['invalid price','insufficient capital','closed session','ineligible overnight asset','feed unavailable','blocked account','live not armed'])('still rejects a limit with %s and no quote',async scenario=>{
+    const h=await setup(scenario==='live not armed'?'live':'paper'),draft={...limit};h.market.quote=()=>null;
+    let reason='';
+    if(scenario==='invalid price'){draft.limitPrice=30.505;reason='increments';}
+    if(scenario==='insufficient capital'){h.account.buyingPower=6000;h.account.cash=6000;reason='capital';}
+    if(scenario==='closed session'){h.time(Date.parse('2026-09-17T22:00:00Z'));draft.extendedHours=false;reason='session is closed';}
+    if(scenario==='ineligible overnight asset'){h.time(Date.parse('2026-09-18T02:00:00Z'));vi.mocked(h.reads.getAsset).mockResolvedValue({symbol:'GIS',tradable:true,shortable:true,easyToBorrow:true,overnightTradable:false});reason='not eligible';}
+    if(scenario==='feed unavailable'){h.market.ready=()=>false;reason='real-time feed';}
+    if(scenario==='blocked account'){h.account.tradingBlocked=true;reason='current account';}
+    if(scenario==='live not armed')reason='Enable live';
+    await expect(h.trading.submitManual('blocked-limit',draft)).rejects.toThrow(reason);
+    expect(h.writes.submitOrder).not.toHaveBeenCalled();expect(h.saved.size).toBe(0);
+  });
+  for(const kind of ['market','stop','protected limit'] as const){
+    it(`requires a fresh trade for a ${kind} even with a fresh bid and ask`,async()=>{
+      const h=await setup(),quote=h.market.quote('SPY')!;
+      h.market.quote=()=>({...quote,tradeAt:NOW-90_001});
+      const draft:ManualOrder=kind==='market'?h.draft:kind==='protected limit'?{...h.draft,type:'limit',limitPrice:100,stopLossPrice:102}
+        :{...h.draft,intent:'close',type:'stop',stopPrice:98};
+      if(kind==='stop')h.positions([{symbol:'SPY',side:'long',qty:10,avgEntryPrice:100,currentPrice:100,marketValue:1000,unrealizedPl:0,unrealizedPlpc:0}]);
+      await expect(h.trading.submitManual('stale-price',draft)).rejects.toThrow('fresh market price');
+      expect(h.writes.submitOrder).not.toHaveBeenCalled();expect(h.saved.size).toBe(0);
+    });
+  }
+  it('rechecks stop price freshness after saving the intent',async()=>{
+    const h=await setup(),quote=h.market.quote('SPY')!,save=h.storage.saveManualIntent;
+    h.storage.saveManualIntent=async command=>{await save(command);if(command.status==='pending')h.market.quote=()=>({...quote,tradeAt:NOW-90_001});};
+    const result=await h.trading.submitManual('stale-stop',{...h.draft,type:'limit',limitPrice:100,stopLossPrice:102});
+    expect(result).toMatchObject({status:'not_sent',commitmentCents:0,error:'A fresh market price is required.'});
+    expect(h.writes.submitOrder).not.toHaveBeenCalled();
+  });
+});
+
 describe('manual execution authority',()=>{
   it('fences queued broker writes when the workspace expires during durable storage',async()=>{
     let locked=false;const h=await setup('paper',()=>{if(locked)throw new Error('Workspace locked');});
@@ -445,6 +490,28 @@ describe('broker-held OTO stops',()=>{
     const result=await h.trading.submitManual('add',{...h.draft,quantity:1,stopLossPrice:undefined});
     expect(result.status).toBe('not_sent');expect(result.error).toContain('existing order');
     expect(result.commitmentCents).toBe(0);expect(h.writes.submitOrder).toHaveBeenCalledOnce();
+  });
+  for(const side of ['buy','sell'] as const){
+    it(`requires a fresh price when adding a ${side} limit beside an existing stop`,async()=>{
+      const h=await filledProtection(side),quote=h.market.quote('SPY')!;
+      h.market.quote=()=>({...quote,tradeAt:NOW-90_001});
+      await expect(h.trading.submitManual('add',{...h.draft,type:'limit',limitPrice:100,quantity:1,stopLossPrice:undefined})).rejects.toThrow('existing order');
+      expect(h.saved.has('add')).toBe(false);expect(h.writes.submitOrder).toHaveBeenCalledOnce();expect(h.writes.cancelOrder).not.toHaveBeenCalled();
+    });
+  }
+  it('rechecks price freshness after saving a limit addition beside an existing stop',async()=>{
+    const h=await filledProtection(),quote=h.market.quote('SPY')!,save=h.storage.saveManualIntent;
+    h.storage.saveManualIntent=async command=>{await save(command);if(command.id==='add'&&command.status==='pending')h.market.quote=()=>({...quote,tradeAt:NOW-90_001});};
+    const result=await h.trading.submitManual('add',{...h.draft,type:'limit',limitPrice:100,quantity:1,stopLossPrice:undefined});
+    expect(result.status).toBe('not_sent');expect(result.error).toContain('existing order');
+    expect(result.commitmentCents).toBe(0);expect(h.writes.submitOrder).toHaveBeenCalledOnce();
+  });
+  it('can fully close with an explicit limit and no quote after confirming stop cancellation',async()=>{
+    const h=await closingProtection();h.market.quote=()=>null;
+    const result=await h.trading.submitManual('close',{...h.close,type:'limit',limitPrice:100});
+    expect(result.status).toBe('acknowledged');expect(h.stop.status).toBe('canceled');
+    expect(h.writes.cancelOrder).toHaveBeenCalledOnce();
+    expect(h.writes.submitOrder).toHaveBeenLastCalledWith(expect.objectContaining({side:'sell',qty:10,type:'limit',limitPrice:100}));
   });
   for(const side of ['buy','sell'] as const)for(const type of ['market','limit'] as const)for(const timeInForce of ['day','gtc'] as const){
     it(`journals and submits one ${timeInForce} ${type} ${side} with its opposite-side stop`,async()=>{
