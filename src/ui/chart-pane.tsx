@@ -11,6 +11,8 @@ import { INDICATORS, UP as up, DOWN as down, heikinAshi, indicatorLabel, plotCol
 import type { Candle, IndicatorInstance } from '../charting/types';
 import { drawingColor } from '../charting/drawing-colors';
 import { ProjectionLayer } from '../charting/projection-layer';
+import { ImpliedMoveLayer } from '../charting/implied-move-layer';
+import { ImpliedMoveLegend, useImpliedMoves } from './implied-moves';
 import { ProjectionView } from '../charting/projection-timeline';
 import { projectedPrice, ProjectionLegend, useProjection } from './chart-projection';
 import { matchReturn, SetupLayer } from '../charting/setup-plot';
@@ -36,7 +38,7 @@ export class ChartLink {
   subscribe(listener: CrosshairListener) { this.listeners.add(listener); return () => this.listeners.delete(listener); }
   move(source: string, time: number | null) { if(this.publishing) return; this.publishing=true; try { this.listeners.forEach(l=>l(source,time)); } finally {this.publishing=false;} }
 }
-type ChartRuntime = { chart: IChartApi; main: ISeriesApi<SeriesType>; data: SeriesData; baseline?: number; indicators: ISeriesApi<SeriesType>[]; studyKey?: string; studies: Map<string,{series:ISeriesApi<SeriesType>[];fills:BandFill[]}>; lines: IPriceLine[]; layer: DrawingLayer; setupLayer: SetupLayer; projectionLayer: ProjectionLayer; calendar?: ISeriesApi<'Line'>; slots?: number[]; compare?: ISeriesApi<'Line'>; compareSymbol?: string };
+type ChartRuntime = { chart: IChartApi; main: ISeriesApi<SeriesType>; data: SeriesData; baseline?: number; indicators: ISeriesApi<SeriesType>[]; studyKey?: string; studies: Map<string,{series:ISeriesApi<SeriesType>[];fills:BandFill[]}>; lines: IPriceLine[]; layer: DrawingLayer; setupLayer: SetupLayer; impliedLayer: ImpliedMoveLayer; projectionLayer: ProjectionLayer; calendar?: ISeriesApi<'Line'>; slots?: number[]; compare?: ISeriesApi<'Line'>; compareSymbol?: string };
 function editorAbove(drawing: Drawing, runtime?: ChartRuntime) {
   if (!runtime) return false;
   const {target, stop} = positionLevels(drawing.tool, drawing.points);
@@ -87,6 +89,7 @@ export function ChartPane({ session, config, active, maximized, tool, magnet, li
   const visibleHistory=useMemo(()=>cryptoPair||ref||config.extended||INTERVALS.find(t=>t.value===config.timeframe)!.seconds>=86400?history:history.filter(regularCandle),[history,config.timeframe,config.extended,cryptoPair,ref]);
   const replayLength=visibleHistory.length;
   const bars=useMemo(()=>replay===null?visibleHistory:visibleHistory.slice(0,replay),[visibleHistory,replay]);
+  const implied = useImpliedMoves(session, config, ready && bars.length > 0, replay !== null);
   const [projectionStart, setProjectionStart] = useState<number>();
   const [picking, setPicking] = useState(false);
   const focusedProjection = useRef('');
@@ -169,9 +172,10 @@ export function ChartPane({ session, config, active, maximized, tool, magnet, li
     else if(config.type==='Columns')main=chart.addSeries(HistogramSeries,{...common,color:blue});
     else main=chart.addSeries(LineSeries,{...common,color:blue,lineWidth:2,lineType:config.type==='Step line'?LineType.WithSteps:LineType.Simple,pointMarkersVisible:config.type==='Line with markers'});
     const projectionLayer=new ProjectionLayer();main.attachPrimitive(projectionLayer);
+    const impliedLayer=new ImpliedMoveLayer();main.attachPrimitive(impliedLayer);
     const setupLayer=new SetupLayer();main.attachPrimitive(setupLayer);
     const layer=new DrawingLayer([],[]);main.attachPrimitive(layer);
-    runtime.current={chart,main,layer,setupLayer,projectionLayer,data:new SeriesData(),indicators:[],studies:new Map(),lines:[]};
+    runtime.current={chart,main,layer,setupLayer,impliedLayer,projectionLayer,data:new SeriesData(),indicators:[],studies:new Map(),lines:[]};
     identity.current='';
     observed.current=times.current=[];
     const detachView=link.views.attach(config.id,{
@@ -341,6 +345,9 @@ export function ChartPane({ session, config, active, maximized, tool, magnet, li
   },[source,bars,projection,past,future,projectionStart,config.projection,config.type,config.indicators,hideStudies,comparison,config.compare]);
   const visibleDrawings=useMemo(()=>hidden?[]:config.drawings.filter(d=>d.symbol===config.symbol&&!d.hidden),
     [hidden,config.drawings,config.symbol]);
+  useEffect(() => {
+    runtime.current?.impliedLayer.update(implied.moves, bars.at(-1)?.time, price => chartPrice(config.symbol, price));
+  }, [implied.moves, bars.at(-1)?.time, config.type, config.symbol, session, config.id]);
   useEffect(()=>{
     const interval=INTERVALS.find(t=>t.value===config.timeframe)!.seconds;
     runtime.current?.layer.update(visibleDrawings,bars,times.current,interval);
@@ -426,6 +433,7 @@ export function ChartPane({ session, config, active, maximized, tool, magnet, li
       next={startIndex >= 0 && startIndex < bars.length-2 ? () => projectFrom(bars[startIndex+1].time) : undefined}
       pick={canProject ? () => { input.current?.cancel(); setPicking(!picking); } : undefined}
       reset={() => { link.views.lead(config.id); setProjectionStart(undefined); latest(); }}/>
+    <ImpliedMoveLegend state={implied} symbol={config.symbol} remove={()=>change({impliedMoves:undefined})}/>
     <div class="indicator-legend">{!hideStudies&&studies.map(i=><span key={i.id} class={i.hidden?'hidden-indicator':''}><button onClick={()=>toggle(i)} title={i.hidden?'Show indicator':'Hide indicator'}>{indicatorLabel(INDICATORS[i.type],i)}</button><button aria-label={`Remove ${INDICATORS[i.type].short}`} onClick={()=>change({indicators:config.indicators.filter(v=>v.id!==i.id)})}>×</button></span>)}</div>
     <div class="chart-canvas" data-picking={picking || undefined} data-tool={tool} tabIndex={-1} ref={host} aria-label={`${config.symbol} interactive price chart`}
       onContextMenu={event=>{

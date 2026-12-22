@@ -4,6 +4,16 @@ import { candles, liveCandle, exchangeCalendarBars, regularCandle } from './data
 import type { Quote } from '../core/types';
 
 describe('chart workspace',()=>{
+  it('keeps implied moves off by default and restores only supported unique periods per chart', () => {
+    const saved = initialWorkspace(['SPY']);
+    expect(saved.charts.every(chart => chart.impliedMoves === undefined)).toBe(true);
+    const restored = readWorkspace({get:() => ({...saved, charts:[
+      {...saved.charts[0], impliedMoves:['1W', '1D', '1W', 'constructor', 2, null]},
+      {...saved.charts[1], impliedMoves:'1M'},
+      {...saved.charts[2], impliedMoves:['3M']},
+    ]})}, []);
+    expect(restored.charts.map(chart => chart.impliedMoves)).toEqual([['1D','1W'], undefined, ['3M'], undefined, undefined, undefined]);
+  });
   it('migrates the spot Bitcoin alias across saved charts, comparisons, drawings and alerts',()=>{
     const saved=initialWorkspace(['BTCUSD','BTC']);
     const chart=saved.charts[0];

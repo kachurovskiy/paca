@@ -12,6 +12,7 @@ import { toolHint } from '../charting/tools';
 import { DrawingHistory } from '../charting/drawing-history';
 import { ChartLink, ChartPane } from './chart-pane';
 import { ProjectionControl } from './chart-projection';
+import { ImpliedMoveControl } from './implied-moves';
 import { ChartGrid } from './chart-grid';
 import { IndicatorDialog } from './indicator-dialog';
 import { useTradeSetup } from './trade-setup';
@@ -105,6 +106,7 @@ export function TerminalView({session,vault,symbols,changeWatchlist}:{session:Se
       <div class="timeframe-buttons">{intervals.filter(t=>['1Min','5Min','15Min','1Hour','1Day','1Week'].includes(t.value)||intervals.length<4).map(t=><button aria-pressed={active.timeframe===t.value} onClick={()=>update(active.id,{timeframe:t.value})}>{t.label}</button>)}<select aria-label="Chart timeframe" value={active.timeframe} onChange={e=>update(active.id,{timeframe:e.currentTarget.value as ChartConfig['timeframe']})}>{intervals.map(t=><option value={t.value}>{t.label}</option>)}</select></div>
       <select aria-label="Chart type" disabled={isObservation(active.symbol)} value={active.type} onChange={e=>update(active.id,{type:e.currentTarget.value as ChartConfig['type']})}>{CHART_TYPES.map(t=><option>{t}</option>)}</select>
       <button class="indicators-trigger" onClick={()=>setDialog(active.id)}><Icon name="indicators"/><span>Indicators</span></button>
+      <ImpliedMoveControl chart={active} change={impliedMoves=>update(active.id,{impliedMoves})}/>
       {!isObservation(active.symbol)&&<ProjectionControl chart={active} change={projection=>{
         if (!active.projection && projection) link.current.views.lead(active.id);
         update(active.id,{projection});

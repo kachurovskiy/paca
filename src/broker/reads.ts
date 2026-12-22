@@ -1,7 +1,9 @@
 import type { OwnerSubscriptions, StreamHandlers } from '../core/stream';
 import type { Bar, Period, PortfolioHistory, Quote, Timeframe } from '../core/types';
+import type { OptionSnapshot } from '../core/option-snapshot';
 
 export interface MarketReads {
+  getOptionSnapshots?(symbol: string, price: number, signal?: AbortSignal): Promise<OptionSnapshot[]>;
   getCryptoPairs?(): Promise<string[]>;
   getTradingDates(start: string, end: string, signal?: AbortSignal): Promise<string[]>;
   getSnapshots(symbols: string[]): Promise<Record<string, Quote>>;

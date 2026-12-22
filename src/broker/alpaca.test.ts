@@ -22,6 +22,27 @@ describe('AlpacaApi', () => {
   });
   afterEach(() => { vi.unstubAllGlobals(); vi.useRealTimers(); });
 
+  it('loads paginated OPRA IV around spot and rejects malformed or adjusted contracts', async () => {
+    const raw = {impliedVolatility:.2, latestQuote:{bp:1, ap:1.1, t:'2026-09-17T14:00:00Z'}};
+    fetchMock.mockResolvedValueOnce(response({snapshots:{SPY260918C00100000:raw, SPY1260918C00100000:raw}, next_page_token:'next'}))
+      .mockResolvedValueOnce(response({snapshots:{SPY260918P00100000:raw, SPY260918C00101000:{...raw, impliedVolatility:0}}}));
+    const snapshots = await new AlpacaApi(credentials).getOptionSnapshots('SPY', 100);
+    expect(snapshots.map(s => s.type)).toEqual(['call', 'put']);
+    const url = new URL(String(fetchMock.mock.calls[1][0]));
+    expect(url.origin + url.pathname).toBe('https://data.alpaca.markets/v1beta1/options/snapshots/SPY');
+    expect(Object.fromEntries(url.searchParams)).toMatchObject({feed:'opra', limit:'1000', root_symbol:'SPY',
+      strike_price_gte:'90.000', strike_price_lte:'110.000', expiration_date_gte:'2026-09-18', expiration_date_lte:'2027-01-20', page_token:'next'});
+  });
+
+  it('reports options access errors and refuses incomplete pagination', async () => {
+    const api = new AlpacaApi(credentials);
+    fetchMock.mockResolvedValueOnce(response({message:'Not subscribed'}, 403));
+    await expect(api.getOptionSnapshots('SPY', 100)).rejects.toThrow('OPRA options data access');
+    fetchMock.mockImplementation(async () => response({snapshots:{}, next_page_token:'stuck'}));
+    await expect(api.getOptionSnapshots('SPY', 100)).rejects.toThrow('pagination');
+    expect(fetchMock).toHaveBeenCalledTimes(3);
+  });
+
   it('requests index OHLC bars separately, follows cursors and explains missing entitlements', async () => {
     const api = new AlpacaApi(credentials);
     const bar = {t:'2026-08-03T13:30:00Z',o:20,h:21,l:18,c:19};

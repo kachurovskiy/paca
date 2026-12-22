@@ -1,5 +1,7 @@
 import { isIndex, isObservation, reference } from '../core/reference';
 import { isTimestamp } from '../core/time';
+import { optionSnapshot, type OptionSnapshot } from '../core/option-snapshot';
+import { nextDate } from '../core/exchange-session';
 import { isCryptoPair, chartSymbol, type ChartFeed } from '../core/chart-symbol';
 import { dailyChange, validSymbol } from '../core/stock';
 import { CHART_LOOKBACK, CHART_PAGE_BARS, orderedBars, validatedBarTime } from '../core/bar-history';
@@ -146,6 +148,33 @@ export class AlpacaApi {
     const pairs = data.map(object).filter(asset => asset.class === 'crypto' && asset.status === 'active')
       .map(asset => chartSymbol(string(asset.symbol))).filter(isCryptoPair);
     return [...new Set(pairs)].sort();
+  }
+
+  async getOptionSnapshots(ticker: string, price: number, signal?: AbortSignal): Promise<OptionSnapshot[]> {
+    const underlying = symbol(ticker);
+    if (reference(underlying) || !Number.isFinite(price) || price <= 0) throw new Error('Options data requires a stock or ETF price.');
+    const today = new Intl.DateTimeFormat('en-CA', {timeZone:'America/New_York', year:'numeric', month:'2-digit', day:'2-digit'}).format(Date.now());
+    const query = new URLSearchParams({feed:'opra', limit:'1000', root_symbol:underlying,
+      strike_price_gte:(price * .9).toFixed(3), strike_price_lte:(price * 1.1).toFixed(3),
+      expiration_date_gte:nextDate(today, 1), expiration_date_lte:nextDate(today, 125)});
+    const snapshots = new Map<string, OptionSnapshot>(), tokens = new Set<string>();
+    for (;;) {
+      const data = object(await this.request(`/v1beta1/options/snapshots/${encodeURIComponent(underlying)}?${query}`, {data:true, signal})
+        .catch(error => {
+          if (error instanceof AlpacaRequestError && error.status === 403)
+            throw new Error('Implied moves require Alpaca OPRA options data access.');
+          throw error;
+        }));
+      if (!data.snapshots || typeof data.snapshots !== 'object' || Array.isArray(data.snapshots)) throw new Error('Options snapshots unavailable.');
+      for (const [contract, raw] of Object.entries(data.snapshots)) {
+        const snapshot = optionSnapshot(underlying, contract, raw);
+        if (snapshot) snapshots.set(contract, snapshot);
+      }
+      if (data.next_page_token == null || data.next_page_token === '') break;
+      if (typeof data.next_page_token !== 'string' || tokens.has(data.next_page_token)) throw new Error('Options pagination did not advance.');
+      tokens.add(data.next_page_token); query.set('page_token', data.next_page_token);
+    }
+    return [...snapshots.values()];
   }
 
   async getAsset(ticker: string) {

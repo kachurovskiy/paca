@@ -89,6 +89,15 @@ export class Market {
   private empty(symbol: string): ExecutionQuote { return { symbol, price: null, bid: null, ask: null, tradeAt: null, quoteAt: null, receivedAt: 0, feed: this.feed }; }
   ready(): boolean { return !this.disposed && this.authenticated && this.feed === this.expectedFeed(); }
   quote(symbol: string): ExecutionQuote | null { return this.facts.get(symbol) ?? null; }
+  async impliedMoveInputs(symbol: string, signal: AbortSignal) {
+    if (this.disposed || signal.aborted) throw new DOMException('Read cancelled.', 'AbortError');
+    if (chartOnly(symbol) || !this.reads.getOptionSnapshots) throw new Error('Implied moves are available for stocks and ETFs with options.');
+    const quote = (await this.reads.getSnapshots([symbol]))[symbol];
+    if (this.disposed || signal.aborted) throw new DOMException('Read cancelled.', 'AbortError');
+    if (!quote) throw new Error('Underlying price unavailable.');
+    const options = await this.reads.getOptionSnapshots(symbol, quote.price, signal);
+    return {price:quote.price, priceTime:Date.parse(quote.timestamp), fetchedAt:this.now(), options};
+  }
   subscribe(listener: () => void): () => void { this.listeners.add(listener); return () => this.listeners.delete(listener); }
   private publish(): void { if (!this.disposed) for (const listener of this.listeners) listener(); }
   watch(symbols: string[]): void {
