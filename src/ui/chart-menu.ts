@@ -2,6 +2,7 @@ import { PriceScaleMode, type IChartApi, type ISeriesApi, type SeriesType } from
 import { chartPrecision } from '../core/chart-symbol';
 import { defaultDrawingColor } from '../charting/drawing-colors';
 import { defaultDrawingScale } from '../charting/drawing-scale';
+import { canAlertOnDrawing } from '../charting/trendline-alerts';
 import { INTERVALS, type ChartConfig, type ChartPoint, type Drawing } from '../charting/workspace';
 import type { MenuItem, MenuSpec } from './popup-menu';
 
@@ -26,6 +27,7 @@ interface Options {
   change: (patch: Partial<ChartConfig>) => void;
   lead: () => void;
   alert: (price: number) => void;
+  trendlineAlert: (drawing: Drawing) => void;
   notice: (message: string) => void;
   indicators: () => void;
   exportImage: () => void;
@@ -117,6 +119,7 @@ export function chartMenu(host: HTMLElement, clientX: number, clientY: number, o
   const hit = pane===0 ? options.drawingAt(x,y) : undefined;
   const drawingItems: MenuItem[] = hit ? [
     {label:'Edit '+hit.tool, icon:'brush', run:()=>options.edit(hit.id)},
+    ...(canAlertOnDrawing(hit)?[{label:'Add trendline alert',icon:'bell' as const,run:()=>options.trendlineAlert(hit)}]:[]),
     {label:'Remove drawing', icon:'trash', danger:true, run:()=>change({drawings:config.drawings.filter(d=>d.id!==hit.id)})}
   ] : [];
   return menu(config.symbol + ' chart', drawingItems, [

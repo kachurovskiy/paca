@@ -12,6 +12,7 @@ import type { Candle, IndicatorInstance } from '../charting/types';
 import { drawingColor } from '../charting/drawing-colors';
 import { drawingInSession } from '../charting/drawing-time';
 import { drawingInScale } from '../charting/drawing-scale';
+import { canAlertOnDrawing, logarithmicOffset, snapshotTrendline } from '../charting/trendline-alerts';
 import { ProjectionLayer } from '../charting/projection-layer';
 import { ImpliedMoveLayer } from '../charting/implied-move-layer';
 import { ImpliedMoveLegend, useImpliedMoves } from './implied-moves';
@@ -20,7 +21,7 @@ import { projectedPrice, ProjectionLegend, useProjection } from './chart-project
 import { matchReturn, SetupLayer } from '../charting/setup-plot';
 import type { TradeSetup } from './trade-setup';
 import { BandFill, DrawingLayer } from '../charting/primitives';
-import { INTERVALS, type ChartConfig, type Drawing, type DrawingTool } from '../charting/workspace';
+import { INTERVALS, type ChartConfig, type Drawing, type DrawingTool, type TrendlineCondition } from '../charting/workspace';
 import { ViewRangeLink, candleAt, candleIndex, indexAtTime, timeAtIndex } from '../charting/view-range';
 import { SeriesData } from '../charting/series-data';
 import { chartPrice, useFeature } from './hooks';
@@ -54,11 +55,12 @@ function editorAbove(drawing: Drawing, runtime?: ChartRuntime) {
 const timestamp=(time:number)=>time as UTCTimestamp;
 
 
-export function ChartPane({ session, config, active, maximized, tool, magnet, link, syncCrosshair, publishBars, setup, change, activate, maximize, indicators, replayChanged, alert, notice, done, hidden=false, locked=false, hideStudies=false, hideOrders=false }: {
+export function ChartPane({ session, config, active, maximized, tool, magnet, link, syncCrosshair, publishBars, setup, change, activate, maximize, indicators, replayChanged, alert, trendlineAlert, notice, done, hidden=false, locked=false, hideStudies=false, hideOrders=false }: {
   publishBars: (bars: readonly Candle[] | null) => void;
   setup?: Pick<TradeSetup, 'plot' | 'bars' | 'matches' | 'navigate'>;
   done: () => void; hidden?: boolean; locked?: boolean; hideStudies?: boolean; hideOrders?: boolean;
   alert: (price:number) => void; notice: (message:string) => void;
+  trendlineAlert: (line: TrendlineCondition) => void;
   session: Session; config: ChartConfig; active: boolean; maximized: boolean; tool: DrawingTool; magnet: boolean; link: ChartLink; syncCrosshair: boolean;
   change: (patch: Partial<ChartConfig>) => void; activate: () => void; maximize: () => void; indicators: () => void; replayChanged: (replaying: boolean) => void;
 }) {
@@ -406,6 +408,13 @@ export function ChartPane({ session, config, active, maximized, tool, magnet, li
   const selectedDrawing=selected&&visibleDrawings.find(d=>d.id===selected);
   useLayoutEffect(()=>{if(selected&&!selectedDrawing)setSelected(undefined);},[selected,selectedDrawing]);
   const editDrawing=(next:Drawing)=>change({drawings:config.drawings.map(d=>d.id===next.id?next:d)});
+  const addTrendlineAlert=(drawing:Drawing)=>{
+    const r=runtime.current;if(!r||!canAlertOnDrawing(drawing))return;
+    const displayed=r.layer.displayed(drawing);
+    if(!canAlertOnDrawing(displayed)){notice('The line needs two different candle anchors for an alert.');return;}
+    const offset=config.scale==='log'?logarithmicOffset(displayed.points[0].price,p=>r.main.priceToCoordinate(p),y=>r.main.coordinateToPrice(y)):0;
+    trendlineAlert(snapshotTrendline(displayed,config,times.current.slice(observed.current.length),offset));
+  };
   const removeDrawing=()=>{change({drawings:config.drawings.filter(d=>d.id!==selected)});setSelected(undefined);};
   const startIndex = projectionStart === undefined || !canProject ? -1 : candleIndex(bars, projectionStart);
   const hoveredPath = hoverTime && projection && (hoverTime > projection.anchor ? projection :
@@ -459,7 +468,7 @@ export function ChartPane({ session, config, active, maximized, tool, magnet, li
               notice(`Cleared ${config.symbol} candles for all intervals. Reloading open charts.`);
             } catch {notice(`Could not clear ${config.symbol} candles. Check browser storage.`);}
           },
-          alert,notice,indicators,exportImage:saveImage,latest:projection?latest:undefined,lastTime:bars.at(-1)?.time,length:times.current.length
+          alert,trendlineAlert:addTrendlineAlert,notice,indicators,exportImage:saveImage,latest:projection?latest:undefined,lastTime:bars.at(-1)?.time,length:times.current.length
         }));
       }}/>
     {matches?.map((m, i) => <span class="sr-only" role="img" key={m.time}
@@ -473,7 +482,7 @@ export function ChartPane({ session, config, active, maximized, tool, magnet, li
     {anchor&&<form class="chart-note" onSubmit={e=>{e.preventDefault();change({drawings:[...config.drawings,{...anchor,text:note.slice(0,200)}]});setAnchor(undefined);done();}}><input autoFocus aria-label="Chart note" placeholder={anchor.tool==='Table'?'A,B | C,D':'Add text'} value={note} maxLength={200} onInput={e=>setNote(e.currentTarget.value)}/><button>Add note</button><button type="button" onClick={()=>setAnchor(undefined)}>Cancel</button></form>}
     {selectedDrawing&&(positionTool(selectedDrawing.tool)
       ? <PositionEditor drawing={selectedDrawing} above={editorAbove(selectedDrawing,runtime.current)} save={editDrawing} remove={removeDrawing} close={()=>setSelected(undefined)}/>
-      : <div class="drawing-edit"><span>Drawing selected</span><input type="color" aria-label="Drawing color" value={drawingColor(selectedDrawing)} onChange={e=>editDrawing({...selectedDrawing,color:e.currentTarget.value})}/><DrawingSession drawing={selectedDrawing} change={session=>editDrawing({...selectedDrawing,session})}/><DrawingScale drawing={selectedDrawing} change={scale=>editDrawing({...selectedDrawing,scale})}/><button onClick={removeDrawing}>Delete</button></div>)}
+      : <div class="drawing-edit"><span>Drawing selected</span><input type="color" aria-label="Drawing color" value={drawingColor(selectedDrawing)} onChange={e=>editDrawing({...selectedDrawing,color:e.currentTarget.value})}/><DrawingSession drawing={selectedDrawing} change={session=>editDrawing({...selectedDrawing,session})}/><DrawingScale drawing={selectedDrawing} change={scale=>editDrawing({...selectedDrawing,scale})}/>{canAlertOnDrawing(selectedDrawing)&&<button onClick={()=>addTrendlineAlert(selectedDrawing)}>Add trendline alert</button>}<button onClick={removeDrawing}>Delete</button></div>)}
     <div class="chart-bottom"><button aria-pressed={replay!==null} onClick={()=>{const next=replay===null?Math.max(1,Math.floor(replayLength*.7)):null;setReplay(next);setPlaying(false);replayChanged(next!==null);}} disabled={!replayLength||loading||loadingOlder}>{replay===null?'Replay':'Exit replay'}</button>
       {replay!==null?<><button onClick={()=>setPlaying(!playing)}>{playing?'Pause':'Play'}</button><button aria-label="Next candle" onClick={()=>setReplay(Math.min(replayLength,replay+1))}>Step</button><input aria-label="Replay position" type="range" min="1" max={replayLength} value={replay} onInput={e=>setReplay(Number(e.currentTarget.value))}/><select aria-label="Replay speed" value={speed} onChange={e=>setSpeed(Number(e.currentTarget.value))}>{[.5,1,2,5,10].map(s=><option value={s}>{s}×</option>)}</select><span>{replay}/{replayLength}</span></>
         :<><span class="chart-live-price">{config.type==='Heikin Ashi'?'Synthetic OHLC · ':''}{chartPrice(config.symbol,market.quotes[config.symbol]?.price)}{remaining>0&&remaining<=seconds&&seconds<86400?` · ${Math.floor(remaining/60)}:${String(remaining%60).padStart(2,'0')}`:''}</span><button onClick={()=>{link.views.lead(config.id);latest();}}>Latest</button></>}

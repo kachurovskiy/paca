@@ -93,10 +93,14 @@ export type { ChartPoint } from './types';
 export type DrawingSession = 'both' | 'extended' | 'regular';
 export type DrawingScale = 'both' | 'linear' | 'log';
 export interface Drawing { id: string; symbol: string; tool: DrawingTool; points: ChartPoint[]; color: string; text?: string; hidden?: boolean; session?: DrawingSession; scale?: DrawingScale }
-export interface PriceAlert { id: string; symbol: string; price: number; direction: 'crossing' | 'up' | 'down'; triggeredAt?: string; createdAt: string }
+interface AlertBase { id: string; symbol: string; direction: 'crossing' | 'up' | 'down'; triggeredAt?: string; createdAt: string }
+export interface PriceAlert extends AlertBase { kind?: 'price'; price: number }
+export interface TrendlineCondition { points: [ChartPoint, ChartPoint]; timeframe: Timeframe; scale: 'linear' | 'log'; logOffset?: number; extended: boolean; compare: string; future: number[] }
+export interface TrendlineAlert extends AlertBase { kind: 'trendline'; line: TrendlineCondition }
+export type ChartAlert = PriceAlert | TrendlineAlert;
 export interface ProjectionPreferences { showPast?: boolean; adjustVolatility?: boolean }
 export interface ChartConfig { id: string; impliedMoves?: ImpliedPeriod[]; projection?: HorizonSetting; projectionPreferences?: Record<string, ProjectionPreferences>; symbol: string; timeframe: Timeframe; type: ChartType; scale: 'normal' | 'log' | 'percent' | 'indexed'; inverted?: boolean; extended: boolean; indicators: IndicatorInstance[]; drawings: Drawing[]; compare: string }
-export interface Workspace { version: 1; riskPercent: number; count: number; active: string; syncDrawings: boolean; syncSymbol: boolean; syncTimeframe: boolean; syncCrosshair: boolean; syncViewRange: boolean; charts: ChartConfig[]; alerts: PriceAlert[]; splits: Record<string,{columns:number[];rows:number[]}> }
+export interface Workspace { version: 1; riskPercent: number; count: number; active: string; syncDrawings: boolean; syncSymbol: boolean; syncTimeframe: boolean; syncCrosshair: boolean; syncViewRange: boolean; charts: ChartConfig[]; alerts: ChartAlert[]; splits: Record<string,{columns:number[];rows:number[]}> }
 export const newIndicator = (type: string): IndicatorInstance => ({ id: crypto.randomUUID(), type, params: defaultParams(type) });
 export function initialWorkspace(symbols: string[]): Workspace {
   const defaults = [...new Set([...symbols, 'SPY', 'QQQ', 'NVDA', 'AAPL', 'TSLA', 'AMD'])];
@@ -109,6 +113,14 @@ const point = (v: unknown): v is ChartPoint => record(v) && typeof v.time === 'n
   && (v.interval === undefined || INTERVALS.some(t=>t.seconds===v.interval))
   && (v.snap === undefined || typeof v.snap === 'string' && ['open','high','low','close'].includes(v.snap));
 const drawingTool = (value: unknown): value is DrawingTool => DRAWING_TOOLS.includes(value as DrawingTool);
+function trendlineCondition(value: unknown): value is TrendlineCondition {
+  return record(value) && Array.isArray(value.points) && value.points.length === 2 && value.points.every(point)
+    && value.points[0].time !== value.points[1].time && value.points.every(p=>Number.isFinite(new Date(p.time*1000).getTime()))
+    && INTERVALS.some(t=>t.value===value.timeframe) && ['linear','log'].includes(String(value.scale)) && typeof value.extended === 'boolean'
+    && (value.logOffset === undefined || typeof value.logOffset === 'number' && Number.isFinite(value.logOffset) && value.logOffset >= 0)
+    && (value.compare === '' || validChartSymbol(value.compare)) && Array.isArray(value.future)
+    && value.future.every((t,i,all)=>typeof t === 'number' && Number.isFinite(new Date(t*1000).getTime()) && (!i || t > all[i-1]));
+}
 function projectionPreferences(source: unknown): Record<string, ProjectionPreferences> | undefined {
   if (!record(source)) return;
   const settings: Record<string, ProjectionPreferences> = {};
@@ -151,9 +163,11 @@ export function readWorkspace(vault: Pick<Vault, 'get'>, symbols: string[]): Wor
       inverted: s.inverted === true, scale: ['normal','log','percent','indexed'].includes(String(s.scale)) ? s.scale as ChartConfig['scale'] : 'normal' as const,
       extended: s.extended !== false, compare: validChartSymbol(s.compare) ? chartSymbol(s.compare) : '', indicators, drawings };
   });
-  const alerts: PriceAlert[] = Array.isArray(saved.alerts) ? saved.alerts.filter((a): a is PriceAlert => record(a) && typeof a.id === 'string' && typeof a.symbol === 'string' && validChartSymbol(a.symbol)
-    && typeof a.price === 'number' && Number.isFinite(a.price) && a.price > 0 && ['crossing','up','down'].includes(String(a.direction)) && typeof a.createdAt === 'string'
-    && (a.triggeredAt === undefined || typeof a.triggeredAt === 'string')).map(a=>({...a,symbol:chartSymbol(a.symbol)})) : [];
+  const alerts: ChartAlert[] = Array.isArray(saved.alerts) ? saved.alerts.filter((a): a is ChartAlert => record(a) && typeof a.id === 'string' && validChartSymbol(a.symbol)
+    && ['crossing','up','down'].includes(String(a.direction)) && typeof a.createdAt === 'string'
+    && (a.triggeredAt === undefined || typeof a.triggeredAt === 'string')
+    && (a.kind === 'trendline' ? trendlineCondition(a.line) : (a.kind === undefined || a.kind === 'price') && typeof a.price === 'number' && Number.isFinite(a.price) && a.price > 0))
+    .map(a=>({...a,symbol:chartSymbol(a.symbol),...(a.kind==='trendline'?{line:{...a.line,compare:chartSymbol(a.line.compare)}}:{})})) : [];
   const splits: Workspace['splits'] = {};
   if(record(saved.splits))for(const [key,split] of Object.entries(saved.splits)){
     const weights=(value:unknown):value is number[]=>Array.isArray(value)&&value.length>0&&value.length<=3&&value.every(n=>typeof n==='number'&&Number.isFinite(n)&&n>=.05&&n<=1)&&Math.abs(value.reduce((sum,n)=>sum+n,0)-1)<.001;

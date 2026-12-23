@@ -1,13 +1,13 @@
 import { availableInterval, isObservation, reference, references } from '../core/reference';
 import { chartOnly, chartSymbol, isCryptoPair, validChartSymbol } from '../core/chart-symbol';
 import { stockPosition } from '../core/stock';
-import { useEffect, useLayoutEffect, useMemo, useRef, useState } from 'preact/hooks';
+import { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState } from 'preact/hooks';
 import type { Session } from '../app/session';
 import type { Vault } from '../core/vault';
 import type { Candle } from '../charting/types';
 import type { Position } from '../core/types';
 import { isWorkingOrder } from '../core/orders';
-import { CHART_TYPES, DRAWING_TOOLS, INTERVALS, crossed, readWorkspace, shareDrawings, workspaceForStorage, type ChartConfig, type DrawingTool, type PriceAlert } from '../charting/workspace';
+import { CHART_TYPES, DRAWING_TOOLS, INTERVALS, crossed, readWorkspace, shareDrawings, workspaceForStorage, type ChartConfig, type DrawingTool, type TrendlineAlert } from '../charting/workspace';
 import { toolHint } from '../charting/tools';
 import { DrawingHistory } from '../charting/drawing-history';
 import { ChartLink, ChartPane } from './chart-pane';
@@ -23,6 +23,8 @@ import { Pnl, EmptyRow } from './controls';
 import { DrawingRail, initialControls, toolIcon } from './drawing-rail';
 import { DrawingSession } from './drawing-session';
 import { DrawingScale } from './drawing-scale';
+import { AlertDialog, type AlertTarget } from './alert-dialog';
+import { TrendlineAlerts } from './trendline-alerts';
 import { Icon } from './icons';
 import { Watchlist } from './watchlist';
 
@@ -30,7 +32,8 @@ import { Watchlist } from './watchlist';
 export function TerminalView({session,vault,symbols,changeWatchlist}:{session:Session;vault:Vault;symbols:string[];changeWatchlist:(symbols:string[])=>void}){
   const market=useFeature(session.market),portfolio=useFeature(session.portfolio),trading=useFeature(session.trading);
   const [workspace,setWorkspace]=useState(()=>readWorkspace(vault,symbols)),[maximized,setMaximized]=useState<string>(),[tool,setTool]=useState<DrawingTool>('Cursor'),[controls,setControls]=useState(initialControls);
-  const [dialog,setDialog]=useState<string>(),[alertDialog,setAlertDialog]=useState(false),[alertPrice,setAlertPrice]=useState(''),[direction,setDirection]=useState<PriceAlert['direction']>('crossing');
+  const [dialog,setDialog]=useState<string>(),[alertTarget,setAlertTarget]=useState<AlertTarget>();
+  const [alertStatuses,setAlertStatuses]=useState<Record<string,string>>({});
   const [notice,setNotice]=useState(''),[tab,setTab]=useState<'positions'|'orders'|'alerts'>('positions');
   useEffect(()=>{if(market.cacheWarning)setNotice(market.cacheWarning);},[market.cacheWarning]);
   const [replays,setReplays]=useState<Record<string,boolean>>({}),[sidebar,setSidebar]=useState(true),[dock,setDock]=useState(true),[objects,setObjects]=useState(false);
@@ -73,11 +76,24 @@ export function TerminalView({session,vault,symbols,changeWatchlist}:{session:Se
   const current=useRef(workspace);current.current=workspace;
   useEffect(()=>{const timer=setTimeout(()=>{void vault.set('workspace',workspaceForStorage(workspace)).catch(()=>setNotice('Workspace could not be saved. Check browser storage.'));},250);return()=>clearTimeout(timer);},[workspace,vault]);
   useEffect(()=>()=>{void vault.set('workspace',workspaceForStorage(current.current)).catch(()=>{});},[vault]);
-  const watched=[...new Set([...symbols,...visible.flatMap(c=>[c.symbol,c.compare].filter(Boolean)),...workspace.alerts.filter(a=>!a.triggeredAt).map(a=>a.symbol)])].join(',');
+  const watched=[...new Set([...symbols,...visible.flatMap(c=>[c.symbol,c.compare]),
+    ...workspace.alerts.filter(a=>!a.triggeredAt).flatMap(a=>a.kind==='trendline'?[a.symbol,a.line.compare]:[a.symbol])].filter(Boolean))].join(',');
   useEffect(()=>{session.watch(watched.split(','));},[session,watched]);
+  const trendlineStatus=useCallback((patch:Record<string,string>)=>setAlertStatuses(old=>
+    Object.entries(patch).every(([id,status])=>old[id]===status)?old:{...old,...patch}),[]);
+  const fireTrendline=useCallback((alert:TrendlineAlert,price:number)=>{
+    const body=`${alert.symbol} crossed its ${alert.line.scale==='log'?'log':'linear'} trend line at ${chartPrice(alert.symbol,price)}.`;
+    setNotice('Trendline alert: '+body);
+    setWorkspace(w=>({...w,alerts:w.alerts.map(a=>a.id===alert.id&&!a.triggeredAt?{...a,triggeredAt:new Date().toISOString()}:a)}));
+    if(typeof Notification!=='undefined'&&Notification.permission==='granted')try{new Notification('Paca trendline alert',{body});}catch{/* In-app alert remains available. */}
+  },[]);
+  const rearmAlert=(id:string)=>{
+    setAlertStatuses(old=>{const next={...old};delete next[id];return next;});
+    setWorkspace(w=>({...w,alerts:w.alerts.map(a=>a.id===id?{...a,triggeredAt:undefined}:a)}));
+  };
   useEffect(()=>{
     const fired=new Set<string>();
-    for(const alert of workspace.alerts){const q=market.quotes[alert.symbol],previous=prices.current.get(alert.symbol);
+    for(const alert of workspace.alerts){if(alert.kind==='trendline')continue;const q=market.quotes[alert.symbol],previous=prices.current.get(alert.symbol);
       if(alert.triggeredAt||!q||previous===undefined||Date.now()-Date.parse(q.timestamp)>60_000)continue;
       if(crossed(alert,previous,q.price)){fired.add(alert.id);setNotice(`Price alert: ${alert.symbol} crossed ${chartPrice(alert.symbol,alert.price)}.`);
         if(typeof Notification!=='undefined'&&Notification.permission==='granted')try{new Notification('Paca price alert',{body:`${alert.symbol} crossed ${chartPrice(alert.symbol,alert.price)}`});}catch{/* In-app alert remains available if desktop notifications fail. */}
@@ -104,6 +120,7 @@ export function TerminalView({session,vault,symbols,changeWatchlist}:{session:Se
   const locked=session.environment==='live'&&!trading.liveArmed;
   return <div class={`workspace ${sidebar?'':'without-sidebar'} ${dock?'':'without-dock'}`}>
     {suggestions}
+    <TrendlineAlerts market={session.market} model={market} alerts={workspace.alerts} fire={fireTrendline} status={trendlineStatus}/>
     <div class="workspace-toolbar"><form class="symbol-search" onSubmit={e=>{e.preventDefault();const value=chartSymbol(ticker);if(validChartSymbol(value))choose(value);else setNotice('Enter a ticker, index, macro series or pair.');}}><Icon name="search"/><input ref={tickerInput} title="Symbol search (Ctrl+K) · Try AAPL, DXY, US10Y or ETH/USD" aria-label="Chart ticker" list="market-symbols" onFocus={session.market.loadCryptoPairs} value={ticker} onInput={e=>setTicker(e.currentTarget.value)}/><button title="Load symbol">Go</button></form>
       <div class="timeframe-buttons">{intervals.filter(t=>['1Min','5Min','15Min','1Hour','1Day','1Week'].includes(t.value)||intervals.length<4).map(t=><button aria-pressed={active.timeframe===t.value} onClick={()=>update(active.id,{timeframe:t.value})}>{t.label}</button>)}<select aria-label="Chart timeframe" value={active.timeframe} onChange={e=>update(active.id,{timeframe:e.currentTarget.value as ChartConfig['timeframe']})}>{intervals.map(t=><option value={t.value}>{t.label}</option>)}</select></div>
       <select aria-label="Chart type" disabled={isObservation(active.symbol)} value={active.type} onChange={e=>update(active.id,{type:e.currentTarget.value as ChartConfig['type']})}>{CHART_TYPES.map(t=><option>{t}</option>)}</select>
@@ -113,7 +130,7 @@ export function TerminalView({session,vault,symbols,changeWatchlist}:{session:Se
         if (!active.projection && projection) link.current.views.lead(active.id);
         update(active.id,{projection});
       }}/>}
-      <button class="alert-trigger" onClick={()=>{setAlertPrice(String(market.quotes[active.symbol]?.price??''));setAlertDialog(true);}}><Icon name="bell"/><span>Alert</span></button>
+      <button class="alert-trigger" onClick={()=>setAlertTarget({symbol:active.symbol,price:market.quotes[active.symbol]?.price})}><Icon name="bell"/><span>Alert</span></button>
       <div class="toolbar-spacer"/><div class="layout-controls" role="group" aria-label="Chart layout">{[1,2,3,4,5,6].map(n=><button aria-label={`${n} ${n===1?'chart':'charts'}`} aria-pressed={workspace.count===n} onClick={()=>{setMaximized(undefined);setWorkspace(w=>({...w,count:n,active:w.charts.slice(0,n).some(c=>c.id===w.active)?w.active:w.charts[0].id}));}}><span class={`layout-icon count-${n}`}>{Array.from({length:n},()=> <i/>)}</span>{n}</button>)}</div>
       <details class="sync-menu"><summary>Sync</summary><div>{(['syncSymbol','syncTimeframe','syncCrosshair','syncViewRange'] as const).map(key=><label class="checkbox"><input type="checkbox" checked={workspace[key]} onChange={e=>setWorkspace(w=>({...w,[key]:e.currentTarget.checked}))}/>{key==='syncSymbol'?'Symbol':key==='syncTimeframe'?'Timeframe':key==='syncCrosshair'?'Crosshair':'View range'}</label>)}</div></details>
       <button class="icon-button" aria-label="Toggle watchlist and trading" aria-pressed={sidebar} title="Watchlist and trading" onClick={()=>setSidebar(!sidebar)}><Icon name="sidebar"/></button>
@@ -145,7 +162,7 @@ export function TerminalView({session,vault,symbols,changeWatchlist}:{session:Se
       {visible.filter(c=>!maximized||c.id===maximized).map(c=><ChartPane key={c.id} publishBars={setActiveBars} session={session} config={c} active={active.id===c.id} maximized={maximized===c.id} tool={tool} done={()=>{if(!controls.keep||tool.startsWith('Zoom'))setTool('Cursor');}}
         setup={active.id===c.id&&!chartOnly(c.symbol)&&!controls.hideSetup?setup:undefined}
         magnet={controls.magnet} hidden={controls.hideDrawings} locked={controls.locked} hideStudies={controls.hideStudies} hideOrders={controls.hideOrders} link={link.current} syncCrosshair={workspace.syncCrosshair}
-        notice={setNotice} alert={price=>{setAlertPrice(String(price));setAlertDialog(true);}}
+        notice={setNotice} alert={price=>setAlertTarget({symbol:c.symbol,price})} trendlineAlert={line=>setAlertTarget({symbol:c.symbol,line})}
         activate={()=>setWorkspace(w=>w.active===c.id?w:{...w,active:c.id})} maximize={()=>{setWorkspace(w=>({...w,active:c.id}));setMaximized(maximized?undefined:c.id);}}
         change={patch=>update(c.id,patch)} indicators={()=>{setDialog(c.id);setWorkspace(w=>({...w,active:c.id}));}} replayChanged={replaying=>setReplays(r=>({...r,[c.id]:replaying}))}/>) }
     </ChartGrid>
@@ -183,10 +200,12 @@ export function TerminalView({session,vault,symbols,changeWatchlist}:{session:Se
       <UncertainOrders trading={session.trading}/>
       <div class="dock-table">{tab==='positions'?<table><thead><tr><th>Symbol</th><th>Side</th><th class="numeric">Shares</th><th class="numeric">Avg. entry</th><th class="numeric">Last</th><th class="numeric">Position value</th><th class="numeric">Unrealized P/L</th><th/></tr></thead><tbody>{portfolio.positions.map(p=><tr><td>{stockPosition(p)?<button class="text-button" onClick={()=>choose(p.symbol)}>{p.symbol}</button>:p.symbol}</td><td class={p.side==='long'?'positive':'negative'}>{p.side.toUpperCase()}</td><td class="numeric">{number(Math.abs(p.qty))}</td><td class="numeric">{money(p.avgEntryPrice)}</td><td class="numeric">{money(p.currentPrice)}</td><td class="numeric">{money(p.marketValue)}</td><td class="numeric"><Pnl value={p.unrealizedPl}/></td><td><button disabled={!stockPosition(p)||locked||!sidebar||!!replays[active.id]} title={!stockPosition(p)?'Only US stock and ETF positions can be traded here':!sidebar?'Open the sidebar to trade':undefined} onClick={()=>void closePosition.current?.(p)}>{p.side==='short'?'Cover':'Close'}</button></td></tr>)}{!portfolio.positions.length&&<EmptyRow columns={8}>No open positions</EmptyRow>}</tbody></table>
       :tab==='orders'?<table><thead><tr><th>Symbol</th><th>Side / type</th><th class="numeric">Filled / shares</th><th class="numeric">Price</th><th>Status</th><th/></tr></thead><tbody>{working.map(o=><tr><td>{o.symbol}</td><td>{o.side.toUpperCase()} · {o.type}</td><td class="numeric">{o.filledQty} / {o.qty}</td><td class="numeric">{money(o.limitPrice??o.stopPrice)}</td><td>{o.status}</td><td><button disabled={locked} onClick={()=>void act(async()=>{const c=await session.trading.cancelManual(crypto.randomUUID(),o.id);setNotice(c.error??'Cancellation requested. Waiting for broker confirmation.');})}>Cancel</button></td></tr>)}{!working.length&&<EmptyRow columns={6}>No working orders</EmptyRow>}</tbody></table>
-      :<table><thead><tr><th>Symbol</th><th>Condition</th><th>Status</th><th/></tr></thead><tbody>{workspace.alerts.map(a=><tr><td>{a.symbol}</td><td>{a.direction==='crossing'?'Crossing':`Crossing ${a.direction}`} {chartPrice(a.symbol,a.price)}</td><td>{a.triggeredAt?`Triggered ${new Date(a.triggeredAt).toLocaleTimeString()}`:'Watching'}</td><td>{a.triggeredAt&&<button onClick={()=>setWorkspace(w=>({...w,alerts:w.alerts.map(v=>v.id===a.id?{...v,triggeredAt:undefined}:v)}))}>Rearm</button>}<button onClick={()=>setWorkspace(w=>({...w,alerts:w.alerts.filter(v=>v.id!==a.id)}))}>Remove</button></td></tr>)}{!workspace.alerts.length&&<EmptyRow columns={4}>Add an alert to watch a price level</EmptyRow>}</tbody></table>}</div>
+      :<table><thead><tr><th>Symbol</th><th>Condition</th><th>Status</th><th/></tr></thead><tbody>{workspace.alerts.map(a=><tr key={a.id}><td>{a.symbol}</td><td title={a.kind==='trendline'?a.line.points.map(p=>`${new Date(p.time*1000).toLocaleString()}: ${chartPrice(a.symbol,p.price)}`).join(' → '):undefined}>{a.direction==='crossing'?'Crossing':`Crossing ${a.direction}`} {a.kind==='trendline'?`trend line ${a.line.points.map(p=>chartPrice(a.symbol,p.price)).join(' → ')} · ${INTERVALS.find(t=>t.value===a.line.timeframe)!.label} · ${a.line.scale==='log'?'Log':'Linear'}`:chartPrice(a.symbol,a.price)}</td><td>{a.triggeredAt?`Triggered ${new Date(a.triggeredAt).toLocaleTimeString()}`:a.kind==='trendline'?(alertStatuses[a.id]??'Loading candles'):'Watching'}</td><td>{a.triggeredAt&&<button onClick={()=>rearmAlert(a.id)}>Rearm</button>}<button onClick={()=>setWorkspace(w=>({...w,alerts:w.alerts.filter(v=>v.id!==a.id)}))}>Remove</button></td></tr>)}{!workspace.alerts.length&&<EmptyRow columns={4}>Add an alert to watch a price level or trendline break</EmptyRow>}</tbody></table>}</div>
     </section>
     {notice&&<div class="workspace-notice" role="status"><span>{notice}</span><button aria-label="Dismiss notification" onClick={()=>setNotice('')}>×</button></div>}
     {dialog&&<IndicatorDialog symbol={workspace.charts.find(c=>c.id===dialog)!.symbol} instances={workspace.charts.find(c=>c.id===dialog)!.indicators} change={instances=>update(dialog,{indicators:instances})} close={()=>setDialog(undefined)}/>}
-    {alertDialog&&<div class="modal-backdrop"><form class="panel alert-dialog" role="dialog" aria-modal="true" aria-label="Create price alert" onSubmit={e=>{e.preventDefault();const price=Number(alertPrice);if(!Number.isFinite(price)||price<=0)return;setWorkspace(w=>({...w,alerts:[...w.alerts,{id:crypto.randomUUID(),symbol:active.symbol,price,direction,createdAt:new Date().toISOString()}]}));setAlertDialog(false);setTab('alerts');setDock(true);}}><h2>Price alert · {active.symbol}</h2><label>Price<input autoFocus aria-label="Alert price" type="number" min={isCryptoPair(active.symbol)?1e-12:0.0001} step="any" required value={alertPrice} onInput={e=>setAlertPrice(e.currentTarget.value)}/></label><label>Condition<select value={direction} onChange={e=>setDirection(e.currentTarget.value as PriceAlert['direction'])}><option value="crossing">Crossing</option><option value="up">Crossing up</option><option value="down">Crossing down</option></select></label><p>Alerts watch live prices while this workspace is open.</p><div class="dialog-actions"><button class="primary">Create alert</button><button type="button" onClick={()=>setAlertDialog(false)}>Cancel</button>{typeof Notification!=='undefined'&&Notification.permission==='default'&&<button type="button" onClick={()=>void Notification.requestPermission()}>Enable notifications</button>}</div></form></div>}
+    {alertTarget&&<AlertDialog target={alertTarget} close={()=>setAlertTarget(undefined)} save={alert=>{
+      setWorkspace(w=>({...w,alerts:[...w.alerts,alert]}));setAlertTarget(undefined);setTab('alerts');setDock(true);
+    }}/>}
   </div>;
 }
