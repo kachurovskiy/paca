@@ -4,6 +4,7 @@ import type { Credentials } from '../core/types';
 import { forgetCredentials, savedCredentials, saveCredentials, saveWatchlist, watchlist } from '../core/preferences';
 import { TerminalView } from './terminal';
 import { PortfolioView } from './portfolio';
+import { TaxesView } from './taxes';
 import { money, useFeature } from './hooks';
 import { marketStatus } from '../core/market-status';
 import { Segmented, Pnl } from './controls';
@@ -62,7 +63,7 @@ function SessionFooter({ session }: { session: Session }) {
     <span class="chart-attribution"><a href="https://github.com/keptaduona/wickline" target="_blank" rel="noreferrer">Wickline indicators</a> · <a href="https://www.tradingview.com/" target="_blank" rel="noreferrer">TradingView Lightweight Charts™</a> · <button onClick={() => setLicenses(true)}>Licenses</button></span>{licenses && <div class="modal-backdrop"><section class="panel license-dialog" role="dialog" aria-modal="true" aria-label="Third-party licenses"><div class="dialog-heading"><h2>Third-party licenses</h2><button onClick={() => setLicenses(false)}>Close</button></div><pre>{THIRD_PARTY_NOTICES}</pre></section></div>}</footer>;
 }
 
-const pages = ['terminal', 'performance', 'history'] as const;
+const pages = ['terminal', 'performance', 'history', 'taxes'] as const;
 type Page = typeof pages[number];
 const currentPage = (): Page => pages.find(page => location.hash === `#${page}`) ?? 'terminal';
 export function App({ vault }: { vault: Vault }) {
@@ -142,6 +143,7 @@ export function App({ vault }: { vault: Vault }) {
     <main aria-label="Trading terminal">{!session ? connecting && !dialog ? <section class="panel welcome" aria-busy="true"><span class="eyebrow">ALPACA CONNECTION</span><h1>Connecting to your account</h1><p role="status">Reconnecting to your saved {initialCredentials?.environment} account…</p><button onClick={cancelConnection}>Cancel connection</button></section>
       : <section class="panel welcome"><span class="eyebrow">YOUR MARKETS. ONE WORKSPACE.</span><h1>Your trading workspace</h1><p>Six charts. One trading workspace. Connect Alpaca for live market data and fast long and short execution.</p><div class="welcome-features"><span>Live market data</span><span>Portfolio insights</span><span>100 indicators</span></div><button class="primary" disabled={connecting} onClick={() => setDialog(true)}>Connect account</button><p>Account values and market evidence remain unavailable until connected.</p><small>Watchlist: {symbols.join(', ') || 'Empty'}</small></section>
       : page === 'terminal' ? <TerminalView session={session} vault={vault} symbols={symbols} changeWatchlist={changeWatchlist} />
+          : page === 'taxes' ? <TaxesView key={session.id} session={session} vault={vault} />
           : <PortfolioView session={session} history={page === 'history'} />}</main>
     {session && <SessionFooter session={session} />}
     {dialog && <Connection vault={vault} connecting={connecting} error={error} connect={credentials => void connect(credentials)} cancel={cancelConnection} />}

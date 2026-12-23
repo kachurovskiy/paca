@@ -1,0 +1,80 @@
+import { describe, expect, it } from 'vitest';
+import { getDocument } from 'pdfjs-dist/legacy/build/pdf.mjs';
+import { taxReportPdf } from './pdf';
+import { sampleTaxReport } from './report-test-fixtures';
+
+async function readPdf(bytes: Uint8Array) {
+  const task = getDocument({ data: bytes, useSystemFonts: true }), document = await task.promise;
+  try {
+    const pages: string[] = [];
+    for (let i = 1; i <= document.numPages; i++) {
+      const page = await document.getPage(i), content = await page.getTextContent(), viewport = page.getViewport({ scale: 1 });
+      const text: string[] = [];
+      for (const item of content.items) if ('str' in item && item.str.trim()) {
+        text.push(item.str);
+        expect(item.transform[4]).toBeGreaterThanOrEqual(39);
+        expect(item.transform[4] + item.width, item.str).toBeLessThanOrEqual(viewport.width - 39);
+        expect(item.transform[5]).toBeGreaterThanOrEqual(15);
+        expect(item.transform[5]).toBeLessThanOrEqual(viewport.height - 20);
+      }
+      const joined = text.join(' '); expect(joined).toContain(`Page ${i} of ${document.numPages}`);
+      pages.push(joined);
+    }
+    return { pages, text: pages.join('\n') };
+  } finally { await task.destroy(); }
+}
+
+describe('downloadable tax PDFs read by an independent PDF engine', () => {
+  it.each(['us', 'germany'] as const)('preserves %s totals, inputs, matching evidence, sources and simulation status', async approach => {
+    const result = await readPdf(await taxReportPdf(sampleTaxReport(approach)));
+    expect(result.text).toContain('PAPER ACCOUNT: simulated trades');
+    expect(result.text).toContain('synthetic-report-account');
+    expect(result.text).toContain('2026-09-17T14:30:00.000Z');
+    expect(result.text).toContain('Calculation inputs'); expect(result.text).toContain('entry-0001'); expect(result.text).toContain('exit-0001');
+    expect(result.text).toContain('Method and limitations');
+    if (approach === 'us') {
+      expect(result.text).toContain('USD 30.00'); expect(result.text).toContain('Short-term scenario rate');
+      expect(result.text).toContain('https://www.irs.gov/taxtopics/tc409');
+    } else {
+      expect(result.text).toContain('EUR 29.01'); expect(result.text).toContain('0.9 EUR/USD; manual;');
+      expect(result.text).toContain('fixing 2024-01-03'); expect(result.text).toContain('0.8 EUR/USD; ECB;');
+      expect(result.text).toContain('EStG §20'); expect(result.text).toContain('€1,000');
+    }
+  });
+  it('paginates the entire ledger and evidence beyond the UI limit, with repeated table headers', async () => {
+    const result = await readPdf(await taxReportPdf(sampleTaxReport('us', 125)));
+    expect(result.pages.length).toBeGreaterThan(10);
+    expect(result.text).toContain('125 matched lots: 125 included');
+    expect(result.text).toContain('entry-0125'); expect(result.text).toContain('exit-0125');
+    expect(result.text).toContain('USD 3,750.00');
+    expect(result.pages.filter(page => page.includes('Matched sale lots (continued)')).length).toBeGreaterThan(0);
+    expect(result.pages.filter(page => page.includes('Matching and conversion details (continued)')).length).toBeGreaterThan(0);
+  });
+  it('labels incomplete reports without a fabricated zero estimate and retains exclusions', async () => {
+    const report = sampleTaxReport('germany');
+    report.estimate = null; report.grossGains = null; report.status = 'Incomplete estimate'; report.completeHistory = false;
+    report.blockers = ['Finish importing history.', 'Missing EUR rate.'];
+    report.lots[0] = { ...report.lots[0], status: 'Missing EUR rate', cost: null, proceeds: null, gain: null, exitFx: undefined };
+    report.includedLots = 0;
+    const fill = { id: 'unmatched-identifier', orderId: 'order', type: 'fill', symbol: 'MSFT', side: 'sell' as const, qty: 7, price: 99, transactionTime: '2026-03-02T15:00:00Z' };
+    report.salesWithoutPriorBuy = [{ fill, qty: 3 }]; report.unsupportedFills = [{ ...fill, id: 'option-identifier', symbol: 'AAPL260320C00200000' }];
+    const result = await readPdf(await taxReportPdf(report));
+    expect(result.text).toContain('INCOMPLETE ESTIMATE'); expect(result.text).toContain('Tax estimate unavailable');
+    expect(result.text).not.toContain('Calculation summary'); expect(result.text).toContain('Missing EUR rate.');
+    expect(result.text).toContain('option-identifier'); expect(result.text).toContain('unmatched-identifier'); expect(result.text).toContain('3 / 99');
+  });
+  it('wraps long identifiers and messages without losing characters or overflowing pages', async () => {
+    const report = sampleTaxReport(); report.account.id = 'very-long-account-'.repeat(60);
+    report.historyError = 'A message with (parentheses), <tags>, backslashes \\ and a character: 漢. '.repeat(60);
+    const result = await readPdf(await taxReportPdf(report));
+    expect(result.text).toContain('[U+6F22]'); expect(result.text).toContain('(parentheses), <tags>, backslashes \\');
+    expect(result.text).toContain('entry-0001');
+  });
+  it('cancels before rendering and during a large report', async () => {
+    const controller = new AbortController(); controller.abort();
+    await expect(taxReportPdf(sampleTaxReport(), controller.signal)).rejects.toMatchObject({ name: 'AbortError' });
+    const active = new AbortController(), task = taxReportPdf(sampleTaxReport('us', 125), active.signal);
+    setTimeout(() => active.abort(), 0);
+    await expect(task).rejects.toMatchObject({ name: 'AbortError' });
+  });
+});

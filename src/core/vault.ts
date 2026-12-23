@@ -94,7 +94,7 @@ export class Vault {
   private static async open(cipher: VaultCipher, raw: string, header: Header): Promise<Vault> {
     if (await cipher.open(header.check, HEADER_KEY) !== 'paca-vault-1') throw new Error('Saved password settings are damaged.');
     const vault = new Vault(cipher, raw, header.salt);
-    for (const name of ['credentials', 'watchlist', 'workspace']) {
+    for (const name of ['credentials', 'watchlist', 'workspace', 'taxes']) {
       const value = localStorage.getItem(PREFIX + name);
       if (value !== null) {
         let sealed: Sealed;

@@ -168,6 +168,17 @@ Trade history combines partial fills and matches entries/exits FIFO. Complete im
 
 The footer's API activity view shows actual Trading API and Market Data API HTTP attempts over the past 60 seconds, with endpoint totals, retries, statuses, and failures. It excludes WebSocket messages and never records credentials or request bodies.
 
+## Taxes
+
+Open **Taxes** for an annual estimate and downloadable **PDF** and **JSON** calculation reports. Choose **United States** or **Germany**, a tax year (2023–2026), and classify the traded symbols as ordinary shares or excluded instruments. Paper accounts display simulated estimates. Settings, classifications and historical exchange rates are encrypted on this device, scoped to the connected account and environment; calculation inputs are separate for each year.
+
+The view shares History's resumable fill import but matches each acquisition fill separately using FIFO, preserving dates and cost basis across years and partial sales. Estimates require a complete import, classified instruments and any required EUR rates. Only included long stock sales contribute. Short sales, options, funds/ETFs, crypto, dividends, interest, withholding, foreign cash gains and other accounts need separate treatment. Transfers, splits and other corporate actions must be reconciled with broker statements. Calculations are before fees; enter verified net adjustments where appropriate.
+
+- **United States:** separates short- and long-term gains using [Alpaca trade dates](https://docs.alpaca.markets/us/docs/245-trading-for-trading-api), including next-day attribution from 8 PM New York time, nets capital losses and user-entered carryforwards, and applies editable scenario rates. The default 24%/15% rates are examples. Potential ordinary-income loss deductions use the $3,000 limit ($1,500 married filing separately); the actual deduction and carryforward require the Schedule D worksheet. Wash-sale basis and holding-period adjustments, income brackets, state taxes and NIIT are not automated. Review replacement purchases across accounts and across year-end. See [IRS Topic 409](https://www.irs.gov/taxtopics/tc409) and [Publication 550](https://www.irs.gov/publications/p550).
+- **Germany:** converts purchase costs and sale proceeds separately into EUR using Berlin trade dates. **Load ECB rates** fetches public reference rates through [Frankfurter](https://frankfurter.dev/), with recent preceding fixings for nonpublication days; individual rates can be entered or overridden manually. No account data or credentials are sent. Review settlement-year differences against statements. The calculation applies stock-loss carryforwards, the remaining €1,000/€2,000 allowance, capital-income tax, solidarity surcharge and optional 8%/9% church tax, including church-tax deductibility. Acquisitions before 2009, foreign tax credits and lower-rate assessment are outside this estimate. Sources: [EStG §20](https://www.gesetze-im-internet.de/estg/__20.html), [EStG §32d](https://www.gesetze-im-internet.de/estg/__32d.html), [SolzG 1995 §4](https://www.gesetze-im-internet.de/solzg_1995/__4.html).
+
+**Download PDF** creates a searchable, paginated report locally, including every matched lot beyond the visible table's limit, calculation inputs, source fill IDs, per-date exchange rates, exclusions, assumptions and sources. It works offline after the history and any required rates have loaded. **Download JSON** provides the same calculation data in a machine-readable format. Both formats identify the account/environment and import completeness; incomplete reports contain no tax estimate. Reports are planning aids, not filing forms or the account's total tax liability. Exported files contain unencrypted financial data.
+
 ## Password protection
 
 Create a password of at least 12 characters. A successful password entry unlocks this browser profile for 14 hours, including reloads, new tabs, and reopening the browser. Reopening never extends that deadline. The app locks when the window expires and requires the password again. Disconnect keeps the page disconnected until reconnect/reload; Forget saved keys removes saved credentials.
@@ -180,7 +191,7 @@ The app refuses to mount its password screen or trading UI inside any frame, inc
 
 ## Run and build
 
-Requires Node.js 22 or newer and npm.
+Requires Node.js 22.13 or newer and npm.
 
 ```sh
 npm ci

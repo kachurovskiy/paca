@@ -29,7 +29,8 @@ export function chartPrice(symbol: string, value: number | null | undefined, sho
   const quote = symbol.split('/')[1], price = cryptoPrice.format(rounded);
   return quote === 'USD' ? '$' + price : price + ' ' + quote;
 }
-export function download(name: string, value: string): void {
-  const url = URL.createObjectURL(new Blob([value], { type: 'application/json' }));
-  const link = document.createElement('a'); link.href = url; link.download = name; link.click(); URL.revokeObjectURL(url);
+export function download(name: string, value: string | Blob): void {
+  const url = URL.createObjectURL(value instanceof Blob ? value : new Blob([value], { type: 'application/json' }));
+  const link = document.createElement('a'); link.href = url; link.download = name; link.click();
+  setTimeout(() => URL.revokeObjectURL(url), 1000);
 }

@@ -1,2 +1,3 @@
 * text=auto eol=lf
-docs/index.html linguist-generated=true
+# PDF cross-reference strings in generated JavaScript contain significant trailing spaces.
+docs/index.html linguist-generated=true whitespace=-blank-at-eol

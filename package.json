@@ -6,7 +6,7 @@
   "private": true,
   "type": "module",
   "engines": {
-    "node": ">=22"
+    "node": ">=22.13.0"
   },
   "scripts": {
     "dev": "vite --host 127.0.0.1",
@@ -21,12 +21,14 @@
     "@fontsource-variable/manrope": "^5.3.0",
     "idb": "^8.0.3",
     "lightweight-charts": "^5.3.0",
+    "pdf-lib": "1.17.1",
     "preact": "^10.29.8"
   },
   "devDependencies": {
     "@playwright/test": "^1.56.0",
     "@types/node": "^22.20.4",
     "fake-indexeddb": "^6.2.5",
+    "pdfjs-dist": "6.5.438",
     "typescript": "~5.7.2",
     "vite": "^6.4.6",
     "vite-plugin-singlefile": "^2.1.0",

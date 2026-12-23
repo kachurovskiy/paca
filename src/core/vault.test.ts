@@ -31,14 +31,16 @@ describe('password vault', () => {
     const created = await Vault.unlock(password, true);
     await created.set('credentials', { keyId: 'sensitive-key', secretKey: 'sensitive-secret' });
     await created.set('watchlist', ['PRIVATE']); await created.set('workspace', { enabled: false });
+    await created.set('taxes', { 'private-tax-account': { approach: 'germany', year: 2026 } });
     const persisted = JSON.stringify([...raw]);
-    for (const secret of [password, 'sensitive-key', 'sensitive-secret', 'PRIVATE']) expect(persisted).not.toContain(secret);
+    for (const secret of [password, 'sensitive-key', 'sensitive-secret', 'PRIVATE', 'private-tax-account']) expect(persisted).not.toContain(secret);
     await expect(Vault.unlock('wrong password')).rejects.toThrow('password');
     expect(JSON.stringify([...raw])).toBe(persisted);
     const reopened = await Vault.unlock(password);
     expect(reopened.databaseName).toBe(created.databaseName);
     expect(reopened.get('credentials')).toEqual(created.get('credentials'));
     expect(reopened.get('watchlist')).toEqual(['PRIVATE']); expect(reopened.get('workspace')).toEqual({ enabled: false });
+    expect(reopened.get('taxes')).toEqual({ 'private-tax-account': { approach: 'germany', year: 2026 } });
     await Promise.all([reopened.set('credentials', { secretKey: 'replacement' }), reopened.set('credentials', undefined)]);
     expect((await Vault.unlock(password)).get('credentials')).toBeUndefined();
   });
