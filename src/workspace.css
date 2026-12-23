@@ -147,6 +147,10 @@ svg{flex-shrink:0}
 .object-list>div[data-hidden]>span,.object-list>div[data-hidden]>svg{color:var(--muted)}
 .object-list .icon-button+.icon-button{margin-left:-6px}
 .object-list small{display:block;font-size:.75rem}
+.drawing-session{display:flex;align-items:center;gap:5px;font-size:.75rem;font-weight:400}
+.drawing-session select{width:auto;min-width:0;min-height:24px;padding:2px 22px 2px 5px;font-size:inherit}
+.object-list .drawing-session{margin-top:3px;font-size:.6875rem}
+.drawing-edit:not(.position-editor){flex-wrap:wrap;max-width:calc(100% - 20px)}
 .manage-studies{display:flex;align-items:center;gap:8px;width:100%;font-size:.8125rem;border:0;border-top:1px solid var(--line);border-radius:0;padding:10px 13px;background:transparent}
 .grid-divider:hover,.grid-divider:active{background:#2962ff80}
 @media(min-width:1800px){.workspace{--sidebar:330px}.watchlist-items{max-height:360px}}

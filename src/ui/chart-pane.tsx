@@ -10,6 +10,7 @@ import { attachHistoryScroll, useChartHistory } from './chart-history';
 import { INDICATORS, UP as up, DOWN as down, heikinAshi, indicatorLabel, plotColor } from '../charting/indicators';
 import type { Candle, IndicatorInstance } from '../charting/types';
 import { drawingColor } from '../charting/drawing-colors';
+import { drawingInSession } from '../charting/drawing-time';
 import { ProjectionLayer } from '../charting/projection-layer';
 import { ImpliedMoveLayer } from '../charting/implied-move-layer';
 import { ImpliedMoveLegend, useImpliedMoves } from './implied-moves';
@@ -25,6 +26,7 @@ import { chartPrice, useFeature } from './hooks';
 import { positionLevels } from '../charting/position-drawing';
 import { positionTool } from '../charting/tools';
 import { PositionEditor } from './position-editor';
+import { DrawingSession } from './drawing-session';
 import { attachDrawingInput } from './drawing-input';
 import { attachFutureDate, chartLabels } from './future-date';
 import { localTimeZone } from './time-zone';
@@ -72,13 +74,13 @@ export function ChartPane({ session, config, active, maximized, tool, magnet, li
   const error = primary.error || (compared.error && `Compare ${config.compare}: ${compared.error}`);
   const [hover,setHover]=useState<Candle>(), [replay,setReplay]=useState<number | null>(null), [playing,setPlaying]=useState(false), [speed,setSpeed]=useState(2), [now,setNow]=useState(Date.now());
   const [menu,setMenu]=useState<MenuSpec>();
-  useLayoutEffect(()=>setMenu(undefined),[config.symbol,config.type,config.timeframe]);
+  useLayoutEffect(()=>setMenu(undefined),[config.symbol,config.type,config.timeframe,config.extended]);
   const [selected,setSelected]=useState<string>(), [note,setNote]=useState(''), [anchor,setAnchor]=useState<Drawing>();
   useEffect(()=>{ const timer=setInterval(()=>setNow(Date.now()),1000); return()=>clearInterval(timer); },[]);
   useLayoutEffect(()=>{ setReplay(null); setPlaying(false); replayChanged(false); setSelected(undefined); setHover(undefined); setHoverTime(undefined); },[source]);
   useLayoutEffect(()=>{
     input.current?.cancel();setSelected(undefined);setAnchor(undefined);
-  },[config.symbol,config.type,config.timeframe,locked,hidden]);
+  },[config.symbol,config.type,config.timeframe,config.extended,locked,hidden]);
   useLayoutEffect(()=>{
     input.current?.cancel();setAnchor(undefined);
     if(tool!=='Cursor')setSelected(undefined);
@@ -90,6 +92,7 @@ export function ChartPane({ session, config, active, maximized, tool, magnet, li
   const visibleHistory=useMemo(()=>cryptoPair||ref||config.extended||INTERVALS.find(t=>t.value===config.timeframe)!.seconds>=86400?history:history.filter(regularCandle),[history,config.timeframe,config.extended,cryptoPair,ref]);
   const replayLength=visibleHistory.length;
   const bars=useMemo(()=>replay===null?visibleHistory:visibleHistory.slice(0,replay),[visibleHistory,replay]);
+  const drawingBars=useMemo(()=>replay===null?history:history.filter(b=>b.time<=(bars.at(-1)?.time??-Infinity)),[history,bars,replay]);
   const implied = useImpliedMoves(session, config, ready && bars.length > 0, replay !== null);
   const [projectionStart, setProjectionStart] = useState<number>();
   const [picking, setPicking] = useState(false);
@@ -346,15 +349,16 @@ export function ChartPane({ session, config, active, maximized, tool, magnet, li
     // Data can advance the time window while range notifications are muted (including rolling history).
     link.views.changed(config.id);
   },[source,bars,projection,past,future,projectionStart,config.projection,config.type,config.indicators,hideStudies,comparison,config.compare]);
-  const visibleDrawings=useMemo(()=>hidden?[]:config.drawings.filter(d=>d.symbol===config.symbol&&!d.hidden),
-    [hidden,config.drawings,config.symbol]);
+  const visibleDrawings=useMemo(()=>hidden?[]:config.drawings.filter(d=>d.symbol===config.symbol&&!d.hidden
+    &&drawingInSession(d,drawingBars,INTERVALS.find(t=>t.value===config.timeframe)!.seconds,config.extended)),
+    [hidden,config.drawings,config.symbol,config.timeframe,config.extended,drawingBars]);
   useEffect(() => {
     runtime.current?.impliedLayer.update(implied.moves, bars.at(-1)?.time, price => chartPrice(config.symbol, price));
   }, [implied.moves, bars.at(-1)?.time, config.type, config.symbol, session, config.id]);
   useEffect(()=>{
     const interval=INTERVALS.find(t=>t.value===config.timeframe)!.seconds;
-    runtime.current?.layer.update(visibleDrawings,bars,times.current,interval);
-  },[visibleDrawings,config.timeframe,config.type,bars,projection,future,comparison,config.compare]);
+    runtime.current?.layer.update(visibleDrawings,bars,times.current,interval,drawingBars);
+  },[visibleDrawings,config.timeframe,config.type,bars,drawingBars,projection,future,comparison,config.compare]);
   useEffect(()=>{
     const r=runtime.current;if(!r)return;for(const l of r.lines)r.main.removePriceLine(l);r.lines=[];
     if(replay!==null||hideOrders||ref)return;
@@ -467,7 +471,7 @@ export function ChartPane({ session, config, active, maximized, tool, magnet, li
     {anchor&&<form class="chart-note" onSubmit={e=>{e.preventDefault();change({drawings:[...config.drawings,{...anchor,text:note.slice(0,200)}]});setAnchor(undefined);done();}}><input autoFocus aria-label="Chart note" placeholder={anchor.tool==='Table'?'A,B | C,D':'Add text'} value={note} maxLength={200} onInput={e=>setNote(e.currentTarget.value)}/><button>Add note</button><button type="button" onClick={()=>setAnchor(undefined)}>Cancel</button></form>}
     {selectedDrawing&&(positionTool(selectedDrawing.tool)
       ? <PositionEditor drawing={selectedDrawing} above={editorAbove(selectedDrawing,runtime.current)} save={editDrawing} remove={removeDrawing} close={()=>setSelected(undefined)}/>
-      : <div class="drawing-edit"><span>Drawing selected</span><input type="color" aria-label="Drawing color" value={drawingColor(selectedDrawing)} onChange={e=>editDrawing({...selectedDrawing,color:e.currentTarget.value})}/><button onClick={removeDrawing}>Delete</button></div>)}
+      : <div class="drawing-edit"><span>Drawing selected</span><input type="color" aria-label="Drawing color" value={drawingColor(selectedDrawing)} onChange={e=>editDrawing({...selectedDrawing,color:e.currentTarget.value})}/><DrawingSession drawing={selectedDrawing} change={session=>editDrawing({...selectedDrawing,session})}/><button onClick={removeDrawing}>Delete</button></div>)}
     <div class="chart-bottom"><button aria-pressed={replay!==null} onClick={()=>{const next=replay===null?Math.max(1,Math.floor(replayLength*.7)):null;setReplay(next);setPlaying(false);replayChanged(next!==null);}} disabled={!replayLength||loading||loadingOlder}>{replay===null?'Replay':'Exit replay'}</button>
       {replay!==null?<><button onClick={()=>setPlaying(!playing)}>{playing?'Pause':'Play'}</button><button aria-label="Next candle" onClick={()=>setReplay(Math.min(replayLength,replay+1))}>Step</button><input aria-label="Replay position" type="range" min="1" max={replayLength} value={replay} onInput={e=>setReplay(Number(e.currentTarget.value))}/><select aria-label="Replay speed" value={speed} onChange={e=>setSpeed(Number(e.currentTarget.value))}>{[.5,1,2,5,10].map(s=><option value={s}>{s}×</option>)}</select><span>{replay}/{replayLength}</span></>
         :<><span class="chart-live-price">{config.type==='Heikin Ashi'?'Synthetic OHLC · ':''}{chartPrice(config.symbol,market.quotes[config.symbol]?.price)}{remaining>0&&remaining<=seconds&&seconds<86400?` · ${Math.floor(remaining/60)}:${String(remaining%60).padStart(2,'0')}`:''}</span><button onClick={()=>{link.views.lead(config.id);latest();}}>Latest</button></>}

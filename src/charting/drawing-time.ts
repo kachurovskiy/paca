@@ -1,7 +1,8 @@
 import { lowerBound } from '../core/bar-history';
 import { isCryptoPair } from '../core/chart-symbol';
 import { calendarTimeToUtc, tradingDate } from '../core/exchange-session';
-import { isObservation } from '../core/reference';
+import { isObservation, reference } from '../core/reference';
+import { regularCandle } from './data';
 import { freehand, positionTool } from './tools';
 import type { Candle, ChartPoint } from './types';
 import type { Drawing } from './workspace';
@@ -96,4 +97,22 @@ export function drawingAtInterval(drawing: Drawing, bars: Candle[], interval: nu
     return {...point,time};
   });
   return changed ? {...drawing,points} : drawing;
+}
+
+/** Use the unfiltered history for both projection and visibility so Ext cannot choose a different anchor. */
+export function drawingInSession(drawing: Drawing, bars: Candle[], interval: number, extended: boolean): boolean {
+  if (interval >= day || isCryptoPair(drawing.symbol) || reference(drawing.symbol)) return true;
+  const session = drawing.session ?? 'both';
+  if (session !== 'both' && session !== (extended ? 'extended' : 'regular')) return false;
+  // A full-width price level has no time dependency, even if placed overnight.
+  if (extended || drawing.tool === 'Horizontal') return true;
+  const displayed = drawingAtInterval(drawing,bars,interval);
+  return drawing.points.every((point,i) => {
+    if (!Number.isFinite(new Date(point.time*1000).getTime())) return false;
+    const source = point.interval ?? (!freehand(drawing.tool) && legacyDaily(point.time,true) ? day : 0);
+    if (source < day && !regularCandle(point)) return false;
+    const projected = displayed.points[i];
+    // Unloaded daily/weekly/monthly anchors remain dates, not midnight intraday candles.
+    return source >= day && projected.time === point.time || regularCandle(projected);
+  });
 }

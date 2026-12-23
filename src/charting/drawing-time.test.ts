@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest';
-import { drawingAtInterval } from './drawing-time';
+import { drawingAtInterval, drawingInSession } from './drawing-time';
 import { initialWorkspace, readWorkspace, workspaceForStorage, type ChartPoint, type Drawing } from './workspace';
 
 const minute=60, hour=3600, day=86400;
@@ -83,5 +83,97 @@ describe('drawing times across chart intervals',()=>{
     expect(times(drawingAtInterval({...d,tool:'Long position'},hours,hour))).toEqual([hours[1].time,hours[6].time,hours[6].time]);
     const brush:Drawing={...d,tool:'Brush'};
     expect(drawingAtInterval(brush,hours,hour)).toBe(brush);
+  });
+});
+
+describe('intraday drawing sessions',()=>{
+  it('keeps regular anchors and prices unchanged through Ext round trips across DST',()=>{
+    const d=line([point('2026-03-06T17:00',hour,20,'high'),point('2026-03-09T19:00',hour,12,'close')]);
+    const saved=structuredClone(d);
+    for (const extended of [true,false,true,false]) {
+      expect(drawingInSession(d,hours,hour,extended)).toBe(true);
+      expect(drawingAtInterval(d,hours,hour)).toBe(d);
+    }
+    expect(d).toEqual(saved);
+  });
+
+  it('hides an overnight endpoint instead of moving it into a regular candle, including on coarser intervals',()=>{
+    for (const date of ['2026-03-06T05:00','2026-03-06T14:29','2026-03-06T21:00',
+      '2026-03-09T04:00','2026-03-09T13:29','2026-03-09T20:00']) {
+      const d=line([point(date,minute),point('2026-03-09T19:00',minute)]);
+      const saved=structuredClone(d);
+      for (const interval of [minute,5*minute,hour,4*hour,6*hour]) {
+        expect(drawingInSession(d,hours,interval,false)).toBe(false);
+        expect(drawingInSession(d,hours,interval,true)).toBe(true);
+      }
+      expect(d).toEqual(saved);
+    }
+  });
+
+  it('retains the unfiltered wick anchor instead of choosing a different candle when Ext hides its bucket',()=>{
+    const d=line([point('2026-03-06T05:00',day,30,'high'),point('2026-03-09T04:00',day,3,'low')]);
+    const data=hours.map((bar,i)=>i===1?{...bar,high:30}:bar);
+    expect(times(drawingAtInterval(d,data,hour))).toEqual([data[1].time,data[7].time]);
+    expect(drawingInSession(d,data,hour,true)).toBe(true);
+    expect(drawingInSession(d,data,hour,false)).toBe(false);
+    // At minute resolution, a candle at the actual open remains visible.
+    const minutes=[candle('2026-03-06T14:30',30),candle('2026-03-09T13:30',18,3)];
+    expect(drawingInSession(d,minutes,minute,false)).toBe(true);
+    expect(times(drawingAtInterval(d,minutes,minute))).toEqual(minutes.map(b=>b.time));
+  });
+
+  it('keeps price levels shared, but hides time-dependent rays, strokes, patterns and positions',()=>{
+    const d=line([point('2026-03-06T05:00',hour),point('2026-03-09T19:00',hour)]);
+    expect(drawingInSession({...d,tool:'Horizontal'},hours,hour,false)).toBe(true);
+    for (const tool of ['Horizontal ray','Brush','Highlighter','Bars pattern','Long position','Short position'] as const) {
+      expect(drawingInSession({...d,tool},hours,hour,false)).toBe(false);
+    }
+    // Legacy freehand vertices at midnight are not daily candle anchors.
+    const brush={...d,tool:'Brush' as const,points:d.points.map(({time,price})=>({time,price}))};
+    expect(drawingInSession(brush,hours,hour,false)).toBe(false);
+  });
+
+  it('applies explicit session visibility only to intraday stocks, including price levels',()=>{
+    const d=line([point('2026-03-06T17:00',hour),point('2026-03-09T19:00',hour)]);
+    for (const session of [undefined,'both','extended','regular'] as const) {
+      const scoped={...d,session};
+      for (const extended of [false,true]) {
+        expect(drawingInSession(scoped,hours,hour,extended)).toBe(!session||session==='both'||session===(extended?'extended':'regular'));
+        expect(drawingInSession({...scoped,tool:'Horizontal'},hours,hour,extended)).toBe(drawingInSession(scoped,hours,hour,extended));
+        for (const interval of [day,7*day,30*day]) expect(drawingInSession(scoped,daily,interval,extended)).toBe(true);
+        for (const symbol of ['ETH/USD','SPX','US10Y']) expect(drawingInSession({...scoped,symbol},hours,hour,extended)).toBe(true);
+      }
+    }
+  });
+
+  it('keeps daily and legacy dates visible when their history is missing, while hiding future overnight anchors',()=>{
+    for (const interval of [undefined,day,7*day,30*day]) {
+      const d=line([point('2026-02-02T05:00',interval),point('2026-04-03T04:00',interval)]);
+      expect(drawingInSession(d,hours,hour,false)).toBe(true);
+    }
+    const d=line([point('2026-04-03T12:00',hour),point('2026-04-03T17:00',hour)]);
+    expect(drawingInSession(d,hours,hour,false)).toBe(false);
+    expect(drawingInSession(d,hours,hour,true)).toBe(true);
+  });
+
+  it('does not throw when old drawings contain timestamps outside the calendar range',()=>{
+    for (const interval of [undefined,hour,day]) {
+      const d=line([{time:1e15,price:11,interval},point('2026-03-09T19:00',hour)]);
+      expect(drawingInSession(d,hours,hour,false)).toBe(false);
+    }
+  });
+
+  it('round-trips session choices through storage and synced panes without duplicating drawings',()=>{
+    const workspace=initialWorkspace(['SPY']);
+    workspace.syncDrawings=true;
+    workspace.charts[0].drawings=[undefined,'both','extended','regular'].map((session,i)=>({
+      ...line([point('2026-03-06T17:00',hour),point('2026-03-09T19:00',hour)]),id:String(i),session:session as Drawing['session'],
+    }));
+    const saved=JSON.parse(JSON.stringify(workspaceForStorage(workspace)));
+    const restored=readWorkspace({get:()=>saved},[]);
+    for (const chart of restored.charts) expect(chart.drawings).toEqual(workspace.charts[0].drawings);
+    expect(workspaceForStorage(restored).charts.flatMap(c=>c.drawings)).toHaveLength(4);
+    saved.charts[0].drawings[0].session='invalid';
+    expect(readWorkspace({get:()=>saved},[]).charts[0].drawings[0].session).toBe('both');
   });
 });

@@ -367,12 +367,27 @@ test('position editor sets a short target by ratio and saves one undoable edit',
     const saved=await page.evaluate(()=>localStorage.getItem('paca.vault.1.workspace'));
     return saved&&(await cipher.open(JSON.parse(saved),'paca.vault.1.workspace') as Workspace).charts[0].drawings[0]?.points.map(p=>p.price);
   }).toEqual([100,98.75,100.5]);
+  const savedDrawing=async()=>{
+    const saved=await page.evaluate(()=>localStorage.getItem('paca.vault.1.workspace'));
+    return saved&&(await cipher.open(JSON.parse(saved),'paca.vault.1.workspace') as Workspace).charts[0].drawings[0];
+  };
+  const before=await savedDrawing();
+  const visibility=editor.getByLabel('Short position session visibility');
+  await visibility.selectOption('extended');
+  await apply.click();
+  await expect.poll(savedDrawing).toEqual({...before,session:'extended'});
+  await page.keyboard.press('Control+z');
+  await expect(visibility).toHaveValue('both');
+  await page.keyboard.press('Control+Shift+z');
+  await expect(visibility).toHaveValue('extended');
+  await expect.poll(savedDrawing).toEqual({...before,session:'extended'});
   await page.reload();await unlock(page);await broker.ready(page);
   await expect(page.locator('.chart-overlay')).toHaveCount(0);
   await expect(async()=>{
     await page.mouse.click(x(.35),y(.6));
     await expect(ratio).toHaveValue('2.5',{timeout:250});
   }).toPass({timeout:4000});
+  await expect(visibility).toHaveValue('extended');
   await page.setViewportSize({width:390,height:844});
   await expect(editor).toBeInViewport();
   await page.locator('.chart-pane').screenshot({path:info.outputPath('position-mobile.png')});

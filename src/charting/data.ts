@@ -11,7 +11,7 @@ const exchangeDate = new Intl.DateTimeFormat('en-CA', { timeZone: 'America/New_Y
 // lifetime so long histories don't evict their own first bars on every tick.
 const converted = new WeakMap<Bar, Candle>();
 const calendar = new WeakMap<Candle, Candle>();
-const regular = new WeakMap<Candle, boolean>();
+const regular = new WeakMap<Pick<Candle, 'time'>, boolean>();
 
 /** Wickline's daily studies expect exchange-local calendar dates, while chart coordinates stay UTC. */
 export function exchangeCalendarBars(bars: Candle[]): Candle[] {
@@ -27,7 +27,7 @@ export function exchangeCalendarBars(bars: Candle[]): Candle[] {
   });
 }
 
-export function regularCandle(bar: Candle): boolean {
+export function regularCandle(bar: Pick<Candle, 'time'>): boolean {
   const prior = regular.get(bar);
   if (prior !== undefined) return prior;
   const parts = Object.fromEntries(ny.formatToParts(bar.time * 1000).map(p => [p.type, p.value]));

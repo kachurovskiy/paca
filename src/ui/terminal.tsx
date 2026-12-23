@@ -21,6 +21,7 @@ import { UncertainOrders } from './uncertain-orders';
 import { chartPrice, money, number, useFeature } from './hooks';
 import { Pnl, EmptyRow } from './controls';
 import { DrawingRail, initialControls, toolIcon } from './drawing-rail';
+import { DrawingSession } from './drawing-session';
 import { Icon } from './icons';
 import { Watchlist } from './watchlist';
 
@@ -159,7 +160,9 @@ export function TerminalView({session,vault,symbols,changeWatchlist}:{session:Se
             const visibility=`${d.hidden?'Show':'Hide'} ${d.tool} drawing`;
             return <div key={d.id} data-hidden={d.hidden||undefined}>
               <Icon name={toolIcon(d.tool)}/>
-              <span title={d.text||d.tool}>{d.text||d.tool}<small>{chartPrice(d.symbol,d.points[0]?.price)}{d.hidden&&' · Hidden'}</small></span>
+              <span title={d.text||d.tool}>{d.text||d.tool}<small>{chartPrice(d.symbol,d.points[0]?.price)}{d.hidden&&' · Hidden'}</small>
+                <DrawingSession drawing={d} change={session=>update(active.id,{drawings:active.drawings.map(v=>v===d?{...d,session}:v)})}/>
+              </span>
               <button class="icon-button" aria-label={visibility} title={visibility}
                 onClick={()=>update(active.id,{drawings:active.drawings.map(v=>v===d?{...d,hidden:!d.hidden}:v)})}>
                 <Icon name={d.hidden?'eyeOff':'eye'} size={17}/>

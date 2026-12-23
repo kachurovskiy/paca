@@ -2,6 +2,7 @@ import { useLayoutEffect, useState } from 'preact/hooks';
 import { positionLevels, positionPoints, positionPrice, ratioLabel, validPosition, type PositionLevels } from '../charting/position-drawing';
 import type { Drawing } from '../charting/workspace';
 import { Icon } from './icons';
+import { DrawingSession } from './drawing-session';
 
 interface Props {
   drawing: Drawing;
@@ -11,7 +12,7 @@ interface Props {
   close: () => void;
 }
 
-type Fields = Partial<Record<keyof PositionLevels | 'ratio' | 'color', string>>;
+type Fields = Partial<Record<keyof PositionLevels | 'ratio' | 'color', string>> & {session?: Drawing['session']};
 
 export function PositionEditor({drawing, above, save, remove, close}: Props) {
   const [draft, setDraft] = useState<Fields>({});
@@ -40,7 +41,8 @@ export function PositionEditor({drawing, above, save, remove, close}: Props) {
       e.preventDefault();
       if (!canApply) return;
       const [start, end] = drawing.points;
-      save({...drawing, color, points: positionPoints(start, end, levels)});
+      const pricesChanged = ['entry','stop','target','ratio'].some(key=>Object.hasOwn(draft,key));
+      save({...drawing, color, session:draft.session ?? drawing.session, points:pricesChanged ? positionPoints(start, end, levels) : drawing.points});
       e.currentTarget.querySelector<HTMLButtonElement>('button[type="submit"]')?.focus();
     }}>
     <div class="position-heading">
@@ -50,6 +52,7 @@ export function PositionEditor({drawing, above, save, remove, close}: Props) {
       <button type="button" class="icon-button" aria-label="Delete" title="Delete drawing" onClick={remove}><Icon name="trash" size={16}/></button>
       <button type="button" class="icon-button" aria-label="Close position editor" title="Close (Esc)" onClick={close}><Icon name="close" size={17}/></button>
     </div>
+    <DrawingSession drawing={{...drawing,session:draft.session ?? drawing.session}} change={session=>setDraft({...draft,session})}/>
     <div class="position-fields">
       {price('entry', 'Entry')}
       {price('stop', 'Stop')}

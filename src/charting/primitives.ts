@@ -49,11 +49,12 @@ export class DrawingLayer implements ISeriesPrimitive {
   private draft?: Drawing;
   private times: number[] = [];
   private interval = 60;
+  private anchorBars: Candle[];
   private projected = new WeakMap<Drawing, Drawing>();
   displayed(drawing: Drawing): Drawing {
     let value = this.projected.get(drawing);
     if (!value) {
-      value = drawingAtInterval(drawing,this.bars,this.interval);
+      value = drawingAtInterval(drawing,this.anchorBars,this.interval);
       this.projected.set(drawing,value);
     }
     return value;
@@ -83,13 +84,14 @@ export class DrawingLayer implements ISeriesPrimitive {
     }
     return undefined;
   }
-  constructor(private drawings: Drawing[], private bars: Candle[]) {}
+  constructor(private drawings: Drawing[], private bars: Candle[]) { this.anchorBars=bars; }
   attached(value: SeriesAttachedParameter) { this.api=value; }
   detached() { this.api=undefined; }
   paneViews() { return this.views; }
-  update(drawings: Drawing[], bars: Candle[], times: number[], interval: number) {
-    if (bars!==this.bars || interval!==this.interval) this.projected = new WeakMap();
-    this.drawings=drawings; this.bars=bars; this.times=times; this.interval=interval;
+  update(drawings: Drawing[], bars: Candle[], times: number[], interval: number, anchorBars = bars) {
+    if (anchorBars!==this.anchorBars || interval!==this.interval) this.projected = new WeakMap();
+    this.hits=[]; this.positionHits=[];
+    this.drawings=drawings; this.bars=bars; this.times=times; this.interval=interval; this.anchorBars=anchorBars;
     this.api?.requestUpdate();
   }
   private draw(target: CanvasRenderingTarget2D) {
