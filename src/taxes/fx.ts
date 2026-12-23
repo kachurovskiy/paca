@@ -3,6 +3,9 @@ import type { FxRates } from './ledger';
 export const validDate = (date: string) => /^\d{4}-\d{2}-\d{2}$/.test(date)
   && Number.isFinite(Date.parse(date)) && new Date(date).toISOString().slice(0, 10) === date;
 
+export const missingRateDates = (dates: readonly string[], rates: FxRates): string[] =>
+  dates.filter(date => !rates[date] || !Number.isFinite(rates[date].rate) || rates[date].rate <= 0);
+
 /** Use only the requested day's fixing or a recent preceding business-day fixing. */
 export function dailyRates(value: unknown, dates: readonly string[]): FxRates {
   if (!Array.isArray(value)) throw new Error('The exchange-rate provider returned an invalid response.');

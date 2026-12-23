@@ -4,25 +4,29 @@ import type { Instrument } from './ledger';
 export interface InstrumentClassification {
   treatment: Instrument | null; name: string; reason: string; checkedAt: number;
 }
-export interface ResolvedInstrument extends InstrumentClassification { source: 'manual' | 'Alpaca asset catalog' | 'unresolved' }
-export const CLASSIFICATION_VERSION = 1;
+export interface ResolvedInstrument extends InstrumentClassification { source: 'manual' | 'Alpaca asset catalog' | 'best-effort assumption' }
+export const CLASSIFICATION_VERSION = 2;
 
-/** Name-based suggestions, not a broker tax classification. Exclusions take precedence. */
+/** Name-based planning categories. Unclear securities use an included fallback. */
 function classify(asset: AssetReference): Pick<InstrumentClassification, 'treatment' | 'reason'> {
   const name = asset.name.normalize('NFKC').replace(/[‐‑–—]/g, '-');
   if (!name.trim() || !asset.assetClass) return { treatment: null, reason: 'Broker metadata is incomplete.' };
-  if (asset.assetClass !== 'us_equity') return { treatment: 'exclude', reason: 'Outside ordinary stock scope.' };
+  if (asset.assetClass !== 'us_equity') return { treatment: 'other', reason: 'Non-equity product; general securities treatment assumed.' };
+  if (/\b(?:ETNs?|ETCs?|warrants?|rights?|preferred|preference|limited partnership|royalty trust)\b|\d(?:\.\d+)?\s*%/i.test(name)
+    || asset.attributes.some(value => value === 'ptp_no_exception' || value === 'ptp_with_exception'))
+    return { treatment: 'other', reason: 'Included as other securities; product-specific rules are not modeled.' };
+  // The issuer identifies OFS Credit Company as a closed-end investment company:
+  // https://ofscreditcompany.com/ . Match the name, not a potentially reused ticker.
   if (/\b(?:funds?|ETFs?|ETNs?|ETCs?|UCITS|exchange[- ]traded)\b/i.test(name)
-    || /\b(?:SPDR|iShares|ProShares|Direxion|GraniteShares|YieldMax|Roundhill|Tradr|T-Rex|Leverage Shares|Defiance)\b/i.test(name))
-    return { treatment: 'exclude', reason: 'Broker name identifies a fund or exchange-traded product.' };
-  if (/\b(?:warrants?|rights?|units?|preferred|preference|notes?|bonds?|debentures?|limited partnership|beneficial interest|royalty trust)\b|\d(?:\.\d+)?\s*%/i.test(name))
-    return { treatment: 'exclude', reason: 'Broker name identifies a non-ordinary-share instrument.' };
-  if (asset.attributes.includes('ptp_no_exception')) return { treatment: 'exclude', reason: 'Broker flags a publicly traded partnership.' };
-  if (asset.attributes.includes('ptp_with_exception')) return { treatment: null, reason: 'Partnership-related broker attribute needs review.' };
-  if (/\b(?:depositary|depository|ADRs?|ADSs?)\b/i.test(name)) return { treatment: null, reason: 'Depositary receipt: confirm the applicable treatment.' };
-  if (/\btrust\b/i.test(name)) return { treatment: null, reason: 'Trust structure: confirm ordinary-share treatment.' };
+    || /\b(?:SPDR|iShares|ProShares|Direxion|GraniteShares|YieldMax|Roundhill|Tradr|T-Rex|Leverage Shares|Defiance|OFS Credit Company|beneficial interest)\b/i.test(name))
+    return { treatment: 'fund', reason: 'Fund or exchange-traded product included; no partial exemption assumed.' };
+  if (/\b(?:units?|notes?|bonds?|debentures?)\b/i.test(name)) return { treatment: 'other', reason: 'Included as other securities; product-specific rules are not modeled.' };
+  if (/\b(?:depositary|depository|ADRs?|ADSs?)\b/i.test(name)) return { treatment: 'stock', reason: 'Depositary receipt: ordinary-share treatment assumed.' };
+  if (/\btrust\b/i.test(name)) return { treatment: 'other', reason: 'Trust structure: general securities treatment assumed.' };
   if (/\b(?:common (?:stock|shares)|ordinary (?:stock|shares)|registered shares)\b/i.test(name))
     return { treatment: 'stock', reason: 'Broker name explicitly identifies common or ordinary shares.' };
+  if (/\b(?:incorporated|inc|corporation|corp|limited|ltd|plc|AG|SE)\b/i.test(name))
+    return { treatment: 'stock', reason: 'Company-style broker name: ordinary shares assumed.' };
   return { treatment: null, reason: 'Broker name does not identify the security type clearly.' };
 }
 
@@ -43,6 +47,7 @@ export function classifyInstruments(assets: readonly AssetReference[], symbols: 
 
 export function resolveInstrument(manual: Instrument | undefined, automatic: InstrumentClassification | undefined): ResolvedInstrument {
   if (manual) return { treatment: manual, name: automatic?.name ?? '', reason: 'Manual override.', checkedAt: automatic?.checkedAt ?? 0, source: 'manual' };
-  if (automatic) return { ...automatic, source: 'Alpaca asset catalog' };
-  return { treatment: null, name: '', reason: 'Awaiting instrument lookup.', checkedAt: 0, source: 'unresolved' };
+  if (automatic?.treatment) return { ...automatic, source: 'Alpaca asset catalog' };
+  return { treatment: 'other', name: automatic?.name ?? '', reason: `${automatic?.reason ?? 'No broker classification available.'} Included using the general securities assumption.`,
+    checkedAt: automatic?.checkedAt ?? 0, source: 'best-effort assumption' };
 }

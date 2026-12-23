@@ -2,7 +2,7 @@ import { useEffect, useMemo, useRef, useState } from 'preact/hooks';
 import type { Session } from '../app/session';
 import type { Vault } from '../core/vault';
 import { amount, germanEstimate, usEstimate, type TaxInputs } from '../taxes/calculation';
-import { fetchTaxRates } from '../taxes/fx';
+import { fetchTaxRates, missingRateDates } from '../taxes/fx';
 import { taxDate, taxLedger, taxRows, type FxRates, type Instrument } from '../taxes/ledger';
 import { readTaxSettings, saveTaxSettings, TAX_YEARS, taxSettingsKey, yearSettings, type TaxSettings } from '../taxes/preferences';
 import { reportFilename, taxAssumptions, taxSources, type TaxReport } from '../taxes/report';
@@ -13,6 +13,7 @@ import { download, number, useFeature } from './hooks';
 import './taxes.css';
 import { resolveInstrument } from '../taxes/classification';
 import { TaxInstrumentReview } from './tax-instruments';
+import { instrumentLabels, isFund } from '../taxes/instrument';
 
 const formats = {
   us: new Intl.NumberFormat('en-US', { style: 'currency', currency: 'USD' }),
@@ -29,9 +30,11 @@ export function TaxesView({ session, vault }: { session: Session; vault: Vault }
   const [saveError, setSaveError] = useState(''), [saving, setSaving] = useState(false);
   const [fxError, setFxError] = useState(''), [fxLoading, setFxLoading] = useState(false);
   const fxRequest = useRef<AbortController | null>(null);
+  const fxAttempted = useRef(new Set<string>());
   const pdfRequest = useRef<AbortController | null>(null);
   const [pdfLoading, setPdfLoading] = useState(false), [exportError, setExportError] = useState('');
   const [visible, setVisible] = useState(100);
+  const [lotFilter, setLotFilter] = useState('all');
   const { approach, year, instruments: manualInstruments } = settings, { inputs, rates } = yearSettings(settings);
   const currency = approach === 'us' ? 'USD' : 'EUR';
   const money = (value: number | null | undefined) => value == null ? '—' : formats[approach].format(value);
@@ -54,10 +57,11 @@ export function TaxesView({ session, vault }: { session: Session; vault: Vault }
     return () => { fxRequest.current?.abort(); pdfRequest.current?.abort(); };
   }, [session]);
   useEffect(() => {
-    fxRequest.current?.abort(); fxRequest.current = null; setFxLoading(false); setFxError(''); setVisible(100);
+    fxRequest.current?.abort(); fxRequest.current = null; fxAttempted.current.clear();
+    setFxLoading(false); setFxError(''); setVisible(100); setLotFilter('all');
   }, [year, approach]);
   const ledger = useMemo(() => taxLedger(model.activities), [model.activities]);
-  const symbols = useMemo(() => [...new Set(ledger.lots.filter(lot => lot.direction === 'long' && Number(taxDate(lot.closedAt, approach).slice(0, 4)) === year)
+  const symbols = useMemo(() => [...new Set(ledger.lots.filter(lot => Number(taxDate(lot.closedAt, approach).slice(0, 4)) === year)
     .map(lot => lot.symbol))].sort(), [ledger, approach, year]);
   const symbolKey = symbols.join(',');
   useEffect(() => { if (model.activitiesComplete) void session.taxInstruments.load(symbols); }, [session, model.activitiesComplete, symbolKey]);
@@ -67,40 +71,58 @@ export function TaxesView({ session, vault }: { session: Session; vault: Vault }
   const rows = useMemo(() => taxRows(ledger, year, approach, instruments, rates), [ledger, year, approach, instruments, rates]);
   const dates = [...new Set(rows.filter(row => row.status === 'Included' || row.status === 'Missing EUR rate')
     .flatMap(row => [row.acquired, row.disposed]))].sort();
+  const missingDates = missingRateDates(dates, rates), missingDateKey = missingDates.join(',');
   const included = rows.filter(row => row.status === 'Included');
-  const excluded = rows.filter(row => !['Included', 'Classify instrument', 'Missing EUR rate'].includes(row.status));
+  const excluded = rows.filter(row => !['Included', 'Missing EUR rate'].includes(row.status));
   const unsupported = ledger.unsupported.filter(fill => Number(taxDate(fill.transactionTime, approach).slice(0, 4)) === year);
   const unmatchedSales = ledger.unmatchedSales.filter(({ fill }) => Number(taxDate(fill.transactionTime, approach).slice(0, 4)) === year);
-  const pending = rows.filter(row => row.status === 'Classify instrument').length;
   const missing = rows.filter(row => row.status === 'Missing EUR rate').length;
   const shortGain = included.filter(row => row.term === 'short').reduce((sum, row) => sum + row.gain!, 0);
   const longGain = included.filter(row => row.term === 'long').reduce((sum, row) => sum + row.gain!, 0);
-  const us = usEstimate(shortGain, longGain, inputs), germany = germanEstimate(shortGain + longGain, inputs);
+  const stockGain = included.filter(row => row.instrument === 'stock').reduce((sum, row) => sum + row.taxableGain!, 0);
+  const otherGain = included.filter(row => row.instrument !== 'stock').reduce((sum, row) => sum + row.taxableGain!, 0);
+  const exemptionReduction = included.reduce((sum, row) => sum + row.gain! - row.taxableGain!, 0);
+  const us = usEstimate(shortGain, longGain, inputs), germany = germanEstimate(stockGain, inputs, otherGain);
   const estimate = approach === 'us' ? us : germany;
   const blockers: string[] = [];
   if (!model.activitiesComplete) blockers.push('Finish importing history to establish FIFO cost basis.');
   if (ledger.invalid) blockers.push(`${ledger.invalid} invalid or conflicting fills need review.`);
-  if (pending) blockers.push(classification.loading ? 'Checking instrument types against the broker catalog…'
-    : `${symbols.filter(symbol => !classifications[symbol].treatment).length} instruments need review (${pending} matched lots).`);
-  if (missing) blockers.push(`Add EUR rates for ${missing} matched lots.`);
-  if (model.activitiesComplete && !included.length && !pending && !missing) blockers.push('There are no included ordinary-stock sale lots for this year.');
+  if (missing) blockers.push(`${fxLoading ? 'Loading' : 'Missing'} EUR rates for ${missingDates.length} transaction dates (${missing} matched lots).`);
+  if (model.activitiesComplete && !included.length && !missing) blockers.push('There are no included matched trades for this year.');
   if (!estimate) blockers.push('Correct the calculation inputs. Rates must be 0–100%; losses and allowance used must be nonnegative and within the displayed limits.');
   const ready = blockers.length === 0 && included.length > 0;
   const importing = !model.historyProgress || ['restoring', 'checking', 'importing'].includes(model.historyProgress.phase);
   const assumptions = taxAssumptions(approach);
-  const loadRates = async () => {
+  const loadRates = async (requestedDates = missingDates.length ? missingDates : dates) => {
+    if (fxRequest.current || approach !== 'germany' || !requestedDates.length) return;
     const requestedYear = year;
-    const controller = new AbortController(); fxRequest.current?.abort(); fxRequest.current = controller;
+    const controller = new AbortController(); fxRequest.current = controller;
+    for (const date of requestedDates) fxAttempted.current.add(date);
     setFxLoading(true); setFxError('');
     try {
-      const fetched = await fetchTaxRates(dates, controller.signal);
-      if (!controller.signal.aborted && current.current.year === requestedYear && current.current.approach === 'germany') changeRates(previous => ({ ...previous, ...fetched,
-        ...Object.fromEntries(Object.entries(previous).filter(([, rate]) => rate.source === 'manual')) }));
+      const fetched = await fetchTaxRates(requestedDates, controller.signal);
+      if (!controller.signal.aborted && current.current.year === requestedYear && current.current.approach === 'germany') {
+        changeRates(previous => ({ ...previous, ...fetched,
+          ...Object.fromEntries(Object.entries(previous).filter(([, rate]) => rate.source === 'manual')) }));
+        const remaining = missingRateDates(requestedDates, yearSettings(current.current).rates);
+        if (remaining.length) setFxError(`The provider returned no recent ECB fixing for ${remaining.length} requested transaction dates. Review the missing dates below, retry later, or enter verified rates manually.`);
+      }
     } catch (error) { if (!controller.signal.aborted) setFxError(error instanceof Error ? error.message : 'Exchange rates unavailable.'); }
     finally { if (fxRequest.current === controller) { fxRequest.current = null; setFxLoading(false); } }
   };
+  useEffect(() => {
+    // Remember failed dates to avoid retry loops after a partial response. Newly
+    // included instruments can add dates while another batch is still loading.
+    for (const date of dates) if (!missingDates.includes(date)) fxAttempted.current.delete(date);
+    if (approach !== 'germany' || !model.activitiesComplete || classification.loading || fxLoading) return;
+    const unattempted = missingDates.filter(date => !fxAttempted.current.has(date));
+    if (unattempted.length) void loadRates(unattempted);
+  }, [session, year, approach, model.activitiesComplete, classification.loading, missingDateKey, fxLoading]);
+  useEffect(() => { if (!missingDateKey) setFxError(''); }, [missingDateKey]);
+  const displayedRows = lotFilter === 'pending' ? rows.filter(row => row.status === 'Missing EUR rate')
+    : lotFilter === 'included' ? included : lotFilter === 'excluded' ? excluded : rows;
   const reportSnapshot = (): TaxReport => ({
-    version: 1, title: 'Annual stock-sale planning estimate', generatedAt: new Date().toISOString(),
+    version: 1, title: 'Annual trading estimate — best effort', generatedAt: new Date().toISOString(),
     account: { broker: 'alpaca', id: session.accountId, environment: session.environment },
     approach, year, currency, basisMethod: 'FIFO', completeHistory: model.activitiesComplete,
     historyCheckedAt: model.activitiesCheckedAt, historyStatus: model.historyProgress?.phase, historyError: model.historyProgress?.error,
@@ -108,6 +130,8 @@ export function TaxesView({ session, vault }: { session: Session; vault: Vault }
     blockers, inputs, instruments, classifications, includedLots: included.length, excludedLots: excluded.length,
     estimate: ready ? estimate : null, grossGains: ready ? { shortTerm: shortGain, longTerm: longGain } : null,
     lots: rows, unsupportedFills: unsupported, salesWithoutPriorBuy: unmatchedSales, invalidFills: ledger.invalid,
+    missingExchangeRateDates: approach === 'germany' ? missingDates : undefined,
+    germanBuckets: approach === 'germany' && ready ? { stockGain, otherGain, exemptionReduction } : undefined,
     assumptions, sources: taxSources[approach],
   });
   const exportReport = async (format: 'json' | 'pdf') => {
@@ -134,7 +158,7 @@ export function TaxesView({ session, vault }: { session: Session; vault: Vault }
       onInput={event => changeInput(name, event.currentTarget.value)} />{help && <small id={`tax-${name}-help`}>{help}</small>}</label>;
   };
   return <div class="feature-page taxes-page">
-    <div class="page-heading"><div><span class="eyebrow">YOUR PORTFOLIO</span><h1>Taxes</h1><p>Annual stock-sale estimates with a traceable FIFO calculation.</p></div>
+    <div class="page-heading"><div><span class="eyebrow">YOUR PORTFOLIO</span><h1>Taxes</h1><p>Best-effort annual trading estimates with a traceable FIFO calculation.</p></div>
       <div class="toolbar"><button disabled={!model.historyProgress} onClick={() => importing ? session.portfolio.pauseHistory() : void session.portfolio.history()}>
         {importing ? 'Pause import' : model.activitiesComplete ? 'Refresh history' : 'Resume import'}</button>
         <button onClick={() => void exportReport('json')} disabled={!model.activities.length && !model.activitiesComplete}>Download JSON</button>
@@ -148,16 +172,21 @@ export function TaxesView({ session, vault }: { session: Session; vault: Vault }
     {saveError && <p class="notice" role="alert">{saveError} <button onClick={() => update(previous => previous)}>Retry save</button></p>}
     <HistoryStatus model={model} />
     {session.environment === 'paper' && <p class="tax-context">Paper account · Simulated trades. These estimates do not represent taxable activity.</p>}
-    <div class="tax-summary panel"><div><span class="eyebrow">{approach === 'us' ? 'FEDERAL' : 'GERMAN'} ESTIMATE · {year}</span>
-      <h2>{ready ? money(estimate!.tax) : '—'}</h2><p>Tax on included stock sales, before unentered adjustments</p></div>
+    <div class="tax-summary panel"><div><span class="eyebrow">{approach === 'us' ? 'FEDERAL' : 'GERMAN'} ESTIMATE · {year} · BEST EFFORT</span>
+      <h2>{ready ? money(estimate!.tax) : '—'}</h2><p>Tax on included matched trades, before unentered adjustments</p></div>
       <dl><div><dt>Gross realized gain · {currency}</dt><dd>{ready ? money(shortGain + longGain) : '—'}</dd></div>
         <div><dt>Taxable gain after inputs</dt><dd>{ready ? money(estimate!.taxable) : '—'}</dd></div>
-        <div><dt>Matched lots</dt><dd>{included.length} included · {excluded.length} excluded · {pending + missing} pending</dd></div></dl>
+        <div><dt>Matched lots</dt><dd>{included.length} included · {excluded.length} excluded · {missing} pending</dd></div></dl>
     </div>
     {blockers.length > 0 && <div class="tax-review" role="status"><strong>Complete the estimate</strong><ul>{blockers.map(message => <li key={message}>{message}</li>)}</ul></div>}
-    {model.activitiesComplete && !rows.length && <p class="tax-context">No matched stock sales in {year}. Open positions are not realized gains.</p>}
+    <p class="tax-context">Includes shares, funds, other listed securities and matched short trades. Unclear instruments use estimated treatment; fund exemptions default to 0%. Distributions and unmatched positions are outside this trading estimate.</p>
+    {model.activitiesComplete && !rows.length && <p class="tax-context">No matched trades in {year}. Open positions are not realized gains.</p>}
     {(excluded.length > 0 || unsupported.length > 0) && <p class="tax-context">Excluded: {excluded.length} matched lots · {unsupported.length} unsupported fills. Details are listed in the report.</p>}
-    {unmatchedSales.length > 0 && <p class="tax-review">Sales without an earlier matching buy: {unmatchedSales.length}. These may open short positions or have missing acquisition history. Review them separately; they are not included in the estimate.</p>}
+    {unmatchedSales.length > 0 && <details class="tax-review tax-unmatched"><summary>Review unmatched sales / open shorts ({unmatchedSales.length})</summary>
+      <p>These remaining quantities have no matching purchase. They may be open short positions or have missing acquisition history. No gain is invented for them. Check the fill IDs against broker statements, transfers and corporate actions to establish the acquisition cost.</p>
+      <div class="table-scroll" tabIndex={0} role="region" aria-label="Sales without prior buys"><table><thead><tr><th>Symbol</th><th>Sale date</th><th>Unmatched quantity</th><th>Price · USD</th><th>Fill ID</th></tr></thead>
+        <tbody>{unmatchedSales.map(({ fill, qty }) => <tr key={fill.id}><td>{fill.symbol}</td><td>{taxDate(fill.transactionTime, approach)}</td><td>{qty}</td><td>{fill.price}</td><td>{fill.id}</td></tr>)}</tbody></table></div>
+    </details>}
     <div class="tax-grid">
       <section class="panel tax-settings" aria-label="Calculation inputs"><h2>Calculation inputs</h2>
         {approach === 'us' ? <><p>Choose your planning rates. The defaults are examples, not rates inferred from your income.</p><div class="tax-fields">
@@ -170,15 +199,20 @@ export function TaxesView({ session, vault }: { session: Session; vault: Vault }
           {ready && us && <dl class="tax-breakdown"><div><dt>Short-term after netting</dt><dd>{money(us.shortNet)}</dd></div><div><dt>Long-term after netting</dt><dd>{money(us.longNet)}</dd></div>
             <div><dt>Potential ordinary-income deduction, up to</dt><dd>{money(us.deduction)}</dd></div><div><dt>Loss remaining after maximum deduction</dt><dd>{money(us.remainingLoss)}</dd></div></dl>}
           <p class="tax-help">Loss deductions and carryforwards need the Schedule D worksheet. The estimate does not subtract a tax benefit for losses.</p>
-        </> : <><p>Private stock investments: capital-income tax, solidarity surcharge and optional church tax.</p>
+        </> : <><p>Private investments: separate share and general loss pools, capital-income tax, solidarity surcharge and optional church tax.</p>
           <label class="tax-checkbox"><input type="checkbox" checked={inputs.joint} onChange={event => changeInput('joint', event.currentTarget.checked)} />Joint assessment · €2,000 allowance</label>
           <div class="tax-fields">{field('allowanceUsed', 'Allowance already used (EUR)', `Annual allowance: €${inputs.joint ? '2,000' : '1,000'}`, 0, inputs.joint ? 2000 : 1000)}
-            {field('stockLoss', 'Stock-loss carryforward (EUR)')}{field('germanyAdjustment', 'Net stock-gain adjustment (EUR)', 'Signed change for verified fees, basis or settlement-year corrections', -1e12)}
+            {field('stockLoss', 'Stock-loss carryforward (EUR)')}{field('otherLoss', 'General investment-loss carryforward (EUR)')}
+            {field('germanyAdjustment', 'Net stock-gain adjustment (EUR)', 'Signed change for verified fees, basis or settlement-year corrections', -1e12)}
+            {field('germanyOtherAdjustment', 'Net other-investment adjustment (EUR)', 'Signed change after any applicable fund exemption, including verified advance-tax corrections', -1e12)}
             <label>Church tax<select aria-label="Church tax" value={inputs.church} onChange={event => changeInput('church', event.currentTarget.value as TaxInputs['church'])}>
               <option value="0">None</option><option value="8">8% · Bavaria / Baden-Württemberg</option><option value="9">9%</option></select></label></div>
-          {ready && germany && <dl class="tax-breakdown"><div><dt>Allowance applied</dt><dd>{money(germany.allowanceApplied)}</dd></div>
+          {ready && germany && <dl class="tax-breakdown"><div><dt>Share gains before loss inputs</dt><dd>{money(stockGain)}</dd></div>
+            <div><dt>Other gains after fund exemptions</dt><dd>{money(otherGain)}</dd></div><div><dt>Fund exemption adjustment</dt><dd>{money(exemptionReduction)}</dd></div>
+            <div><dt>Allowance applied</dt><dd>{money(germany.allowanceApplied)}</dd></div>
             <div><dt>Capital-income tax</dt><dd>{money(germany.capital)}</dd></div><div><dt>Solidarity surcharge</dt><dd>{money(germany.solidarity)}</dd></div>
-            <div><dt>Church tax</dt><dd>{money(germany.church)}</dd></div><div><dt>Remaining stock loss</dt><dd>{money(germany.remainingLoss)}</dd></div></dl>}
+            <div><dt>Church tax</dt><dd>{money(germany.church)}</dd></div><div><dt>Remaining stock loss</dt><dd>{money(germany.remainingLoss)}</dd></div>
+            <div><dt>Remaining general loss</dt><dd>{money(germany.remainingOtherLoss)}</dd></div></dl>}
         </>}
       </section>
       <TaxInstrumentReview key={`${session.id}:${year}`} symbols={symbols} classifications={classifications} manual={manualInstruments}
@@ -190,18 +224,25 @@ export function TaxesView({ session, vault }: { session: Session; vault: Vault }
         })} />
     </div>
     {approach === 'germany' && <section class="panel tax-fx" aria-label="EUR exchange rates"><div class="tax-section-heading"><div><h2>EUR exchange rates</h2><p>EUR per 1 USD · Purchase costs and proceeds are converted on their own dates.</p></div>
-      <button disabled={fxLoading || !dates.length} onClick={() => void loadRates()}>{fxLoading ? 'Loading rates…' : 'Load ECB rates'}</button></div>
-      <p class="tax-help">ECB reference rates via Frankfurter. Weekends and holidays use the latest preceding fixing, up to seven days old. Manual overrides are preserved.</p>
+      <button disabled={fxLoading || !dates.length} onClick={() => void loadRates()}>{fxLoading ? 'Loading rates…' : missingDates.length ? 'Load missing ECB rates' : 'Refresh ECB rates'}</button></div>
+      <p class="tax-help">Missing ECB reference rates load automatically via Frankfurter after history is imported, including dates added by classification changes. Weekends and holidays use the latest preceding fixing, up to seven days old. Manual overrides are preserved.</p>
+      <p class="tax-fx-status" role="status">{dates.length - missingDates.length} of {dates.length} transaction-date rates available · {missingDates.length} missing{fxLoading ? ' · Loading…' : ''}</p>
       {fxError && <p class="notice" role="alert">{fxError}</p>}
       <FxEditor key={year} dates={dates} rates={rates} changeRates={changeRates} />
     </section>}
-    <TablePanel title="Matched sale lots" className="tax-lots"><table><thead><tr><th>Symbol</th><th>Acquired</th><th>Disposed</th><th class="numeric">Quantity</th><th>Term</th>
+    <TablePanel title="Included trade coverage" className="tax-coverage"><table><thead><tr><th>Category</th><th>Matched lots</th><th>Realized gain · {currency}</th></tr></thead><tbody>
+      {(['stock', 'fund', 'other'] as const).map(category => {
+        const group = included.filter(row => category === 'fund' ? isFund(row.instrument) : row.instrument === category);
+        return <tr key={category}><td>{category === 'fund' ? 'Funds / ETFs' : instrumentLabels[category]}</td><td>{group.length}</td><td>{money(group.reduce((sum, row) => sum + row.gain!, 0))}</td></tr>;
+      })}</tbody></table><p class="tax-help">{included.filter(row => row.direction === 'short').length} closed short lots included across these categories. Unmatched and explicitly excluded quantities are listed separately.</p></TablePanel>
+    <TablePanel title="Matched sale lots" className="tax-lots" tools={<label>Status<select aria-label="Lot filter" value={lotFilter} onChange={event => { setLotFilter(event.currentTarget.value); setVisible(100); }}>
+      <option value="all">All lots ({rows.length})</option><option value="pending">Needs attention ({missing})</option><option value="included">Included ({included.length})</option><option value="excluded">Excluded ({excluded.length})</option></select></label>}><table><thead><tr><th>Symbol / category</th><th>Acquired</th><th>Disposed</th><th>Realized</th><th class="numeric">Quantity</th><th>Term</th>
       <th class="numeric">Cost · {currency}</th><th class="numeric">Proceeds · {currency}</th><th class="numeric">Gain · {currency}</th><th>Status</th></tr></thead>
-      <tbody>{rows.slice(0, visible).map(row => <tr key={row.id}><td>{row.symbol}{row.direction === 'short' && <small class="cell-detail">Short</small>}</td><td>{row.acquired}</td><td>{row.disposed}</td>
-        <td class="numeric">{row.qty}</td><td>{approach === 'us' && row.direction === 'long' ? `${row.term}-term` : '—'}</td>
+      <tbody>{displayedRows.slice(0, visible).map(row => <tr key={row.id}><td>{row.symbol}<small class="cell-detail">{instrumentLabels[row.instrument]}{row.direction === 'short' ? ' · Short' : ''}</small></td><td>{row.acquired}</td><td>{row.disposed}</td><td>{row.realized}</td>
+        <td class="numeric">{row.qty}</td><td>{approach === 'us' ? `${row.term}-term` : '—'}</td>
         <td class="numeric">{money(row.cost)}</td><td class="numeric">{money(row.proceeds)}</td><td class="numeric">{money(row.gain)}</td><td>{row.status}</td></tr>)}
-        {!rows.length && <EmptyRow columns={9}>No matched sales for this year.</EmptyRow>}</tbody></table>
-      {rows.length > visible && <button class="tax-more" onClick={() => setVisible(value => value + 100)}>Show more lots ({number(rows.length - visible)} remaining)</button>}</TablePanel>
+        {!displayedRows.length && <EmptyRow columns={10}>{rows.length ? 'No lots match this filter.' : 'No matched sales for this year.'}</EmptyRow>}</tbody></table>
+      {displayedRows.length > visible && <button class="tax-more" onClick={() => setVisible(value => value + 100)}>Show more lots ({number(displayedRows.length - visible)} remaining)</button>}</TablePanel>
     <section class="panel tax-method" aria-label="Method and limitations"><h2>Method and limitations</h2><p>{assumptions[0]}</p>
       {approach === 'us' && <p class="tax-review">Wash sales are not automatically adjusted. Review losses and replacement purchases within 30 days before or after a sale, across all accounts, before relying on the result.</p>}
       <details><summary>Calculation rules and sources</summary><ul>{assumptions.slice(1).map(text => <li key={text}>{text}</li>)}</ul>
@@ -214,17 +255,23 @@ export function TaxesView({ session, vault }: { session: Session; vault: Vault }
 
 function FxEditor({ dates, rates, changeRates }: { dates: string[]; rates: FxRates; changeRates: (change: (previous: FxRates) => FxRates) => void }) {
   const [selected, setSelected] = useState(''), [value, setValue] = useState(''), [visible, setVisible] = useState(50);
-  const date = dates.includes(selected) ? selected : dates[0] ?? '', parsed = amount(value, 1e-12, 1000);
+  const [filter, setFilter] = useState('missing');
+  const missing = missingRateDates(dates, rates), ordered = [...missing, ...dates.filter(day => !missing.includes(day))];
+  const shown = filter === 'missing' && missing.length ? missing : ordered;
+  const date = dates.includes(selected) ? selected : ordered[0] ?? '', parsed = amount(value, 1e-12, 1000);
   return <><form class="tax-fx-form" onSubmit={event => { event.preventDefault(); if (!date || parsed === null) return;
-    changeRates(previous => ({ ...previous, [date]: { rate: parsed, date, source: 'manual' } })); setValue('');
-  }}><label>Transaction date<select aria-label="Transaction date" value={date} disabled={!dates.length} onChange={event => setSelected(event.currentTarget.value)}>
-      {!dates.length && <option value="">No included sales</option>}{dates.map(day => <option key={day} value={day}>{day}</option>)}</select></label>
+    changeRates(previous => ({ ...previous, [date]: { rate: parsed, date, source: 'manual' } })); setValue(''); setSelected('');
+  }}><label>Transaction date<select aria-label="Transaction date" value={date} disabled={!dates.length} onChange={event => { setSelected(event.currentTarget.value); setValue(''); }}>
+      {!dates.length && <option value="">No included sales</option>}{ordered.map(day => <option key={day} value={day}>{day}{missing.includes(day) ? ' · missing' : ''}</option>)}</select></label>
     <label>EUR per USD<input type="number" step="any" min="0.000000000001" max="1000" value={value} onInput={event => setValue(event.currentTarget.value)} /></label>
     <button disabled={!date || parsed === null}>Set manual rate</button></form>
-    <details><summary>Review {dates.length} transaction-date rates · {dates.filter(day => !rates[day]).length} missing</summary><div class="table-scroll" tabIndex={0} role="region" aria-label="Exchange rates table">
+    <details open={missing.length > 0}><summary>Review {dates.length} transaction-date rates · {missing.length} missing</summary>
+      <label class="tax-rate-filter">Show rates<select aria-label="Exchange rate filter" value={missing.length ? filter : 'all'} onChange={event => { setFilter(event.currentTarget.value); setVisible(50); }}>
+        <option value="missing" disabled={!missing.length}>Missing ({missing.length})</option><option value="all">All rates ({dates.length})</option></select></label>
+      <div class="table-scroll" tabIndex={0} role="region" aria-label="Exchange rates table">
       <table><thead><tr><th>Transaction date</th><th>EUR per USD</th><th>Fixing date</th><th>Source</th><th>Override</th></tr></thead><tbody>
-        {dates.slice(0, visible).map(day => <tr key={day}><td>{day}</td><td>{rates[day]?.rate ?? 'Missing'}</td><td>{rates[day]?.date ?? '—'}</td><td>{rates[day]?.source ?? '—'}</td>
-          <td>{rates[day]?.source === 'manual' && <button aria-label={`Remove manual rate ${day}`} onClick={() => changeRates(previous => { const next = { ...previous }; delete next[day]; return next; })}>Remove</button>}</td></tr>)}
-      </tbody></table></div>{dates.length > visible && <button onClick={() => setVisible(previous => previous + 50)}>Show more rates</button>}</details>
+        {shown.slice(0, visible).map(day => <tr key={day}><td>{day}</td><td>{rates[day]?.rate ?? 'Missing'}</td><td>{rates[day]?.date ?? '—'}</td><td>{rates[day]?.source ?? '—'}</td>
+          <td><button aria-label={`Edit rate ${day}`} onClick={() => { setSelected(day); setValue(rates[day] ? String(rates[day].rate) : ''); }}>Edit</button>{rates[day]?.source === 'manual' && <button aria-label={`Remove manual rate ${day}`} onClick={() => changeRates(previous => { const next = { ...previous }; delete next[day]; return next; })}>Remove</button>}</td></tr>)}
+      </tbody></table></div>{shown.length > visible && <button onClick={() => setVisible(previous => previous + 50)}>Show more rates</button>}</details>
   </>;
 }

@@ -1,7 +1,10 @@
 import { expect, test, type Page } from '@playwright/test';
 import { readFile } from 'node:fs/promises';
 import { getDocument } from 'pdfjs-dist/legacy/build/pdf.mjs';
-import { BrokerFixture, unlock } from './support/broker';
+import { BrokerFixture, PASSWORD, unlock } from './support/broker';
+import { VaultCipher } from '../src/core/vault';
+import { defaultInputs } from '../src/taxes/calculation';
+import { taxSettingsKey } from '../src/taxes/preferences';
 
 const fill = (id: string, side: 'buy' | 'sell', qty: number, price: number, date: string, symbol = 'AAPL') => ({
   activity_type: 'FILL', type: 'fill', id, order_id: id, side, qty: String(qty), price: String(price), symbol, transaction_time: date + 'T15:00:00Z',
@@ -34,7 +37,7 @@ const activities = () => [fill('a', 'buy', 10, 100, '2024-01-03'), fill('b', 'se
   fill('c', 'buy', 10, 200, '2026-03-03'), fill('d', 'sell', 10, 220, '2026-03-04'),
   fill('e', 'buy', 1, 100, '2026-03-05', 'SPY'), fill('f', 'sell', 1, 150, '2026-03-06', 'SPY'),
   fill('g', 'sell', 1, 100, '2026-03-05', 'MSFT'), fill('h', 'buy', 1, 80, '2026-03-06', 'MSFT'),
-  fill('i', 'buy', 1, 2, '2026-03-06', 'AAPL260320C00200000')];
+  fill('i', 'buy', 1, 2, '2026-03-06', 'AAPL260320C00200000'), fill('j', 'sell', 2, 90, '2026-03-07', 'OPEN')];
 
 for (const standalone of [false, true]) test(`${standalone ? 'standalone' : 'development'} Taxes estimates, exports and remembers both approaches`, async ({ page }, info) => {
   const broker = new BrokerFixture(); broker.activities = activities();
@@ -51,49 +54,49 @@ for (const standalone of [false, true]) test(`${standalone ? 'standalone' : 'dev
   await broker.connected(page);
   await page.getByRole('link', { name: 'taxes', exact: true }).click();
   await expect(page.getByRole('heading', { name: 'Taxes', exact: true })).toBeVisible();
-  await expect(page.locator('.history-sync')).toContainText('9 fills saved');
-  await expect(page.locator('.tax-summary h2')).toHaveText('—');
+  await expect(page.locator('.history-sync')).toContainText('10 fills saved');
+  await expect(page.locator('.tax-summary h2')).toHaveText('$160.80');
   await page.getByLabel('AAPL tax treatment').selectOption('stock');
   await page.getByLabel('SPY tax treatment').selectOption('exclude');
-  await expect(page.locator('.tax-summary h2')).toHaveText('$144.00');
+  await expect(page.locator('.tax-summary h2')).toHaveText('$148.80');
   await expect(page.locator('.tax-context').filter({ hasText: 'Paper account' })).toContainText('Simulated trades');
   const us = await report(page);
   expect(us).toMatchObject({ approach: 'us', year: 2026, currency: 'USD', completeHistory: true,
-    includedLots: 3, excludedLots: 2, estimate: { tax: 144 }, grossGains: { shortTerm: 100, longTerm: 800 } });
+    includedLots: 4, excludedLots: 1, estimate: { tax: 148.8 }, grossGains: { shortTerm: 120, longTerm: 800 } });
   expect(us.lots).toHaveLength(5); expect(us.unsupportedFills).toHaveLength(1); expect(us.salesWithoutPriorBuy).toHaveLength(1);
   expect(us.account.environment).toBe('paper'); expect(us.assumptions.join(' ')).toContain('Wash-sale');
+  expect(requests).toBe(0);
+  await page.getByText('Review unmatched sales / open shorts (1)', { exact: true }).click();
+  await expect(page.getByRole('region', { name: 'Sales without prior buys', exact: true })).toContainText('OPEN');
+  await expect(page.getByRole('region', { name: 'Sales without prior buys', exact: true }).locator('tbody td').last()).toHaveText('j');
   const usPdf = await pdfReport(page, info.outputPath('taxes-us.pdf'));
-  expect(usPdf).toContain('USD 144.00'); expect(usPdf).toContain('PAPER ACCOUNT: simulated trades');
+  expect(usPdf).toContain('USD 148.80'); expect(usPdf).toContain('PAPER ACCOUNT: simulated trades');
   expect(usPdf).toContain('Instrument classifications'); expect(usPdf).toContain('Manual override.');
-  expect(usPdf).toContain('Short sale'); expect(usPdf.replace(/\s+/g, '')).toContain('AAPL260320C00200000');
+  expect(usPdf).toContain('closed short'); expect(usPdf.replace(/\s+/g, '')).toContain('AAPL260320C00200000');
   await page.getByLabel('Short-term rate (%)', { exact: true }).fill('37');
-  await expect(page.locator('.tax-summary h2')).toHaveText('$157.00');
+  await expect(page.locator('.tax-summary h2')).toHaveText('$164.40');
   await page.getByLabel('Tax year', { exact: true }).selectOption('2025');
   await expect(page.getByLabel('Short-term rate (%)', { exact: true })).toHaveValue('24');
   await page.getByLabel('Short-term rate (%)', { exact: true }).fill('31');
   await page.getByLabel('Tax year', { exact: true }).selectOption('2026');
   await expect(page.getByLabel('Short-term rate (%)', { exact: true })).toHaveValue('37');
   await page.getByRole('button', { name: 'Germany', exact: true }).click();
-  await expect(page.locator('.tax-summary h2')).toHaveText('—');
-  expect((await report(page)).estimate).toBeNull();
-  expect(await pdfReport(page)).toContain('Tax estimate unavailable');
-  await page.getByRole('button', { name: 'Load ECB rates' }).click();
   await expect(page.locator('.tax-summary h2')).toHaveText('€0.00');
   await page.getByLabel('Allowance already used (EUR)').fill('1000');
-  await expect(page.locator('.tax-summary h2')).toHaveText('€150.34');
+  await expect(page.locator('.tax-summary h2')).toHaveText('€154.56');
   await page.getByLabel('Church tax', { exact: true }).selectOption('9');
-  await expect(page.locator('.tax-summary h2')).toHaveText('€159.57');
+  await expect(page.locator('.tax-summary h2')).toHaveText('€164.05');
   const germany = await report(page);
-  expect(germany).toMatchObject({ approach: 'germany', currency: 'EUR', estimate: { tax: 159.57, taxable: 570 } });
+  expect(germany).toMatchObject({ approach: 'germany', currency: 'EUR', estimate: { tax: 164.05, taxable: 586 }, germanBuckets: { stockGain: 570, otherGain: 16 } });
   expect(germany.lots[0]).toMatchObject({ cost: 450, proceeds: 560, gain: 110, entryFx: { date: '2024-01-03', rate: .9, source: 'ECB' } });
   const germanPdf = await pdfReport(page, info.outputPath('taxes-germany.pdf'));
-  expect(germanPdf).toContain('EUR 159.57'); expect(germanPdf).toContain('0.9 EUR/USD; ECB;');
+  expect(germanPdf).toContain('EUR 164.05'); expect(germanPdf).toContain('0.9 EUR/USD; ECB;');
   expect(germanPdf).toContain('Capital-income tax'); expect(germanPdf).toContain('Church tax');
   await page.getByLabel('Transaction date', { exact: true }).selectOption('2024-01-03');
   await page.getByLabel('EUR per USD', { exact: true }).fill('.8');
   await page.getByRole('button', { name: 'Set manual rate', exact: true }).click();
-  await page.getByRole('button', { name: 'Load ECB rates' }).click();
-  await expect(page.getByRole('button', { name: 'Load ECB rates' })).toBeEnabled();
+  await page.getByRole('button', { name: 'Refresh ECB rates' }).click();
+  await expect(page.getByRole('button', { name: 'Refresh ECB rates' })).toBeEnabled();
   expect((await report(page)).lots[0].entryFx).toEqual({ date: '2024-01-03', rate: .8, source: 'manual' });
   await expect(page.locator('.tax-saved')).toHaveText('Settings encrypted on this device');
   await page.screenshot({ path: info.outputPath('taxes-germany.png'), fullPage: true });
@@ -118,7 +121,6 @@ test('Taxes handles FX failure, manual rates, small screens and account isolatio
   await broker.connected(page); await page.getByRole('link', { name: 'taxes', exact: true }).click();
   await page.getByLabel('AAPL tax treatment').selectOption('stock');
   await page.getByRole('button', { name: 'Germany', exact: true }).click();
-  await page.getByRole('button', { name: 'Load ECB rates' }).click();
   await expect(page.getByRole('alert')).toContainText('503');
   await expect(page.locator('.tax-summary h2')).toHaveText('—');
   for (const date of ['2024-01-03', '2026-03-02']) {
@@ -127,6 +129,7 @@ test('Taxes handles FX failure, manual rates, small screens and account isolatio
     await page.getByRole('button', { name: 'Set manual rate', exact: true }).click();
   }
   await expect(page.locator('.tax-summary h2')).toHaveText('€0.00');
+  await expect(page.getByRole('alert')).toHaveCount(0);
   await page.setViewportSize({ width: 390, height: 844 });
   await expect(page.getByRole('heading', { name: 'Taxes', exact: true })).toBeVisible();
   expect(await page.evaluate(() => document.documentElement.scrollWidth <= innerWidth)).toBe(true);
@@ -136,7 +139,7 @@ test('Taxes handles FX failure, manual rates, small screens and account isolatio
   await broker.connected(page);
   await expect(page.getByRole('button', { name: 'United States', exact: true })).toHaveAttribute('aria-pressed', 'true');
   await expect(page.getByLabel('AAPL tax treatment')).toHaveValue('');
-  await expect(page.locator('.tax-summary h2')).toHaveText('—');
+  await expect(page.locator('.tax-summary h2')).toHaveText('$30.00');
   expect(broker.errors).toEqual([]); expect(broker.writes).toEqual([]);
 });
 
@@ -192,20 +195,22 @@ for (const standalone of [false, true]) test(`${standalone ? 'standalone' : 'dev
   await broker.install(page, standalone); await broker.connected(page);
   expect(requests()).toHaveLength(0);
   await page.getByRole('link', { name: 'taxes', exact: true }).click();
-  await expect(page.locator('.tax-classification-counts')).toHaveText('120 stocks · 3 excluded · 55 need review · 0 manual overrides');
+  await expect(page.locator('.tax-classification-counts')).toHaveText('120 shares · 2 funds · 56 other · 0 excluded manually · 0 overrides');
   await expect(page.getByRole('button', { name: 'Refresh classifications', exact: true })).toBeEnabled();
   await expect(page.locator('.tax-instrument-row')).toHaveCount(50);
   expect(requests()).toHaveLength(1); expect(requests()[0].searchParams.has('status')).toBe(false);
+  await expect(page.locator('.tax-summary h2')).toHaveText('$427.20');
+  await page.getByLabel('Search instruments', { exact: true }).fill('UNK');
   await page.getByLabel('Select all 55 matching instruments', { exact: true }).check();
-  await page.getByRole('button', { name: 'Include selected as stocks', exact: true }).click();
-  await expect(page.locator('.tax-summary h2')).toHaveText('$420.00');
-  await expect(page.locator('.tax-classification-counts')).toHaveText('175 stocks · 3 excluded · 0 need review · 55 manual overrides');
+  await page.getByRole('button', { name: 'Apply to selected', exact: true }).click();
+  await expect(page.locator('.tax-summary h2')).toHaveText('$427.20');
+  await expect(page.locator('.tax-classification-counts')).toHaveText('175 shares · 2 funds · 1 other · 0 excluded manually · 55 overrides');
   await expect(page.locator('.tax-instrument-row')).toHaveCount(0);
   const exported = await report(page);
   expect(exported.classifications.STK000).toMatchObject({ treatment: 'stock', source: 'Alpaca asset catalog', name: 'Example Firm 0 Common Stock' });
   expect(exported.classifications.UNK054).toMatchObject({ treatment: 'stock', source: 'manual' });
-  expect(exported.classifications.EXF).toMatchObject({ treatment: 'exclude', source: 'Alpaca asset catalog' });
-  expect(exported).toMatchObject({ includedLots: 175, excludedLots: 3 });
+  expect(exported.classifications.EXF).toMatchObject({ treatment: 'fund', source: 'Alpaca asset catalog' });
+  expect(exported).toMatchObject({ includedLots: 178, excludedLots: 0 });
   await page.getByLabel('Instrument filter', { exact: true }).selectOption('all');
   await page.getByLabel('Search instruments', { exact: true }).fill('Example Firm 0');
   await expect(page.locator('.tax-instrument-row')).toHaveCount(1);
@@ -213,18 +218,18 @@ for (const standalone of [false, true]) test(`${standalone ? 'standalone' : 'dev
   await page.getByRole('button', { name: 'Refresh classifications', exact: true }).click();
   await expect(page.getByRole('button', { name: 'Refresh classifications', exact: true })).toBeEnabled();
   await expect(page.getByLabel('STK000 tax treatment')).toHaveValue('exclude');
-  await expect(page.locator('.tax-summary h2')).toHaveText('$417.60');
+  await expect(page.locator('.tax-summary h2')).toHaveText('$424.80');
   expect(requests()).toHaveLength(2);
   await expect(page.locator('.tax-saved')).toHaveText('Settings encrypted on this device');
   await page.reload(); await unlock(page); await broker.ready(page);
-  await expect(page.locator('.tax-summary h2')).toHaveText('$417.60');
+  await expect(page.locator('.tax-summary h2')).toHaveText('$424.80');
   expect(requests()).toHaveLength(2);
   await page.getByLabel('Instrument filter', { exact: true }).selectOption('all');
   await page.getByLabel('Search instruments', { exact: true }).fill('STK000');
   await page.getByLabel('Select all 1 matching instruments', { exact: true }).check();
   await page.getByRole('button', { name: 'Use automatic', exact: true }).click();
   await expect(page.getByLabel('STK000 tax treatment')).toHaveValue('');
-  await expect(page.locator('.tax-summary h2')).toHaveText('$420.00');
+  await expect(page.locator('.tax-summary h2')).toHaveText('$427.20');
   await page.screenshot({ path: info.outputPath('taxes-auto.png'), fullPage: true });
   await page.setViewportSize({ width: 390, height: 844 });
   expect(await page.evaluate(() => document.documentElement.scrollWidth <= innerWidth)).toBe(true);
@@ -240,16 +245,211 @@ test('a failed catalog lookup leaves bulk manual review available and retry pres
   await page.route('**/v2/assets?asset_class=us_equity', route => fail ? route.fulfill({ status: 403, json: { message: 'Catalog unavailable' } }) : route.fallback());
   await broker.connected(page); await page.getByRole('link', { name: 'taxes', exact: true }).click();
   await expect(page.getByRole('alert')).toContainText('Catalog unavailable');
+  await expect(page.locator('.tax-summary h2')).toHaveText('$156.00');
   await page.getByLabel('Select all 2 matching instruments', { exact: true }).check();
-  await page.getByRole('button', { name: 'Exclude selected', exact: true }).click();
-  await expect(page.locator('.tax-classification-counts')).toHaveText('0 stocks · 2 excluded · 0 need review · 2 manual overrides');
+  await page.getByLabel('Bulk tax category').selectOption('exclude');
+  await page.getByRole('button', { name: 'Apply to selected', exact: true }).click();
+  await expect(page.locator('.tax-classification-counts')).toHaveText('0 shares · 0 funds · 0 other · 2 excluded manually · 2 overrides');
   fail = false; await page.getByRole('button', { name: 'Refresh classifications', exact: true }).click();
   await expect(page.getByRole('alert')).toHaveCount(0);
   await expect(page.getByRole('button', { name: 'Refresh classifications', exact: true })).toBeEnabled();
-  await expect(page.locator('.tax-classification-counts')).toHaveText('0 stocks · 2 excluded · 0 need review · 2 manual overrides');
+  await expect(page.locator('.tax-classification-counts')).toHaveText('0 shares · 0 funds · 0 other · 2 excluded manually · 2 overrides');
   await page.getByLabel('Instrument filter', { exact: true }).selectOption('all');
   await page.getByLabel('Select all 2 matching instruments', { exact: true }).check();
   await page.getByRole('button', { name: 'Use automatic', exact: true }).click();
-  await expect(page.locator('.tax-summary h2')).toHaveText('$144.00');
+  await expect(page.locator('.tax-summary h2')).toHaveText('$156.00');
+  expect(broker.errors).toEqual([]); expect(broker.writes).toEqual([]);
+});
+
+for (const standalone of [false, true]) test(`${standalone ? 'standalone' : 'development'} fills 14 new FX dates automatically after classification and preserves in-flight overrides`, async ({ page }, info) => {
+  const broker = new BrokerFixture();
+  const dates = Array.from({ length: 63 }, (_, i) => new Date(Date.UTC(2026, 0, i + 1)).toISOString().slice(0, 10));
+  broker.activities = dates.flatMap((date, i) => {
+    const symbol = i < 49 ? 'EXM' : 'NEW', id = String(i).padStart(3, '0');
+    return [fill(`${id}-buy`, 'buy', 3, 100, date, symbol), ...['a', 'b', 'c'].map(suffix => fill(`${id}-sell-${suffix}`, 'sell', 1, 110, date, symbol))];
+  });
+  broker.assetCatalog = [{ symbol: 'EXM', name: 'Example Common Stock', class: 'us_equity' }, { symbol: 'NEW', name: 'Example Corporation', class: 'us_equity' }];
+  await broker.install(page, standalone);
+  const requests: URL[] = []; let release!: () => void;
+  const gate = new Promise<void>(resolve => { release = resolve; });
+  await page.route('https://api.frankfurter.dev/**', async route => {
+    const url = new URL(route.request().url()); requests.push(url);
+    if (requests.length === 2) await gate;
+    const from = url.searchParams.get('from')!, to = url.searchParams.get('to')!;
+    await route.fulfill({ json: dates.filter(date => date >= from && date <= to).map(date => ({ date, rate: .9, base: 'USD', quote: 'EUR' })) });
+  });
+  await broker.connected(page); await page.getByRole('link', { name: 'taxes', exact: true }).click();
+  await expect(page.locator('.history-sync')).toContainText('252 fills saved');
+  await expect(page.getByRole('button', { name: 'Refresh classifications', exact: true })).toBeEnabled();
+  await page.getByLabel('Instrument filter', { exact: true }).selectOption('all');
+  await page.getByLabel('NEW tax treatment').selectOption('exclude');
+  await page.getByRole('button', { name: 'Germany', exact: true }).click();
+  await expect(page.locator('.tax-fx-status')).toHaveText('49 of 49 transaction-date rates available · 0 missing');
+  await expect(page.getByRole('button', { name: 'Refresh ECB rates', exact: true })).toBeEnabled();
+  expect(requests).toHaveLength(1);
+  await page.getByLabel('NEW tax treatment').selectOption('stock');
+  await expect(page.locator('.tax-fx-status')).toContainText('49 of 63 transaction-date rates available · 14 missing');
+  await expect(page.getByRole('button', { name: 'Loading rates…', exact: true })).toBeDisabled();
+  expect(requests).toHaveLength(2); expect(requests[1].searchParams.get('from')).toBe('2026-02-12');
+  await expect(page.getByLabel('Transaction date', { exact: true })).toHaveValue(dates[49]);
+  const table = page.getByRole('region', { name: 'Exchange rates table', exact: true });
+  await expect(table.locator('tbody tr')).toHaveCount(14);
+  await expect(table.locator('tbody tr').first()).toContainText(dates[49]);
+  await page.getByLabel('Lot filter', { exact: true }).selectOption('pending');
+  await expect(page.locator('.tax-lots tbody tr')).toHaveCount(42);
+  const incomplete = await report(page);
+  expect(incomplete.estimate).toBeNull(); expect(incomplete.missingExchangeRateDates).toEqual(dates.slice(49));
+  expect(incomplete.lots).toHaveLength(189); expect(incomplete.blockers.join(' ')).toContain('14 transaction dates (42 matched lots)');
+  const incompletePdf = await pdfReport(page);
+  expect(incompletePdf).toContain('Missing EUR rates'); expect(incompletePdf).toContain('Tax estimate unavailable');
+  expect(incompletePdf).toContain(dates[62]);
+  await page.setViewportSize({ width: 390, height: 844 });
+  expect(await page.evaluate(() => document.documentElement.scrollWidth <= innerWidth)).toBe(true);
+  await page.locator('.tax-fx').screenshot({ path: info.outputPath('missing-rates-mobile.png') });
+  await page.getByLabel('EUR per USD', { exact: true }).fill('.8');
+  await page.getByRole('button', { name: 'Set manual rate', exact: true }).click();
+  await expect(page.locator('.tax-fx-status')).toContainText('50 of 63');
+  release();
+  await expect(page.locator('.tax-summary h2')).toHaveText('€184.10');
+  await expect(page.getByRole('button', { name: 'Refresh ECB rates', exact: true })).toBeEnabled();
+  await expect(page.locator('.tax-lots')).toContainText('No lots match this filter.');
+  const complete = await report(page);
+  expect(complete.missingExchangeRateDates).toEqual([]);
+  expect(complete.lots.find((lot: { acquired: string }) => lot.acquired === dates[49]).entryFx.source).toBe('manual');
+  await expect(page.locator('.tax-saved')).toHaveText('Settings encrypted on this device');
+  await page.reload(); await unlock(page); await broker.ready(page);
+  await expect(page.locator('.tax-summary h2')).toHaveText('€184.10');
+  expect(requests).toHaveLength(2);
+  await page.getByText('Review 63 transaction-date rates · 0 missing', { exact: true }).click();
+  await page.getByRole('button', { name: `Remove manual rate ${dates[49]}`, exact: true }).click();
+  await expect(page.locator('.tax-summary h2')).toHaveText('€184.89');
+  await expect(page.getByRole('button', { name: 'Refresh ECB rates', exact: true })).toBeEnabled();
+  expect(requests).toHaveLength(3);
+  expect(broker.errors).toEqual([]); expect(broker.writes).toEqual([]);
+});
+
+test('partial FX responses show the missing date, keep successful rates, and retry only gaps without loops', async ({ page }) => {
+  const broker = new BrokerFixture(); broker.activities = activities().slice(0, 2);
+  broker.assetCatalog = [{ symbol: 'AAPL', name: 'Example Common Stock', class: 'us_equity' }];
+  await broker.install(page);
+  const requests: URL[] = [];
+  await page.route('https://api.frankfurter.dev/**', route => {
+    requests.push(new URL(route.request().url()));
+    return route.fulfill({ json: [requests.length === 1 ? { date: '2024-01-03', rate: .9, base: 'USD', quote: 'EUR' } : { date: '2026-03-02', rate: .8, base: 'USD', quote: 'EUR' }] });
+  });
+  await broker.connected(page); await page.getByRole('link', { name: 'taxes', exact: true }).click();
+  await page.getByRole('button', { name: 'Germany', exact: true }).click();
+  await expect(page.getByRole('alert')).toContainText('no recent ECB fixing for 1 requested transaction dates');
+  await expect(page.locator('.tax-fx-status')).toHaveText('1 of 2 transaction-date rates available · 1 missing');
+  await expect(page.getByLabel('Transaction date', { exact: true })).toHaveValue('2026-03-02');
+  await expect(page.getByRole('region', { name: 'Exchange rates table', exact: true }).locator('tbody tr')).toHaveCount(1);
+  await page.getByLabel('Allowance already used (EUR)').fill('1000');
+  await page.getByLabel('Lot filter', { exact: true }).selectOption('pending');
+  const partial = await report(page); expect(partial.estimate).toBeNull(); expect(partial.missingExchangeRateDates).toEqual(['2026-03-02']);
+  expect(requests).toHaveLength(1);
+  await page.getByRole('button', { name: 'Load missing ECB rates', exact: true }).click();
+  await expect(page.locator('.tax-summary h2')).toHaveText('€29.01');
+  await expect(page.getByRole('alert')).toHaveCount(0);
+  expect(requests).toHaveLength(2);
+  expect(requests[1].searchParams.get('from')).toBe('2026-02-23'); expect(requests[1].searchParams.get('to')).toBe('2026-03-02');
+  expect((await report(page)).lots[0].entryFx).toEqual({ date: '2024-01-03', rate: .9, source: 'ECB' });
+  expect(broker.errors).toEqual([]); expect(broker.writes).toEqual([]);
+});
+
+test('a late FX response cannot update another tax year or the US approach', async ({ page }) => {
+  const broker = new BrokerFixture(); broker.activities = activities().slice(0, 2);
+  broker.assetCatalog = [{ symbol: 'AAPL', name: 'Example Common Stock', class: 'us_equity' }];
+  await broker.install(page);
+  let requests = 0, release!: () => void;
+  const gate = new Promise<void>(resolve => { release = resolve; });
+  await page.route('https://api.frankfurter.dev/**', async route => {
+    if (++requests === 1) await gate;
+    await route.fulfill({ json: ['2024-01-03', '2026-03-02'].map(date => ({ date, rate: .9, base: 'USD', quote: 'EUR' })) });
+  });
+  await broker.connected(page); await page.getByRole('link', { name: 'taxes', exact: true }).click();
+  await page.getByRole('button', { name: 'Germany', exact: true }).click();
+  await expect.poll(() => requests).toBe(1);
+  await page.getByLabel('Tax year', { exact: true }).selectOption('2025');
+  await page.getByRole('button', { name: 'United States', exact: true }).click();
+  release();
+  expect((await report(page)).year).toBe(2025);
+  await page.getByLabel('Tax year', { exact: true }).selectOption('2026');
+  await expect(page.locator('.tax-summary h2')).toHaveText('$30.00');
+  expect(requests).toBe(1);
+  await page.getByRole('button', { name: 'Germany', exact: true }).click();
+  await expect(page.locator('.tax-summary h2')).toHaveText('€0.00');
+  await expect(page.getByRole('button', { name: 'Refresh ECB rates', exact: true })).toBeEnabled();
+  expect(requests).toBe(2);
+  expect(broker.errors).toEqual([]); expect(broker.writes).toEqual([]);
+});
+
+for (const standalone of [false, true]) test(`${standalone ? 'standalone' : 'development'} migrates stock-only exclusions to a usable mixed-security estimate`, async ({ page }, info) => {
+  const broker = new BrokerFixture();
+  broker.activities = [
+    fill('share-buy', 'buy', 1, 100, '2026-03-02', 'EXM'), fill('share-sell', 'sell', 1, 80, '2026-03-03', 'EXM'),
+    fill('fund-buy', 'buy', 1, 100, '2026-03-02', 'FND'), fill('fund-sell', 'sell', 1, 200, '2026-03-03', 'FND'),
+    fill('other-buy', 'buy', 1, 100, '2026-03-02', 'OTH'), fill('other-sell', 'sell', 1, 110, '2026-03-03', 'OTH'),
+    fill('short-open', 'sell', 2, 100, '2026-03-02', 'SHR'), fill('short-cover', 'buy', 2, 80, '2026-03-03', 'SHR'),
+    fill('unknown-buy', 'buy', 1, 100, '2026-03-02', 'MISS'), fill('unknown-sell', 'sell', 1, 120, '2026-03-03', 'MISS'),
+    fill('still-open', 'sell', 3, 50, '2026-03-03', 'OPEN'),
+  ];
+  broker.assetCatalog = [['EXM', 'Example Common Stock'], ['FND', 'Example Bond ETF'], ['OTH', 'Example Warrants'], ['SHR', 'Example Ordinary Shares']]
+    .map(([symbol, name]) => ({ symbol, name, class: 'us_equity' }));
+  await broker.install(page, standalone);
+  const salt = await page.evaluate(() => JSON.parse(localStorage.getItem('paca.vault.1')!).salt);
+  const cipher = await VaultCipher.derive(PASSWORD, Uint8Array.from(Buffer.from(salt, 'base64')));
+  const group = {
+    [taxSettingsKey('paper', broker.accountId)]: { approach: 'germany', year: 2026, instruments: { FND: 'exclude', OTH: 'exclude', SHR: 'exclude', MISS: 'stock' }, years: {
+      2026: { inputs: { ...defaultInputs(), allowanceUsed: '1000', shortRate: '33' }, rates: { '2026-03-02': { date: '2026-03-02', rate: .8, source: 'manual' } } },
+    } },
+    [JSON.stringify(['tax-instruments-v1', 'paper', broker.accountId])]: { version: 1, records: { FND: { treatment: 'exclude', name: 'Example Bond ETF', reason: 'Unsupported fund', checkedAt: broker.now } } },
+  };
+  const sealed = await cipher.seal(group, 'paca.vault.1.taxes');
+  await page.evaluate(value => localStorage.setItem('paca.vault.1.taxes', JSON.stringify(value)), sealed);
+  await page.reload(); await unlock(page);
+  let requests = 0;
+  await page.route('https://api.frankfurter.dev/**', route => {
+    requests++; expect(new URL(route.request().url()).searchParams.get('to')).toBe('2026-03-03');
+    return route.fulfill({ json: [{ date: '2026-03-03', rate: .9, base: 'USD', quote: 'EUR' }] });
+  });
+  await broker.connected(page); await page.getByRole('link', { name: 'taxes', exact: true }).click();
+  await expect(page.locator('.tax-classification-counts')).toHaveText('2 shares · 1 funds · 2 other · 0 excluded manually · 0 overrides');
+  await expect(page.locator('.tax-summary h2')).toHaveText('€40.88');
+  await expect(page.locator('.tax-summary')).toContainText('5 included · 0 excluded · 0 pending');
+  await expect(page.locator('.tax-coverage')).toContainText('1 closed short lots included');
+  await page.getByText('Review unmatched sales / open shorts (1)', { exact: true }).click();
+  await expect(page.getByRole('region', { name: 'Sales without prior buys', exact: true })).toContainText('OPEN');
+  const initial = await report(page);
+  expect(initial.salesWithoutPriorBuy).toHaveLength(1); expect(initial.salesWithoutPriorBuy[0].qty).toBe(3);
+  expect(initial.classifications.MISS).toMatchObject({ treatment: 'other', source: 'best-effort assumption' });
+  expect(initial.lots.find((lot: { symbol: string }) => lot.symbol === 'SHR')).toMatchObject({ cost: 144, proceeds: 160, gain: 16,
+    acquired: '2026-03-03', disposed: '2026-03-02', realized: '2026-03-03', direction: 'short' });
+  await page.getByLabel('Instrument filter', { exact: true }).selectOption('all');
+  await page.getByLabel('FND tax treatment').selectOption('equity-fund');
+  await expect(page.locator('.tax-summary h2')).toHaveText('€32.97');
+  await page.getByLabel('General investment-loss carryforward (EUR)', { exact: true }).fill('20');
+  await page.getByLabel('Stock-loss carryforward (EUR)', { exact: true }).fill('20');
+  await expect(page.locator('.tax-summary h2')).toHaveText('€25.58');
+  const updated = await report(page);
+  expect(updated.estimate).toMatchObject({ stockNet: -12, otherNet: 97, remainingLoss: 12, taxable: 97 });
+  expect(updated.germanBuckets).toMatchObject({ stockGain: 8, otherGain: 117, exemptionReduction: 30 });
+  const pdf = await pdfReport(page, info.outputPath('best-effort-germany.pdf'));
+  expect(pdf).toContain('BEST EFFORT'); expect(pdf).toContain('EUR 25.58'); expect(pdf).toContain('German investment categories');
+  expect(pdf).toContain('30% fund exemption selected'); expect(pdf).toContain('still-open');
+  await expect(page.locator('.tax-saved')).toHaveText('Settings encrypted on this device');
+  await page.reload(); await unlock(page); await broker.ready(page);
+  await expect(page.locator('.tax-summary h2')).toHaveText('€25.58');
+  expect(requests).toBe(1);
+  await page.getByLabel('Instrument filter', { exact: true }).selectOption('all');
+  await expect(page.getByLabel('FND tax treatment')).toHaveValue('equity-fund');
+  await page.getByLabel('OTH tax treatment').selectOption('exclude');
+  await expect(page.locator('.tax-summary h2')).toHaveText('€20.57');
+  await page.screenshot({ path: info.outputPath('best-effort-desktop.png'), fullPage: true });
+  await page.setViewportSize({ width: 390, height: 844 });
+  expect(await page.evaluate(() => document.documentElement.scrollWidth <= innerWidth)).toBe(true);
+  await page.locator('.tax-instruments').screenshot({ path: info.outputPath('best-effort-instruments-mobile.png') });
+  await page.getByRole('button', { name: 'United States', exact: true }).click();
+  await expect(page.getByLabel('Short-term rate (%)', { exact: true })).toHaveValue('33');
+  await expect(page.locator('.tax-summary h2')).toHaveText('$46.20');
   expect(broker.errors).toEqual([]); expect(broker.writes).toEqual([]);
 });

@@ -52,11 +52,11 @@ it('reports storage failure without discarding the active result and can retry s
 it('ignores malformed and obsolete cache entries and refreshes future timestamps', async () => {
   const f = fixture(), key = JSON.stringify(['tax-instruments-v1', 'paper', 'one']);
   const record = { treatment: 'stock', name: 'Example Common Stock', reason: 'Example', checkedAt: 100000000 };
-  await f.vault.set('taxes', { [key]: { version: 1, records: { ONE: record, TWO: { ...record, checkedAt: 200000000 },
-    BAD: { ...record, treatment: 'fund' }, BROKEN: { ...record, checkedAt: NaN }, FAR: { ...record, checkedAt: 1e100 }, '../PATH': record } } });
+  await f.vault.set('taxes', { [key]: { version: 2, records: { ONE: record, TWO: { ...record, checkedAt: 200000000 },
+    BAD: { ...record, treatment: 'invalid' }, BROKEN: { ...record, checkedAt: NaN }, FAR: { ...record, checkedAt: 1e100 }, '../PATH': record } } });
   const service = f.create(); expect(Object.keys(service.model.records)).toEqual(['ONE', 'TWO']);
   await service.load(['ONE', 'TWO']); expect(f.reads.getAssetCatalog).toHaveBeenCalledTimes(1);
-  await f.vault.set('taxes', { [key]: { version: -1, records: { ONE: record } } });
+  await f.vault.set('taxes', { [key]: { version: 1, records: { ONE: { ...record, treatment: 'exclude' } } } });
   expect(f.create().model.records).toEqual({});
 });
 it('aborts on disconnect and never publishes or persists a late response', async () => {

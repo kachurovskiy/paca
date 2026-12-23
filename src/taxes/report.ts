@@ -11,6 +11,8 @@ export interface TaxReport {
   status: 'Planning estimate' | 'Incomplete estimate'; blockers: string[];
   inputs: TaxInputs; instruments: Record<string, Instrument>; includedLots: number; excludedLots: number;
   classifications?: Record<string, ResolvedInstrument>;
+  missingExchangeRateDates?: string[];
+  germanBuckets?: { stockGain: number; otherGain: number; exemptionReduction: number };
   estimate: ReturnType<typeof usEstimate> | ReturnType<typeof germanEstimate>;
   grossGains: { shortTerm: number; longTerm: number } | null;
   lots: TaxRow[]; unsupportedFills: TradeActivity[];
@@ -30,6 +32,8 @@ export const taxSources = {
   germany: [
     { title: 'EStG §20: gains, losses and allowance', url: 'https://www.gesetze-im-internet.de/estg/__20.html' },
     { title: 'EStG §32d: capital-income and church tax', url: 'https://www.gesetze-im-internet.de/estg/__32d.html' },
+    { title: 'InvStG §19: fund-sale gains and advance-tax adjustments', url: 'https://www.gesetze-im-internet.de/invstg_2018/__19.html' },
+    { title: 'InvStG §20: fund partial exemptions', url: 'https://www.gesetze-im-internet.de/invstg_2018/__20.html' },
     { title: 'SolzG 1995 §4: solidarity surcharge', url: 'https://www.gesetze-im-internet.de/solzg_1995/__4.html' },
     { title: 'Frankfurter: ECB reference exchange rates', url: 'https://frankfurter.dev/' },
     { title: 'Alpaca: instrument reference catalog', url: 'https://docs.alpaca.markets/us/reference/get-v2-assets-1' },
@@ -37,16 +41,20 @@ export const taxSources = {
 };
 export function taxAssumptions(approach: TaxApproach): string[] {
   return [
-    'Planning estimate for included long stock sales only, before fees. Not a tax return or total account tax liability.',
+    'Best-effort estimate for matched shares, funds, other listed securities and closed shorts, before fees. Not a tax return or total account tax liability.',
     'FIFO across all imported fills in this account. Confirm cost basis against broker statements, including transfers, splits and other corporate actions.',
-    'Short sales, options, funds/ETFs, crypto, dividends, interest, foreign cash gains, withholding and other accounts are outside this calculation.',
-    'Instrument types are suggested from Alpaca asset names and attributes. Ambiguous names require review; manual overrides take precedence. Current broker descriptions may differ from historical securities.',
+    'Options, crypto, dividends, interest, foreign cash gains, withholding and other accounts are outside this calculation. Unmatched sales/open shorts have no invented cost basis or gain.',
+    'Instrument categories are inferred from broker descriptions. ADRs and company-style names use share treatment; unclear products use general securities treatment. Manual overrides take precedence. Current descriptions may differ from historical securities.',
+    'Sell-before-buy quantities with later matching purchases are treated as closed short trades, realized on the cover date. US short-term treatment is assumed. Borrow costs, substitute dividends and special holding-period rules are not modeled.',
     approach === 'us'
       ? 'Alpaca trade dates: executions from 8 PM New York time belong to the next date. Gains held more than one calendar year are long-term. User-supplied flat rates are scenarios; brackets, state taxes and NIIT are not calculated.'
       : 'Berlin trade dates. Purchase cost and sale proceeds use separate EUR-per-USD daily rates. Review settlement-year differences against statements; ECB rates are reference estimates.',
     approach === 'us'
       ? 'Wash-sale adjustments and inherited holding periods are not automated. Review replacement purchases within 30 days before/after a loss, including January of the next year and other accounts. Enter verified net adjustments.'
-      : 'Private ordinary shares acquired from 2009. Stock losses offset stock gains only. The remaining annual allowance is applied after losses. Church-tax deductibility is included; foreign tax credits and lower-rate assessment are not.',
+      : 'Share losses offset share gains only. General investment losses can offset remaining share gains; apply the annual allowance once after netting. Church-tax deductibility is included; foreign tax credits and lower-rate assessment are not.',
+    approach === 'us'
+      ? 'Funds and other listed products use ordinary capital-gain scenario rates. Collectibles rates, section 1256, PFIC and partnership/K-1 rules are not modeled; refine the estimate using verified adjustments.'
+      : 'Funds default to no partial exemption. Selected equity/mixed-fund categories apply 30%/15% to gains and losses on long fund sales only. Verify eligibility and deduct previously assessed advance-tax amounts through the adjustment inputs. Special product rules, grandfathering and transitional basis rules are not modeled.',
     approach === 'us'
       ? 'Potential ordinary-income deduction is capped at $3,000 ($1,500 married filing separately). Actual deduction and carryforward depend on the Schedule D worksheet and other income.'
       : 'Allowance is €1,000 individual / €2,000 joint for the supported 2023–2026 years. Enter the portion already used elsewhere; no automatic pooling with other accounts.',

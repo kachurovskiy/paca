@@ -54,13 +54,15 @@ describe('downloadable tax PDFs read by an independent PDF engine', () => {
     const report = sampleTaxReport('germany');
     report.estimate = null; report.grossGains = null; report.status = 'Incomplete estimate'; report.completeHistory = false;
     report.blockers = ['Finish importing history.', 'Missing EUR rate.'];
-    report.lots[0] = { ...report.lots[0], status: 'Missing EUR rate', cost: null, proceeds: null, gain: null, exitFx: undefined };
+    report.missingExchangeRateDates = ['2024-01-03', '2026-03-02'];
+    report.lots[0] = { ...report.lots[0], status: 'Missing EUR rate', cost: null, proceeds: null, gain: null, taxableGain: null, exitFx: undefined };
     report.includedLots = 0;
     const fill = { id: 'unmatched-identifier', orderId: 'order', type: 'fill', symbol: 'MSFT', side: 'sell' as const, qty: 7, price: 99, transactionTime: '2026-03-02T15:00:00Z' };
     report.salesWithoutPriorBuy = [{ fill, qty: 3 }]; report.unsupportedFills = [{ ...fill, id: 'option-identifier', symbol: 'AAPL260320C00200000' }];
     const result = await readPdf(await taxReportPdf(report));
     expect(result.text).toContain('INCOMPLETE ESTIMATE'); expect(result.text).toContain('Tax estimate unavailable');
     expect(result.text).not.toContain('Calculation summary'); expect(result.text).toContain('Missing EUR rate.');
+    expect(result.text).toContain('Missing EUR rates'); expect(result.text).toContain('2024-01-03, 2026-03-02');
     expect(result.text).toContain('option-identifier'); expect(result.text).toContain('unmatched-identifier'); expect(result.text).toContain('3 / 99');
   });
   it('paginates classification evidence with broker names, reasons, timestamps and manual overrides', async () => {

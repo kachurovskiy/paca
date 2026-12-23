@@ -1,6 +1,7 @@
 import { PDFDocument, StandardFonts, rgb, type PDFFont, type PDFPage } from 'pdf-lib';
 import type { FxRate } from './ledger';
 import type { TaxReport } from './report';
+import { instrumentLabels } from './instrument';
 
 const width = 595.28, height = 841.89, margin = 40, bottom = 48, contentWidth = width - 2 * margin;
 const ink = rgb(.075, .09, .13), muted = rgb(.35, .39, .44), accent = rgb(.12, .29, .72);
@@ -29,7 +30,7 @@ export async function taxReportPdf(report: TaxReport, signal?: AbortSignal): Pro
     ? char : `[U+${char.codePointAt(0)!.toString(16).toUpperCase().padStart(4, '0')}]`).join('');
   const title = `${report.approach === 'us' ? 'United States' : 'Germany'} | ${report.year}`;
   pdf.setTitle(`Paca tax calculation - ${title}`); pdf.setAuthor('paca'); pdf.setCreator('paca'); pdf.setLanguage('en-US');
-  pdf.setSubject(`${report.status}; ${report.account.environment} account; stock-sale planning estimate`);
+  pdf.setSubject(`${report.status}; ${report.account.environment} account; best-effort trading estimate`);
   pdf.setCreationDate(new Date(report.generatedAt)); pdf.setModificationDate(new Date(report.generatedAt));
   let page: PDFPage, y = 0;
   const draw = (text: string, x: number, top: number, size: number, font = regular, color = ink) =>
@@ -111,13 +112,14 @@ export async function taxReportPdf(report: TaxReport, signal?: AbortSignal): Pro
   };
   const money = (value: number | null) => `${report.currency} ${decimal(value)}`;
   nextPage();
-  paragraph('Annual stock-sale estimate', 22, bold);
+  paragraph('Annual trading estimate', 22, bold);
+  paragraph('BEST EFFORT', 10, bold, accent);
   paragraph(title, 14, regular, muted);
   paragraph(report.status.toUpperCase(), 10, bold, accent);
   if (report.account.environment === 'paper') paragraph('PAPER ACCOUNT: simulated trades, not taxable activity.', 10, bold);
   paragraph(report.assumptions[0]);
   paragraph(report.estimate ? money(report.estimate.tax) : 'Tax estimate unavailable', 26, bold);
-  paragraph('Tax on included stock sales, before unentered adjustments.', 9, regular, muted);
+  paragraph('Tax on included matched trades, before unentered adjustments.', 9, regular, muted);
   paragraph(`Account: ${report.account.broker} / ${report.account.id} / ${report.account.environment}`, 9);
   paragraph(`Generated: ${report.generatedAt}\nHistory checked: ${report.historyCheckedAt === undefined ? 'Not checked' : new Date(report.historyCheckedAt).toISOString()}
 Import: ${report.completeHistory ? 'Complete' : 'Incomplete'}; status: ${report.historyStatus ?? 'Unknown'}; basis: ${report.basisMethod}; currency: ${report.currency}`, 9);
@@ -131,11 +133,16 @@ ${report.unsupportedFills.length} unsupported fills; ${report.salesWithoutPriorB
     const totals = [['Gross realized gain', money(report.grossGains!.shortTerm + report.grossGains!.longTerm)], ['Taxable gain after inputs', money(estimate.taxable)]];
     if ('shortNet' in estimate) totals.push(['Short-term gain after netting', money(estimate.shortNet)], ['Long-term gain after netting', money(estimate.longNet)],
       ['Potential ordinary-income deduction, up to', money(estimate.deduction)], ['Loss after maximum deduction (before carryover worksheet)', money(estimate.remainingLoss)]);
-    else totals.push(['Allowance applied', money(estimate.allowanceApplied)], ['Capital-income tax', money(estimate.capital)],
-      ['Solidarity surcharge', money(estimate.solidarity)], ['Church tax', money(estimate.church)], ['Remaining stock loss', money(estimate.remainingLoss)]);
+    else totals.push(['Shares after stock-loss inputs', money(estimate.stockNet)], ['Other investments after general-loss inputs', money(estimate.otherNet)],
+      ['Allowance applied', money(estimate.allowanceApplied)], ['Capital-income tax', money(estimate.capital)],
+      ['Solidarity surcharge', money(estimate.solidarity)], ['Church tax', money(estimate.church)], ['Remaining stock loss', money(estimate.remainingLoss)], ['Remaining general loss', money(estimate.remainingOtherLoss)]);
     totals.push(['Estimated tax', money(estimate.tax)]);
     await table('Calculation summary', ['Item', 'Amount'], [3, 1], totals, true);
   }
+  if (report.germanBuckets) await table('German investment categories', ['Category', 'EUR'], [3, 1], [
+    ['Share gains before loss inputs', money(report.germanBuckets.stockGain)], ['Other gains after fund exemptions', money(report.germanBuckets.otherGain)],
+    ['Fund exemption adjustment', money(report.germanBuckets.exemptionReduction)],
+  ]);
   const input = report.inputs;
   const inputs = report.approach === 'us' ? [
     ['Short-term scenario rate (%)', input.shortRate], ['Long-term scenario rate (%)', input.longRate],
@@ -146,23 +153,27 @@ ${report.unsupportedFills.length} unsupported fills; ${report.salesWithoutPriorB
     ['Joint assessment', input.joint ? 'Yes' : 'No'], ['Annual allowance (EUR)', input.joint ? '2000' : '1000'],
     ['Allowance already used (EUR)', input.allowanceUsed], ['Stock-loss carryforward (EUR)', input.stockLoss],
     ['Net stock-gain adjustment (EUR)', input.germanyAdjustment], ['Church tax (%)', input.church],
+    ['General investment-loss carryforward (EUR)', input.otherLoss], ['Net other-investment adjustment (EUR)', input.germanyOtherAdjustment],
   ];
   await table('Calculation inputs', ['Setting', 'Value'], [3, 1], inputs.map(([label, value]) => [label, value || '(empty)']), true);
   paragraph(report.approach === 'us'
     ? 'Net each holding-period category, offset opposite-sign balances, then apply the selected scenario rates to positive balances. No tax benefit is subtracted for a net loss.'
     : 'Capital-income tax = taxable gain / (4 + church-tax rate as a decimal). Solidarity = 5.5% of that tax; church tax = the selected rate times that tax.', 9);
+  if (report.missingExchangeRateDates?.length) {
+    heading('Missing EUR rates'); paragraph(report.missingExchangeRateDates.join(', '), 9);
+  }
   if (report.classifications && Object.keys(report.classifications).length) {
     await table('Instrument classifications', ['Symbol / treatment', 'Broker name', 'Source / reason'], [100, 210, 205],
       Object.entries(report.classifications).map(([symbol, item]) => [
-        `${symbol}\n${item.treatment ?? 'Needs review'}`, item.name || 'Unavailable',
+        `${symbol}\n${instrumentLabels[item.treatment ?? 'other']}`, item.name || 'Unavailable',
         `${item.source}\n${item.reason}${item.checkedAt ? `\nChecked: ${new Date(item.checkedAt).toISOString()}` : ''}`,
       ]));
   }
   nextPage();
-  await table('Matched sale lots', ['Lot / symbol', 'Acquired / disposed', 'Quantity', `Cost ${report.currency}`, `Proceeds ${report.currency}`, `Gain ${report.currency}`, 'Status / term'],
+  await table('Matched sale lots', ['Lot / symbol', 'Acquired / disposed / realized', 'Quantity', `Cost ${report.currency}`, `Proceeds ${report.currency}`, `Gain ${report.currency}`, 'Status / term'],
     [55, 85, 45, 70, 70, 70, 120], report.lots.map((lot, i) => [
-      `${i + 1}. ${lot.symbol}`, `${lot.acquired}\n${lot.disposed}`, String(lot.qty), decimal(lot.cost), decimal(lot.proceeds), decimal(lot.gain),
-      `${lot.status}\n${lot.direction}${report.approach === 'us' && lot.direction === 'long' ? ` / ${lot.term}-term` : ''}`,
+      `${i + 1}. ${lot.symbol}`, `${lot.acquired}\n${lot.disposed}\n${lot.realized}`, String(lot.qty), decimal(lot.cost), decimal(lot.proceeds), decimal(lot.gain),
+      `${lot.status}\n${lot.direction}${report.approach === 'us' ? ` / ${lot.term}-term` : ''}`,
     ]));
   if (report.lots.length) {
     nextPage();
@@ -170,13 +181,13 @@ ${report.unsupportedFills.length} unsupported fills; ${report.salesWithoutPriorB
       [55, 195, 95, 170], report.lots.map((lot, i) => [
         `${i + 1}. ${lot.symbol}`, `Entry: ${lot.entryId}\n${lot.openedAt}\nExit: ${lot.exitId}\n${lot.closedAt}`,
         `Cost: ${decimal(lot.costUsd)}\nProceeds: ${decimal(lot.proceedsUsd)}`,
-        report.approach === 'germany' ? `Acquisition ${lot.acquired}: ${fxText(lot.entryFx)}\nDisposal ${lot.disposed}: ${fxText(lot.exitFx)}` : 'Not applicable (USD)',
+        `${instrumentLabels[lot.instrument]}\n${report.approach === 'germany' ? `Acquisition ${lot.acquired}: ${fxText(lot.entryFx)}\nDisposal ${lot.disposed}: ${fxText(lot.exitFx)}\nGain after exemption: ${money(lot.taxableGain)}` : 'No FX conversion (USD)'}\n${lot.assumptions.join(' ')}`,
       ]));
   }
   if (report.unsupportedFills.length) await table('Unsupported fills (excluded)', ['Symbol / side', 'Execution timestamp', 'Quantity / price (USD)', 'Fill ID'], [120, 145, 95, 155],
     report.unsupportedFills.map(fill => [fill.symbol + ' / ' + fill.side, fill.transactionTime, `${fill.qty} / ${fill.price}`, fill.id]));
   if (report.salesWithoutPriorBuy.length) {
-    paragraph('Sales without prior buys may represent short entries or missing acquisition history. Only the unmatched quantity is listed below.', 9);
+    paragraph('These quantities remain unmatched after considering later purchases. They may be open short entries or missing acquisition history; no cost basis or gain is invented.', 9);
     await table('Sales without prior buys (excluded)', ['Symbol', 'Execution timestamp', 'Unmatched qty / price (USD)', 'Fill ID'], [80, 145, 130, 160],
       report.salesWithoutPriorBuy.map(({ fill, qty }) => [fill.symbol, fill.transactionTime, `${qty} / ${fill.price}`, fill.id]));
   }

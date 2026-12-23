@@ -2,23 +2,27 @@ import type { Vault } from '../core/vault';
 import { defaultInputs, type TaxInputs } from './calculation';
 import { validDate } from './fx';
 import type { FxRates, Instrument, TaxApproach } from './ledger';
+import { isInstrument } from './instrument';
 
 export const TAX_YEARS = [2026, 2025, 2024, 2023];
 export interface TaxYearSettings { inputs: TaxInputs; rates: FxRates }
 export interface TaxSettings {
+  classificationVersion: 2;
   approach: TaxApproach; year: number; instruments: Record<string, Instrument>; years: Record<string, TaxYearSettings>;
 }
 export const taxSettingsKey = (environment: string, accountId: string) => JSON.stringify(['taxes-v1', environment, accountId]);
 export const yearSettings = (settings: TaxSettings): TaxYearSettings => settings.years[settings.year] ?? { inputs: defaultInputs(), rates: {} };
 const object = (value: unknown): value is Record<string, unknown> => !!value && typeof value === 'object' && !Array.isArray(value);
 export function readTaxSettings(vault: Pick<Vault, 'get'>, key: string, currentYear: number): TaxSettings {
-  const result: TaxSettings = { approach: 'us', year: TAX_YEARS.includes(currentYear) ? currentYear : TAX_YEARS[0], instruments: {}, years: {} };
+  const result: TaxSettings = { classificationVersion: 2, approach: 'us', year: TAX_YEARS.includes(currentYear) ? currentYear : TAX_YEARS[0], instruments: {}, years: {} };
   const all = vault.get('taxes'), saved = object(all) ? all[key] : undefined;
   if (!object(saved)) return result;
   if (saved.approach === 'us' || saved.approach === 'germany') result.approach = saved.approach;
   if (typeof saved.year === 'number' && TAX_YEARS.includes(saved.year)) result.year = saved.year;
-  if (object(saved.instruments)) result.instruments = Object.fromEntries(Object.entries(saved.instruments)
-    .filter(([symbol, type]) => /^[A-Z][A-Z0-9.-]*$/.test(symbol) && (type === 'stock' || type === 'exclude'))) as Record<string, Instrument>;
+  // The old stock/exclude choices described a stock-only calculator. Reclassify
+  // those once so funds and other securities join the broader estimate.
+  if (saved.classificationVersion === 2 && object(saved.instruments)) result.instruments = Object.fromEntries(Object.entries(saved.instruments)
+    .filter(([symbol, type]) => /^[A-Z][A-Z0-9.-]*$/.test(symbol) && isInstrument(type))) as Record<string, Instrument>;
   if (object(saved.years)) for (const year of TAX_YEARS) {
     const value = saved.years[year];
     if (!object(value)) continue;

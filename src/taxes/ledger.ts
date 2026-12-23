@@ -1,9 +1,10 @@
 import type { TradeActivity } from '../core/types';
 import { compareTimes, isTimestamp } from '../core/time';
 import { tradingDate } from '../core/exchange-session';
+import type { Instrument } from './instrument';
+export type { Instrument } from './instrument';
 
 export type TaxApproach = 'us' | 'germany';
-export type Instrument = 'stock' | 'exclude';
 export interface TaxLot {
   id: string; symbol: string; openedAt: string; closedAt: string;
   entryId: string; exitId: string; direction: 'long' | 'short';
@@ -67,29 +68,43 @@ export function taxLedger(activities: readonly TradeActivity[]): TaxLedger {
       if (fill.side === 'sell') result.unmatchedSales.push({ fill, qty: remaining });
     }
   }
+  // Covered sell-first quantities are included as estimated short trades. Only
+  // quantities with no later matching purchase remain unresolved/open.
+  const covered = new Map<string, number>();
+  for (const lot of result.lots) if (lot.direction === 'short') covered.set(lot.entryId, (covered.get(lot.entryId) ?? 0) + lot.qty);
+  result.unmatchedSales = result.unmatchedSales.map(({ fill, qty }) => ({ fill, qty: quantity(qty - (covered.get(fill.id) ?? 0)) })).filter(row => row.qty > 0);
   return result;
 }
 export interface FxRate { rate: number; date: string; source: 'ECB' | 'manual' }
 export type FxRates = Record<string, FxRate>;
 export interface TaxRow extends TaxLot {
-  acquired: string; disposed: string; term: 'short' | 'long';
+  acquired: string; disposed: string; realized: string; term: 'short' | 'long';
+  instrument: Instrument; exemption: number; taxableGain: number | null; assumptions: string[];
   status: string; cost: number | null; proceeds: number | null; gain: number | null;
   entryFx?: FxRate; exitFx?: FxRate;
 }
 export function taxRows(ledger: TaxLedger, year: number, approach: TaxApproach,
   instruments: Record<string, Instrument>, rates: FxRates): TaxRow[] {
   return ledger.lots.filter(lot => Number(taxDate(lot.closedAt, approach).slice(0, 4)) === year).map(lot => {
-    const acquired = taxDate(lot.openedAt, approach), disposed = taxDate(lot.closedAt, approach);
-    let status = lot.direction === 'short' ? 'Short sale — review separately'
-      : instruments[lot.symbol] === 'exclude' ? 'Excluded instrument'
-      : instruments[lot.symbol] !== 'stock' ? 'Classify instrument'
-      : approach === 'germany' && acquired < '2009-01-01' ? 'Pre-2009 acquisition — review separately' : 'Included';
+    const short = lot.direction === 'short', realized = taxDate(lot.closedAt, approach);
+    const acquired = taxDate(short ? lot.closedAt : lot.openedAt, approach), disposed = taxDate(short ? lot.openedAt : lot.closedAt, approach);
+    const instrument = instruments[lot.symbol] ?? 'other';
+    let status = instrument === 'exclude' ? 'Excluded manually' : 'Included';
+    const exemption = approach === 'germany' && !short ? instrument === 'equity-fund' ? .3 : instrument === 'mixed-fund' ? .15 : 0 : 0;
+    const assumptions: string[] = [];
+    if (instrument === 'other') assumptions.push('General securities treatment assumed; special product rules are not modeled.');
+    if (instrument === 'fund') assumptions.push('No fund partial exemption assumed.');
+    if (exemption) assumptions.push(`${exemption * 100}% fund exemption selected; eligibility and prior advance-tax adjustments require reconciliation.`);
+    if (short) assumptions.push('Sell-before-buy matched as a closed short; realized on the cover date, US short-term treatment assumed.');
+    if (approach === 'germany' && acquired < '2009-01-01') assumptions.push('Pre-2009 acquisition: grandfathering and transitional basis rules are not modeled.');
     const entryFx = approach === 'germany' ? rates[acquired] : undefined, exitFx = approach === 'germany' ? rates[disposed] : undefined;
     const validRate = (rate?: FxRate) => !!rate && Number.isFinite(rate.rate) && rate.rate > 0;
     if (status === 'Included' && approach === 'germany' && (!validRate(entryFx) || !validRate(exitFx))) status = 'Missing EUR rate';
     const cost = status === 'Included' ? lot.costUsd * (entryFx?.rate ?? 1) : null;
     const proceeds = status === 'Included' ? lot.proceedsUsd * (exitFx?.rate ?? 1) : null;
-    return { ...lot, acquired, disposed, term: longTerm(acquired, disposed) ? 'long' : 'short', status,
-      cost, proceeds, gain: cost === null || proceeds === null ? null : proceeds - cost, entryFx, exitFx };
+    const gain = cost === null || proceeds === null ? null : proceeds - cost;
+    return { ...lot, acquired, disposed, realized, instrument, exemption, assumptions,
+      term: !short && longTerm(acquired, disposed) ? 'long' : 'short', status,
+      cost, proceeds, gain, taxableGain: gain === null ? null : gain * (1 - exemption), entryFx, exitFx };
   });
 }

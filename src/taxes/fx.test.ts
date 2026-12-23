@@ -1,7 +1,23 @@
 import { afterEach, expect, it, vi } from 'vitest';
-import { dailyRates, fetchTaxRates } from './fx';
+import { dailyRates, fetchTaxRates, missingRateDates } from './fx';
 const row = (date: string, rate: number) => ({ date, rate, base: 'USD', quote: 'EUR' });
 afterEach(() => vi.unstubAllGlobals());
+
+it('identifies every unresolved date without treating invalid rates as coverage', () => {
+  expect(missingRateDates(['2026-01-02', '2026-01-03', '2026-01-04', '2026-01-05'], {
+    '2026-01-02': { rate: .9, date: '2026-01-02', source: 'manual' },
+    '2026-01-03': { rate: 0, date: '2026-01-03', source: 'ECB' },
+    '2026-01-04': { rate: Infinity, date: '2026-01-04', source: 'ECB' },
+  })).toEqual(['2026-01-03', '2026-01-04', '2026-01-05']);
+});
+
+it('retains a partial provider response so successful dates can be saved and missing dates reviewed', async () => {
+  vi.stubGlobal('fetch', vi.fn().mockResolvedValue(new Response(JSON.stringify([row('2026-01-02', .9)]))));
+  const dates = ['2026-01-02', '2026-03-02'];
+  const rates = await fetchTaxRates(dates, new AbortController().signal);
+  expect(rates['2026-01-02']).toEqual({ date: '2026-01-02', rate: .9, source: 'ECB' });
+  expect(missingRateDates(dates, rates)).toEqual(['2026-03-02']);
+});
 
 it('uses earlier fixings for nonpublication dates, but never future or stale fixings', () => {
   expect(dailyRates([row('2026-01-02', .9), row('2026-01-05', .8)], ['2026-01-01', '2026-01-04', '2026-01-05', '2026-01-13']))

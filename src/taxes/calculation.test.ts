@@ -27,7 +27,7 @@ describe('US planning estimate', () => {
 describe('German private stock estimate', () => {
   it('applies remaining allowance after stock losses and includes solidarity', () => {
     expect(germanEstimate(5000, { ...defaultInputs(), stockLoss: '1000', allowanceUsed: '250' }))
-      .toEqual({ net: 4000, taxable: 3250, allowanceApplied: 750, remainingLoss: 0, capital: 812.5, solidarity: 44.69, church: 0, tax: 857.19 });
+      .toEqual({ net: 4000, stockNet: 4000, otherNet: 0, taxable: 3250, allowanceApplied: 750, remainingLoss: 0, remainingOtherLoss: 0, capital: 812.5, solidarity: 44.69, church: 0, tax: 857.19 });
   });
   it('handles joint allowance and retains stock losses without spending the allowance', () => {
     expect(germanEstimate(2500, { ...defaultInputs(), joint: true })).toMatchObject({ taxable: 500, tax: 131.88, allowanceApplied: 2000 });
@@ -45,5 +45,19 @@ describe('German private stock estimate', () => {
     expect(germanEstimate(1000, { ...defaultInputs(), germanyAdjustment: '500' })).toMatchObject({ taxable: 500 });
     for (const patch of [{ allowanceUsed: '1001' }, { allowanceUsed: '' }, { stockLoss: '-1' }, { germanyAdjustment: 'NaN' }])
       expect(germanEstimate(10000, { ...defaultInputs(), ...patch })).toBeNull();
+  });
+  it('keeps share losses from reducing fund/other gains, but lets general losses offset positive share gains', () => {
+    const inputs = { ...defaultInputs(), allowanceUsed: '1000' };
+    expect(germanEstimate(-1000, inputs, 1000)).toMatchObject({ taxable: 1000, tax: 263.75, remainingLoss: 1000, remainingOtherLoss: 0 });
+    expect(germanEstimate(1000, inputs, -1500)).toMatchObject({ taxable: 0, tax: 0, remainingLoss: 0, remainingOtherLoss: 500 });
+    expect(germanEstimate(-500, inputs, -300)).toMatchObject({ taxable: 0, remainingLoss: 500, remainingOtherLoss: 300 });
+    expect(germanEstimate(1000, defaultInputs(), 2000)).toMatchObject({ taxable: 2000, allowanceApplied: 1000, tax: 527.5 });
+  });
+  it('applies separate carryforwards and adjustments, and validates general investment inputs', () => {
+    const inputs = { ...defaultInputs(), allowanceUsed: '1000', stockLoss: '2000', otherLoss: '200', germanyOtherAdjustment: '100' };
+    expect(germanEstimate(1000, inputs, 500)).toMatchObject({ stockNet: -1000, otherNet: 400, remainingLoss: 1000, taxable: 400, tax: 105.5 });
+    expect(germanEstimate(300, { ...defaultInputs(), allowanceUsed: '1000', otherLoss: '200' }, 100)).toMatchObject({ taxable: 200, tax: 52.75 });
+    for (const patch of [{ otherLoss: '-1' }, { germanyOtherAdjustment: '' }]) expect(germanEstimate(100, { ...inputs, ...patch }, 200)).toBeNull();
+    expect(germanEstimate(100, inputs, Infinity)).toBeNull();
   });
 });

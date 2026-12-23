@@ -3,6 +3,7 @@ import type { AssetReference } from '../core/types';
 import type { Vault } from '../core/vault';
 import { CLASSIFICATION_VERSION, classifyInstruments, type InstrumentClassification } from './classification';
 import { saveTaxRecord } from './preferences';
+import { isInstrument } from './instrument';
 
 const DAY = 86400000;
 interface InstrumentModel { records: Record<string, InstrumentClassification>; loading: boolean; error: string }
@@ -23,7 +24,7 @@ export class TaxInstruments {
     const all = vault.get('taxes'), saved = object(all) ? all[this.key] : undefined;
     if (object(saved) && saved.version === CLASSIFICATION_VERSION && object(saved.records)) {
       for (const [symbol, record] of Object.entries(saved.records)) {
-        if (/^[A-Z][A-Z0-9.-]*$/.test(symbol) && object(record) && (record.treatment === null || record.treatment === 'stock' || record.treatment === 'exclude')
+        if (/^[A-Z][A-Z0-9.-]*$/.test(symbol) && object(record) && (record.treatment === null || isInstrument(record.treatment))
           && typeof record.name === 'string' && typeof record.reason === 'string' && typeof record.checkedAt === 'number'
           && Number.isFinite(record.checkedAt) && record.checkedAt >= 0 && record.checkedAt <= 8640000000000000) {
           this.model.records[symbol] = { treatment: record.treatment as InstrumentClassification['treatment'], name: record.name, reason: record.reason, checkedAt: record.checkedAt };
