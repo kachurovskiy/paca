@@ -3,6 +3,7 @@ import type { Candle } from '../charting/types';
 import type { ChartConfig, ChartPoint, Drawing, DrawingTool } from '../charting/workspace';
 import { translatePrice } from '../charting/bars-pattern';
 import { defaultDrawingColor } from '../charting/drawing-colors';
+import { defaultDrawingScale } from '../charting/drawing-scale';
 import { cursorTool, freehand, pathTool, pointsNeeded, positionTool, textTool } from '../charting/tools';
 import { dragPosition, positionLevels, positionPoints, type PositionHandle } from '../charting/position-drawing';
 import { measurement } from '../charting/measurement';
@@ -97,7 +98,8 @@ export function attachDrawingInput({element, chart, main, layer, state, bars, ti
       const end=a.time===b.time?timeAtIndex(indexAtTime(a.time,ts,step)+18,ts,step):b.time;
       points=positionPoints(a,{...b,time:end},positionLevels(tool,points));
     }
-    return {id:'preview',symbol:state().config.symbol,tool,points,color:defaultDrawingColor(tool)};
+    const {symbol,scale}=state().config;
+    return {id:'preview',symbol,tool,points,color:defaultDrawingColor(tool),scale:defaultDrawingScale(tool,scale)};
   };
   const show=(drawing:Drawing)=>{
     layer.preview(drawing);

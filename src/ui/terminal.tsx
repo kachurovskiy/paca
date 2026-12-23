@@ -22,6 +22,7 @@ import { chartPrice, money, number, useFeature } from './hooks';
 import { Pnl, EmptyRow } from './controls';
 import { DrawingRail, initialControls, toolIcon } from './drawing-rail';
 import { DrawingSession } from './drawing-session';
+import { DrawingScale } from './drawing-scale';
 import { Icon } from './icons';
 import { Watchlist } from './watchlist';
 
@@ -162,6 +163,7 @@ export function TerminalView({session,vault,symbols,changeWatchlist}:{session:Se
               <Icon name={toolIcon(d.tool)}/>
               <span title={d.text||d.tool}>{d.text||d.tool}<small>{chartPrice(d.symbol,d.points[0]?.price)}{d.hidden&&' · Hidden'}</small>
                 <DrawingSession drawing={d} change={session=>update(active.id,{drawings:active.drawings.map(v=>v===d?{...d,session}:v)})}/>
+                <DrawingScale drawing={d} change={scale=>update(active.id,{drawings:active.drawings.map(v=>v===d?{...d,scale}:v)})}/>
               </span>
               <button class="icon-button" aria-label={visibility} title={visibility}
                 onClick={()=>update(active.id,{drawings:active.drawings.map(v=>v===d?{...d,hidden:!d.hidden}:v)})}>

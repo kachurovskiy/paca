@@ -1,6 +1,7 @@
 import { PriceScaleMode, type IChartApi, type ISeriesApi, type SeriesType } from 'lightweight-charts';
 import { chartPrecision } from '../core/chart-symbol';
 import { defaultDrawingColor } from '../charting/drawing-colors';
+import { defaultDrawingScale } from '../charting/drawing-scale';
 import { INTERVALS, type ChartConfig, type ChartPoint, type Drawing } from '../charting/workspace';
 import type { MenuItem, MenuSpec } from './popup-menu';
 
@@ -78,7 +79,7 @@ export function chartMenu(host: HTMLElement, clientX: number, clientY: number, o
     const point: ChartPoint = {time:typeof time === 'number' ? time : lastTime, price,
       interval:INTERVALS.find(t=>t.value===config.timeframe)!.seconds};
     const draw = (tool: Drawing['tool']) => change({drawings:[...config.drawings,
-      {id:crypto.randomUUID(),symbol:config.symbol,points:[point],color:defaultDrawingColor(tool),tool}]});
+      {id:crypto.randomUUID(),symbol:config.symbol,points:[point],color:defaultDrawingColor(tool),tool,scale:defaultDrawingScale(tool,config.scale)}]});
     priceItems.push(
       {label:'Copy price ' + value, icon:'copy', run:async() => {
         try { await navigator.clipboard.writeText(value); notice('Copied ' + value); }

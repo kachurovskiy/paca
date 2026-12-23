@@ -91,7 +91,8 @@ export const CHART_TYPES = ['Candles', 'Hollow candles', 'Heikin Ashi', 'Bars', 
 export type ChartType = typeof CHART_TYPES[number];
 export type { ChartPoint } from './types';
 export type DrawingSession = 'both' | 'extended' | 'regular';
-export interface Drawing { id: string; symbol: string; tool: DrawingTool; points: ChartPoint[]; color: string; text?: string; hidden?: boolean; session?: DrawingSession }
+export type DrawingScale = 'both' | 'linear' | 'log';
+export interface Drawing { id: string; symbol: string; tool: DrawingTool; points: ChartPoint[]; color: string; text?: string; hidden?: boolean; session?: DrawingSession; scale?: DrawingScale }
 export interface PriceAlert { id: string; symbol: string; price: number; direction: 'crossing' | 'up' | 'down'; triggeredAt?: string; createdAt: string }
 export interface ProjectionPreferences { showPast?: boolean; adjustVolatility?: boolean }
 export interface ChartConfig { id: string; impliedMoves?: ImpliedPeriod[]; projection?: HorizonSetting; projectionPreferences?: Record<string, ProjectionPreferences>; symbol: string; timeframe: Timeframe; type: ChartType; scale: 'normal' | 'log' | 'percent' | 'indexed'; inverted?: boolean; extended: boolean; indicators: IndicatorInstance[]; drawings: Drawing[]; compare: string }
@@ -139,7 +140,8 @@ export function readWorkspace(vault: Pick<Vault, 'get'>, symbols: string[]): Wor
       && (!positionTool(d.tool) || d.points.length===2 || (d.points[1].time===d.points[2].time && validPosition(d.tool,positionLevels(d.tool,d.points))))
       && (d.text === undefined || typeof d.text === 'string' && d.text.length <= 200))
       .map(d => ({...d, symbol:chartSymbol(d.symbol), ...(d.hidden === undefined || typeof d.hidden === 'boolean' ? {} : {hidden:false}),
-        ...(d.session === undefined || ['both','extended','regular'].includes(d.session) ? {} : {session:'both' as const})})) : [];
+        ...(d.session === undefined || ['both','extended','regular'].includes(d.session) ? {} : {session:'both' as const}),
+        ...(d.scale === undefined || ['both','linear','log'].includes(d.scale) ? {} : {scale:'both' as const})})) : [];
     return { ...chart, symbol: validChartSymbol(s.symbol) ? chartSymbol(s.symbol) : chart.symbol,
       timeframe: INTERVALS.some(t => t.value === s.timeframe) ? s.timeframe as Timeframe : chart.timeframe,
       projectionPreferences: projectionPreferences(s.projectionPreferences),

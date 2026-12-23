@@ -381,6 +381,15 @@ test('position editor sets a short target by ratio and saves one undoable edit',
   await page.keyboard.press('Control+Shift+z');
   await expect(visibility).toHaveValue('extended');
   await expect.poll(savedDrawing).toEqual({...before,session:'extended'});
+  const scaleVisibility=editor.getByLabel('Short position scale visibility');
+  await expect(scaleVisibility).toHaveValue('both');
+  await scaleVisibility.selectOption('linear');
+  await apply.click();
+  await expect.poll(savedDrawing).toEqual({...before,session:'extended',scale:'linear'});
+  await page.keyboard.press('Control+z');
+  await expect(scaleVisibility).toHaveValue('both');
+  await page.keyboard.press('Control+Shift+z');
+  await expect(scaleVisibility).toHaveValue('linear');
   await page.reload();await unlock(page);await broker.ready(page);
   await expect(page.locator('.chart-overlay')).toHaveCount(0);
   await expect(async()=>{
@@ -388,6 +397,7 @@ test('position editor sets a short target by ratio and saves one undoable edit',
     await expect(ratio).toHaveValue('2.5',{timeout:250});
   }).toPass({timeout:4000});
   await expect(visibility).toHaveValue('extended');
+  await expect(scaleVisibility).toHaveValue('linear');
   await page.setViewportSize({width:390,height:844});
   await expect(editor).toBeInViewport();
   await page.locator('.chart-pane').screenshot({path:info.outputPath('position-mobile.png')});
