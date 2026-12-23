@@ -11,6 +11,8 @@ import { EmptyRow, Segmented, TablePanel } from './controls';
 import { HistoryStatus } from './history-progress';
 import { download, number, useFeature } from './hooks';
 import './taxes.css';
+import { resolveInstrument } from '../taxes/classification';
+import { TaxInstrumentReview } from './tax-instruments';
 
 const formats = {
   us: new Intl.NumberFormat('en-US', { style: 'currency', currency: 'USD' }),
@@ -20,6 +22,7 @@ type NumericInput = Exclude<keyof TaxInputs, 'separate' | 'joint' | 'church'>;
 
 export function TaxesView({ session, vault }: { session: Session; vault: Vault }) {
   const model = useFeature(session.portfolio);
+  const classification = useFeature(session.taxInstruments);
   const key = taxSettingsKey(session.environment, session.accountId);
   const [settings, setSettings] = useState(() => readTaxSettings(vault, key, new Date().getFullYear()));
   const current = useRef(settings), saveVersion = useRef(0);
@@ -29,7 +32,7 @@ export function TaxesView({ session, vault }: { session: Session; vault: Vault }
   const pdfRequest = useRef<AbortController | null>(null);
   const [pdfLoading, setPdfLoading] = useState(false), [exportError, setExportError] = useState('');
   const [visible, setVisible] = useState(100);
-  const { approach, year, instruments } = settings, { inputs, rates } = yearSettings(settings);
+  const { approach, year, instruments: manualInstruments } = settings, { inputs, rates } = yearSettings(settings);
   const currency = approach === 'us' ? 'USD' : 'EUR';
   const money = (value: number | null | undefined) => value == null ? '—' : formats[approach].format(value);
   const update = (change: (previous: TaxSettings) => TaxSettings) => {
@@ -54,8 +57,14 @@ export function TaxesView({ session, vault }: { session: Session; vault: Vault }
     fxRequest.current?.abort(); fxRequest.current = null; setFxLoading(false); setFxError(''); setVisible(100);
   }, [year, approach]);
   const ledger = useMemo(() => taxLedger(model.activities), [model.activities]);
+  const symbols = useMemo(() => [...new Set(ledger.lots.filter(lot => lot.direction === 'long' && Number(taxDate(lot.closedAt, approach).slice(0, 4)) === year)
+    .map(lot => lot.symbol))].sort(), [ledger, approach, year]);
+  const symbolKey = symbols.join(',');
+  useEffect(() => { if (model.activitiesComplete) void session.taxInstruments.load(symbols); }, [session, model.activitiesComplete, symbolKey]);
+  const classifications = useMemo(() => Object.fromEntries(symbols.map(symbol => [symbol, resolveInstrument(manualInstruments[symbol], classification.records[symbol])])),
+    [symbols, manualInstruments, classification.records]);
+  const instruments = useMemo(() => Object.fromEntries(Object.entries(classifications).flatMap(([symbol, item]) => item.treatment ? [[symbol, item.treatment]] : [])) as Record<string, Instrument>, [classifications]);
   const rows = useMemo(() => taxRows(ledger, year, approach, instruments, rates), [ledger, year, approach, instruments, rates]);
-  const symbols = [...new Set(rows.filter(row => row.direction === 'long').map(row => row.symbol))].sort();
   const dates = [...new Set(rows.filter(row => row.status === 'Included' || row.status === 'Missing EUR rate')
     .flatMap(row => [row.acquired, row.disposed]))].sort();
   const included = rows.filter(row => row.status === 'Included');
@@ -71,7 +80,8 @@ export function TaxesView({ session, vault }: { session: Session; vault: Vault }
   const blockers: string[] = [];
   if (!model.activitiesComplete) blockers.push('Finish importing history to establish FIFO cost basis.');
   if (ledger.invalid) blockers.push(`${ledger.invalid} invalid or conflicting fills need review.`);
-  if (pending) blockers.push(`Classify ${pending} matched lots before calculating.`);
+  if (pending) blockers.push(classification.loading ? 'Checking instrument types against the broker catalog…'
+    : `${symbols.filter(symbol => !classifications[symbol].treatment).length} instruments need review (${pending} matched lots).`);
   if (missing) blockers.push(`Add EUR rates for ${missing} matched lots.`);
   if (model.activitiesComplete && !included.length && !pending && !missing) blockers.push('There are no included ordinary-stock sale lots for this year.');
   if (!estimate) blockers.push('Correct the calculation inputs. Rates must be 0–100%; losses and allowance used must be nonnegative and within the displayed limits.');
@@ -95,7 +105,7 @@ export function TaxesView({ session, vault }: { session: Session; vault: Vault }
     approach, year, currency, basisMethod: 'FIFO', completeHistory: model.activitiesComplete,
     historyCheckedAt: model.activitiesCheckedAt, historyStatus: model.historyProgress?.phase, historyError: model.historyProgress?.error,
     status: ready ? 'Planning estimate' : 'Incomplete estimate',
-    blockers, inputs, instruments, includedLots: included.length, excludedLots: excluded.length,
+    blockers, inputs, instruments, classifications, includedLots: included.length, excludedLots: excluded.length,
     estimate: ready ? estimate : null, grossGains: ready ? { shortTerm: shortGain, longTerm: longGain } : null,
     lots: rows, unsupportedFills: unsupported, salesWithoutPriorBuy: unmatchedSales, invalidFills: ledger.invalid,
     assumptions, sources: taxSources[approach],
@@ -171,15 +181,13 @@ export function TaxesView({ session, vault }: { session: Session; vault: Vault }
             <div><dt>Church tax</dt><dd>{money(germany.church)}</dd></div><div><dt>Remaining stock loss</dt><dd>{money(germany.remainingLoss)}</dd></div></dl>}
         </>}
       </section>
-      <section class="panel tax-instruments" aria-label="Instrument classification"><h2>Included instruments</h2><p>Confirm ordinary shares. Funds, ETFs, derivatives and short sales need separate tax treatment.</p>
-        {symbols.length ? <div class="tax-symbols">{symbols.map(symbol => <label key={symbol}><strong>{symbol}</strong><select aria-label={`${symbol} tax treatment`} value={instruments[symbol] ?? ''}
-          onChange={event => { const value = event.currentTarget.value; update(previous => {
-            const next = { ...previous.instruments }; if (value) next[symbol] = value as Instrument; else delete next[symbol];
-            return { ...previous, instruments: next };
-          }); }}><option value="">Needs classification</option><option value="stock">Ordinary stock · include</option><option value="exclude">Other instrument · exclude</option></select></label>)}</div>
-          : <p class="tax-help">Instruments appear here when imported buys and sells can be matched.</p>}
-        <p class="tax-help">FIFO assumes the imported opening inventory was zero. Confirm transfers and corporate actions against your statements.</p>
-      </section>
+      <TaxInstrumentReview key={`${session.id}:${year}`} symbols={symbols} classifications={classifications} manual={manualInstruments}
+        loading={classification.loading} error={classification.error} refresh={() => void session.taxInstruments.load(symbols, true)}
+        apply={(selected, treatment) => update(previous => {
+          const next = { ...previous.instruments };
+          for (const symbol of selected) { if (treatment) next[symbol] = treatment; else delete next[symbol]; }
+          return { ...previous, instruments: next };
+        })} />
     </div>
     {approach === 'germany' && <section class="panel tax-fx" aria-label="EUR exchange rates"><div class="tax-section-heading"><div><h2>EUR exchange rates</h2><p>EUR per 1 USD · Purchase costs and proceeds are converted on their own dates.</p></div>
       <button disabled={fxLoading || !dates.length} onClick={() => void loadRates()}>{fxLoading ? 'Loading rates…' : 'Load ECB rates'}</button></div>

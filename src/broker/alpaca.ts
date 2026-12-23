@@ -7,7 +7,7 @@ import { dailyChange, validSymbol } from '../core/stock';
 import { CHART_LOOKBACK, CHART_PAGE_BARS, orderedBars, validatedBarTime } from '../core/bar-history';
 import { isOvernightTime } from '../core/trading-session';
 import { executionRulesError } from '../core/orders';
-import type { Account, Bar, Credentials, MarketClock, Order, OrderRequest, Period, PortfolioHistory, Position, Quote, Timeframe, TradeActivitiesPage, TradeActivity } from '../core/types';
+import type { Account, AssetReference, Bar, Credentials, MarketClock, Order, OrderRequest, Period, PortfolioHistory, Position, Quote, Timeframe, TradeActivitiesPage, TradeActivity } from '../core/types';
 import { AlpacaRequestError, BrokerTransport } from './http';
 import type { TradeActivityQuery } from './capabilities';
 import type { ApiActivity } from '../core/api-activity';
@@ -175,6 +175,18 @@ export class AlpacaApi {
       tokens.add(data.next_page_token); query.set('page_token', data.next_page_token);
     }
     return [...snapshots.values()];
+  }
+
+  async getAssetCatalog(signal?: AbortSignal): Promise<AssetReference[]> {
+    // Omit status: historical trades also need inactive/delisted securities.
+    const data = await this.request('/v2/assets?asset_class=us_equity', { signal });
+    if (!Array.isArray(data)) throw new Error('Alpaca returned an invalid instrument catalog.');
+    return data.flatMap(value => {
+      const item = object(value), ticker = string(item.symbol);
+      if (!/^[A-Z][A-Z0-9.-]*$/.test(ticker)) return [];
+      return [{ symbol: ticker, name: string(item.name).slice(0, 1000), assetClass: string(item.class), status: string(item.status),
+        attributes: Array.isArray(item.attributes) ? item.attributes.filter((value): value is string => typeof value === 'string') : [] }];
+    });
   }
 
   async getAsset(ticker: string) {

@@ -46,9 +46,13 @@ type PreferenceVault = Pick<Vault, 'get' | 'set'>;
 const pendingSaves = new WeakMap<PreferenceVault, Promise<void>>();
 /** Merge after the preceding save completes so switching accounts cannot lose another scope. */
 export function saveTaxSettings(vault: PreferenceVault, key: string, settings: TaxSettings): Promise<void> {
+  return saveTaxRecord(vault, key, settings);
+}
+/** All tax preference records share one encrypted group and one merge queue. */
+export function saveTaxRecord(vault: PreferenceVault, key: string, value: unknown): Promise<void> {
   const task = (pendingSaves.get(vault) ?? Promise.resolve()).catch(() => {}).then(async () => {
     const previous = vault.get('taxes');
-    await vault.set('taxes', { ...(object(previous) ? previous : {}), [key]: settings });
+    await vault.set('taxes', { ...(object(previous) ? previous : {}), [key]: value });
   });
   pendingSaves.set(vault, task);
   return task;

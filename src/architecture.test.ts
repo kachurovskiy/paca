@@ -76,7 +76,7 @@ describe('checked production architecture', () => {
   });
   it('keeps numerical kernels free of ambient time, storage, DOM and network', () => {
     const kernels = files.filter(file => file === 'src/charting/indicators.ts' || file === 'src/portfolio/trades.ts'
-      || file === 'src/taxes/ledger.ts' || file === 'src/taxes/calculation.ts');
+      || file === 'src/taxes/ledger.ts' || file === 'src/taxes/calculation.ts' || file === 'src/taxes/classification.ts');
     const violations: string[] = [];
     for (const file of kernels) {
       const source = fs.readFileSync(file, 'utf8');

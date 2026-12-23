@@ -63,6 +63,19 @@ describe('downloadable tax PDFs read by an independent PDF engine', () => {
     expect(result.text).not.toContain('Calculation summary'); expect(result.text).toContain('Missing EUR rate.');
     expect(result.text).toContain('option-identifier'); expect(result.text).toContain('unmatched-identifier'); expect(result.text).toContain('3 / 99');
   });
+  it('paginates classification evidence with broker names, reasons, timestamps and manual overrides', async () => {
+    const report = sampleTaxReport();
+    report.classifications = Object.fromEntries(Array.from({ length: 65 }, (_, i) => [`EXM${i}`, {
+      treatment: i % 2 ? 'exclude' as const : 'stock' as const, name: `Example ${i} Corporation Common Stock`,
+      reason: i % 2 ? 'Manual override.' : 'Broker name explicitly identifies common or ordinary shares.',
+      source: i % 2 ? 'manual' as const : 'Alpaca asset catalog' as const, checkedAt: Date.parse('2026-09-17T14:30:00Z'),
+    }]));
+    const result = await readPdf(await taxReportPdf(report));
+    expect(result.text).toContain('Instrument classifications (continued)');
+    expect(result.text).toContain('EXM64'); expect(result.text).toContain('Example 64 Corporation Common Stock');
+    expect(result.text).toContain('Manual override.'); expect(result.text).toContain('Alpaca asset catalog');
+    expect(result.text).toContain('2026-09-17T14:30:00.000Z');
+  });
   it('wraps long identifiers and messages without losing characters or overflowing pages', async () => {
     const report = sampleTaxReport(); report.account.id = 'very-long-account-'.repeat(60);
     report.historyError = 'A message with (parentheses), <tags>, backslashes \\ and a character: 漢. '.repeat(60);

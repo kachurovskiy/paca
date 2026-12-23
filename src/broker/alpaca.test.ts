@@ -22,6 +22,22 @@ describe('AlpacaApi', () => {
   });
   afterEach(() => { vi.unstubAllGlobals(); vi.useRealTimers(); });
 
+  it('loads the bulk equity catalog including inactive securities and normalizes reference metadata', async () => {
+    fetchMock.mockResolvedValueOnce(response([
+      { symbol: 'EXM', name: 'Example Common Stock', class: 'us_equity', status: 'inactive', attributes: ['ptp_no_exception', 4] },
+      { symbol: 'ABC.A', name: 'Example Class A', class: 'us_equity', status: 'active' },
+      { symbol: '../invalid' }, null,
+    ])).mockResolvedValueOnce(response({ assets: [] }));
+    const api = new AlpacaApi(credentials), controller = new AbortController();
+    expect(await api.getAssetCatalog(controller.signal)).toEqual([
+      { symbol: 'EXM', name: 'Example Common Stock', assetClass: 'us_equity', status: 'inactive', attributes: ['ptp_no_exception'] },
+      { symbol: 'ABC.A', name: 'Example Class A', assetClass: 'us_equity', status: 'active', attributes: [] },
+    ]);
+    expect(fetchMock.mock.calls[0][0]).toBe('https://paper-api.alpaca.markets/v2/assets?asset_class=us_equity');
+    expect(fetchMock.mock.calls[0][1]?.signal).toBeInstanceOf(AbortSignal);
+    await expect(api.getAssetCatalog()).rejects.toThrow('invalid instrument catalog');
+  });
+
   it('loads paginated OPRA IV around spot and rejects malformed or adjusted contracts', async () => {
     const raw = {impliedVolatility:.2, latestQuote:{bp:1, ap:1.1, t:'2026-09-17T14:00:00Z'}};
     fetchMock.mockResolvedValueOnce(response({snapshots:{SPY260918C00100000:raw, SPY1260918C00100000:raw}, next_page_token:'next'}))

@@ -151,6 +151,13 @@ ${report.unsupportedFills.length} unsupported fills; ${report.salesWithoutPriorB
   paragraph(report.approach === 'us'
     ? 'Net each holding-period category, offset opposite-sign balances, then apply the selected scenario rates to positive balances. No tax benefit is subtracted for a net loss.'
     : 'Capital-income tax = taxable gain / (4 + church-tax rate as a decimal). Solidarity = 5.5% of that tax; church tax = the selected rate times that tax.', 9);
+  if (report.classifications && Object.keys(report.classifications).length) {
+    await table('Instrument classifications', ['Symbol / treatment', 'Broker name', 'Source / reason'], [100, 210, 205],
+      Object.entries(report.classifications).map(([symbol, item]) => [
+        `${symbol}\n${item.treatment ?? 'Needs review'}`, item.name || 'Unavailable',
+        `${item.source}\n${item.reason}${item.checkedAt ? `\nChecked: ${new Date(item.checkedAt).toISOString()}` : ''}`,
+      ]));
+  }
   nextPage();
   await table('Matched sale lots', ['Lot / symbol', 'Acquired / disposed', 'Quantity', `Cost ${report.currency}`, `Proceeds ${report.currency}`, `Gain ${report.currency}`, 'Status / term'],
     [55, 85, 45, 70, 70, 70, 120], report.lots.map((lot, i) => [

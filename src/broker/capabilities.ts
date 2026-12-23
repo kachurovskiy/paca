@@ -1,4 +1,6 @@
-import type { Account, Asset, MarketClock, Order, OrderRequest, Position, TradeActivitiesPage } from '../core/types';
+import type { Account, Asset, AssetReference, MarketClock, Order, OrderRequest, Position, TradeActivitiesPage } from '../core/types';
+
+export interface AssetReads { getAssetCatalog(signal?: AbortSignal): Promise<AssetReference[]> }
 
 export interface TradeActivityQuery {
   after?: string;

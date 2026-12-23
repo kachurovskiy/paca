@@ -41,6 +41,7 @@ export class BrokerFixture {
   orders: RawOrder[] = [];
   positions: Record<string, unknown>[] = [];
   activities: Record<string, unknown>[] = [];
+  assetCatalog: Record<string, unknown>[] = [];
   requests: URL[] = [];
   socketUrls: string[] = [];
   omitEmptyChannels = false;
@@ -115,6 +116,7 @@ export class BrokerFixture {
       if (path === '/v2/assets' && url.searchParams.get('asset_class') === 'crypto') {
         return json(['BTC/USD','ETH/USD','ETH/BTC','SHIB/USD','SOL/USD'].map(symbol=>({symbol,class:'crypto',status:'active'})));
       }
+      if (path === '/v2/assets' && query.get('asset_class') === 'us_equity') return json(this.assetCatalog);
       if (path.startsWith('/v2/assets/')) return json({ symbol: decodeURIComponent(path.split('/').at(-1)!), status: 'active', tradable: true, shortable: true, easy_to_borrow: true, attributes: ['overnight_tradable'] });
       if (path === '/v2/stocks/snapshots') return json(Object.fromEntries((query.get('symbols') ?? '').split(',').map(symbol => [symbol, { latestTrade: { p: this.tradePrice, t: this.quoteTimestamp ?? iso }, latestQuote: { bp: this.bid, ap: this.ask, bs: 10, as: 10, t: this.quoteTimestamp ?? iso }, prevDailyBar: { c: 110 }, dailyBar: { o: 100, h: 102, l: 99, c: 101.2, v: 3_900_000 } }])));
       if (/^\/v2\/stocks\/[^/]+\/bars$/.test(path)) {
