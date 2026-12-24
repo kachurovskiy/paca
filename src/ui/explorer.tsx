@@ -18,7 +18,8 @@ export function ExplorerView({session,symbols,changeWatchlist,openChart,view,cha
   const setPage=(page:number)=>updateView({page});
   const running=model.phase==='ranking'||model.phase==='analyzing';
   const scan=()=>{setError('');setPage(0);void session.explorer.scan(settings).catch(e=>setError(String(e instanceof Error?e.message:e)));};
-  useEffect(()=>{if(session.explorer.model.phase==='idle')scan();return()=>session.explorer.stop();},[session]);
+  // The session owns this work: opening a chart must not strand the remaining cards.
+  useEffect(()=>{if(session.explorer.model.phase==='idle')scan();},[session]);
   const matches=model.rows.filter(row=>row.analysis?.qualifies).length,failed=model.rows.filter(row=>row.state==='error').length;
   const rows=useMemo(()=>{
     const search=query.trim().toUpperCase();
@@ -32,7 +33,8 @@ export function ExplorerView({session,symbols,changeWatchlist,openChart,view,cha
   const hasResults=model.rows.length>0;
   const open=(row:ExplorerRow)=>openChart({symbol:row.symbol,timeframe:model.options.timeframe,line:row.analysis?.line,plan:row.analysis?.plan});
   const actions=(row:ExplorerRow)=>{const watched=symbols.includes(row.symbol);return <div class="explorer-actions"><button onClick={()=>open(row)} aria-label={`Open ${row.symbol} chart`}>Chart</button><button aria-label={`${watched?'Remove':'Add'} ${row.symbol} ${watched?'from':'to'} watchlist`} aria-pressed={watched} onClick={()=>changeWatchlist(watched?symbols.filter(s=>s!==row.symbol):[...symbols,row.symbol])}>{watched?'Watching':'+ Watch'}</button></div>;};
-  const status=(row:ExplorerRow)=>row.state==='pending'?<span class="neutral">{running?'Scanning…':'Not scanned'}</span>:row.state==='error'?<span title={row.error}>History unavailable</span>:<><strong class={row.analysis?.qualifies?'positive':''}>{row.analysis?.reason}</strong>{row.analysis?.line?.brokenAt&&<small>{row.analysis.barsAgo===0?'Latest completed candle':`${row.analysis.barsAgo} candles ago`} · {stamp(row.analysis.line.brokenAt*1000)}</small>}</>;
+  const pendingLabel=running?'Scanning…':model.phase==='stopped'?'Scan stopped':'Not scanned';
+  const status=(row:ExplorerRow)=>row.state==='pending'?<span class="neutral">{pendingLabel}</span>:row.state==='error'?<span title={row.error}>History unavailable</span>:<><strong class={row.analysis?.qualifies?'positive':''}>{row.analysis?.reason}</strong>{row.analysis?.line?.brokenAt&&<small>{row.analysis.barsAgo===0?'Latest completed candle':`${row.analysis.barsAgo} candles ago`} · {stamp(row.analysis.line.brokenAt*1000)}</small>}</>;
   const empty=running?'Loading the market scan…':hasResults?'No instruments match these filters.':model.phase==='done'?'No instruments have session volume and a price from $1 to $1,000.':'Refresh scan to explore instruments.';
   const goPage=(page:number)=>{setPage(page);gridStart.current?.scrollIntoView({block:'start'});};
   const pagination=(label:string)=><nav class="explorer-pagination" aria-label={label}><span>{rows.length?`${index*pageSize+1}–${Math.min((index+1)*pageSize,rows.length)} of ${rows.length}`:'0 instruments'}</span><button disabled={index===0} onClick={()=>goPage(index-1)}>Previous</button><span>Page {index+1} / {pages}</span><button disabled={index+1===pages} onClick={()=>goPage(index+1)}>Next</button></nav>;
@@ -44,7 +46,7 @@ export function ExplorerView({session,symbols,changeWatchlist,openChart,view,cha
       <label>Timeframe<select aria-label="Explorer timeframe" value={settings.timeframe} disabled={running} onChange={e=>setSettings({...settings,timeframe:e.currentTarget.value as ExplorerTimeframe})}><option value="1Hour">1H · hourly</option><option value="1Day">1D · daily</option></select></label>
       <label>Minimum reward/risk<input aria-label="Minimum reward to risk" type="number" min="1" max="10" step="0.1" required value={settings.minRewardRisk} disabled={running} onInput={e=>setSettings({...settings,minRewardRisk:Number(e.currentTarget.value)})}/></label>
       <label>Break within candles<input aria-label="Recent breakout candles" type="number" min="1" max="10" step="1" required value={settings.recentBars} disabled={running} onInput={e=>setSettings({...settings,recentBars:Number(e.currentTarget.value)})}/></label>
-      {running?<button type="button" onClick={()=>session.explorer.stop()}>Stop scan</button>:<button class="primary">{model.phase==='idle'?'Scan':'Refresh scan'}</button>}
+      {running?<button type="button" onClick={event=>{event.preventDefault();session.explorer.stop();}}>Stop scan</button>:<button class="primary">{model.phase==='idle'?'Scan':'Refresh scan'}</button>}
     </form>
     {(error||model.error)&&<p class="notice" role="alert">{error||model.error}</p>}
     <div class="explorer-progress" role="status" aria-live="polite">
@@ -70,7 +72,7 @@ export function ExplorerView({session,symbols,changeWatchlist,openChart,view,cha
         {visibleRows.map(row=>{const plan=row.analysis?.plan;return <article key={row.symbol} class={`explorer-card${row.analysis?.qualifies?' explorer-match':''}`} aria-label={`${row.symbol} USD volume rank ${row.rank}`}>
           <div class="explorer-card-heading"><div><span class="explorer-rank">#{row.rank}</span> <button class="explorer-symbol" onClick={()=>open(row)}>{row.symbol}</button><small class="explorer-name" title={row.name}>{row.name}</small></div>
             <div class="explorer-card-price"><strong title={row.snapshot.priceAt?stamp(row.snapshot.priceAt):undefined}>{explorerPrice(row.snapshot.price)}</strong><small title={`${explorerPrice(row.dollarVolume)} estimated USD volume`}>{compact.format(row.dollarVolume)} vol</small></div></div>
-          <ExplorerChart symbol={row.symbol} bars={row.bars} timeframe={model.options.timeframe} line={row.analysis?.line} placeholder={row.state==='pending'?(running?'Loading candles…':'Not scanned'):row.state==='error'?'History unavailable':'No completed candles'}/>
+          <ExplorerChart symbol={row.symbol} bars={row.bars} timeframe={model.options.timeframe} line={row.analysis?.line} placeholder={row.state==='pending'?(running?'Loading candles…':pendingLabel):row.state==='error'?'History unavailable':'No completed candles'}/>
           <div class="explorer-card-footer"><div class="explorer-card-status">{status(row)}{plan&&<div class="explorer-card-plan"><b>{plan.rewardRisk.toFixed(2)}:1 R/R</b><span>Entry {explorerPrice(plan.entry)} · Stop {explorerPrice(plan.stop)} · Target {explorerPrice(plan.target)}</span></div>}</div>{actions(row)}</div>
         </article>;})}
       </div>{!rows.length&&<p class="empty-state">{empty}</p>}</>:<div class="table-scroll explorer-table"><table><thead><tr><th>Rank</th><th>Instrument</th><th>USD volume</th><th>Last trade</th><th>Breakout</th><th>Reward/risk</th><th>Entry / stop / target</th><th/></tr></thead><tbody>

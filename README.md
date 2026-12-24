@@ -50,7 +50,7 @@ Returning to Explore keeps the existing scan. Refreshing reuses the instrument c
 
 Green highlights require two completed closes above a resistance trendline, a recent break, and price still near and above that line. The stop clears the five-candle low, 1.5 ATR and the broken line; the target is the nearest earlier confirmed swing high above entry. Setups without a target, with stale prices, or with a fresh spread above 1% are not highlighted. Levels use a fresh ask when available or an eligible last trade and show estimated reward/risk before fees and slippage. These are scan snapshots, not continuously updated trade signals.
 
-Search by symbol or name, sort by USD volume, reward/risk or breakout age, or select **Matches only**. **Chart** opens the instrument on the scanned timeframe with its resistance line, while **+ Watch** adds it to the watchlist. Opening charts preserves manual drawings and respects drawing sync. Scanning starts when first visiting Explore, stops when leaving it, and retains results until refreshed or disconnected.
+Search by symbol or name, sort by USD volume, reward/risk or breakout age, or select **Matches only**. **Chart** opens the instrument on the scanned timeframe with its resistance line, while **+ Watch** adds it to the watchlist. Opening charts preserves manual drawings and respects drawing sync. Scanning starts when first visiting Explore and continues in the background when opening a chart or switching tabs, so remaining cards finish loading. **Stop scan**, disconnecting or locking the app cancels outstanding work. Results remain until refreshed or disconnected; explicitly stopped cards say **Scan stopped** and can be loaded with **Refresh scan**.
 
 ### Index, forex and economic charts
 

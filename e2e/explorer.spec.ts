@@ -16,7 +16,8 @@ async function setup(page:Page,standalone=false,filterPrices=false){
   });
   await page.route('**/v2/stocks/snapshots?*',route=>{
     const query=new URL(route.request().url()).searchParams;
-    if(query.get('symbols')?.split(',').includes('V000'))rankingRequests++;
+    const symbols=query.get('symbols')!.split(',');
+    if(symbols.includes('V000')&&symbols.includes('V001'))rankingRequests++;
     return route.fulfill({json:Object.fromEntries(query.get('symbols')!.split(',').map(symbol=>{
       const snapshot=(symbol==='BRKX'?hourly:flat).snapshot,index=broker.assetCatalog.findIndex(a=>a.symbol===symbol);
       const price=filterPrices&&index<5?[.99,1000.01,null,1,1000][index]:snapshot.price;
@@ -133,16 +134,46 @@ for(const standalone of [false,true])test(`${standalone?'standalone':'developmen
   expect(broker.errors).toEqual([]);expect(broker.writes).toEqual([]);
 });
 
-test('leaving a running explorer stops it and a daily refresh uses the new controls',async({page})=>{
+for(const standalone of [false,true])test(`${standalone?'standalone':'development'} opening a chart keeps the remaining Explore scan running`,async({page})=>{
   test.setTimeout(60_000);
-  const {broker}=await setup(page);
+  const {broker,requests,rankings}=await setup(page,standalone);
+  let release!:()=>void;
+  const gate=new Promise<void>(resolve=>{release=resolve;});
+  await page.route('**/v2/stocks/bars?*',async route=>{await gate;await route.fallback();});
+  try{
+    await page.getByRole('link',{name:'explore',exact:true}).click();
+    const explorer=page.getByRole('region',{name:'Volume explorer'});
+    await expect(explorer.getByRole('status')).toContainText('Scanning breakouts');
+    await explorer.getByRole('button',{name:'Open V000 chart',exact:true}).click();
+    await expect(page.getByLabel('Chart ticker',{exact:true})).toHaveValue('V000');
+    release();
+    // Work advances while Explore is unmounted, without another ranking pass on return.
+    await expect.poll(requests).toBeGreaterThan(2);
+    await page.getByRole('link',{name:'explore',exact:true}).click();
+    await expect(explorer.getByRole('status')).toHaveText('110 ranked · 1 match',{timeout:30_000});
+    expect(rankings()).toBe(1);
+    await expect(explorer.locator('.explorer-card')).toHaveCount(24);
+    await expect(explorer.locator('.explorer-chart-placeholder')).toHaveCount(0);
+    await expect(explorer.getByText('Not scanned',{exact:true})).toHaveCount(0);
+    await explorer.getByRole('navigation',{name:'Explorer chart pages',exact:true}).getByRole('button',{name:'Next',exact:true}).click();
+    await expect(explorer.locator('.explorer-chart-placeholder')).toHaveCount(0);
+    expect(broker.errors).toEqual([]);expect(broker.writes).toEqual([]);
+  }finally{release();}
+});
+
+test('explicitly stopping preserves unfinished rows and a daily refresh uses the new controls',async({page})=>{
+  test.setTimeout(60_000);
+  const {broker,rankings}=await setup(page);
   await page.getByRole('link',{name:'explore',exact:true}).click();
   const explorer=page.getByRole('region',{name:'Volume explorer'});
   await expect(explorer.getByRole('status')).toContainText('Scanning breakouts');
+  await explorer.getByRole('button',{name:'Stop scan',exact:true}).click();
+  await expect(explorer.getByRole('status')).toContainText('Scan stopped');
   await page.getByRole('link',{name:'terminal',exact:true}).click();
   await page.getByRole('link',{name:'explore',exact:true}).click();
   await expect(explorer.getByRole('status')).toContainText('Scan stopped');
-  await expect(explorer.getByText('Not scanned',{exact:true}).first()).toBeVisible();
+  await expect(explorer.getByText('Scan stopped',{exact:true}).first()).toBeVisible();
+  expect(rankings()).toBe(1);
   await explorer.getByLabel('Explorer timeframe').selectOption('1Day');
   await explorer.getByLabel('Top instruments by USD volume').fill('100');
   await explorer.getByRole('button',{name:'Refresh scan',exact:true}).click();

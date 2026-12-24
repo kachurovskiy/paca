@@ -91,6 +91,16 @@ describe('volume scan lifecycle',()=>{
     expect(reads.bars).toHaveBeenCalledTimes(2);expect(explorer.model.phase).toBe('stopped');
     expect(explorer.model.rows.every(r=>!r.analysis)).toBe(true);
   });
+  it('cancels outstanding scan work on disconnect and ignores responses that arrive afterward',async()=>{
+    const {explorer,reads}=setup(110),releases:Array<()=>void>=[];
+    reads.bars.mockImplementation(()=>new Promise(resolve=>releases.push(()=>resolve({}))));
+    const pending=explorer.scan(DEFAULT_EXPLORER);
+    await vi.waitFor(()=>expect(releases).toHaveLength(2));
+    explorer.dispose();const stopped=explorer.model;
+    releases.forEach(release=>release());await pending;
+    expect(explorer.model).toBe(stopped);expect(reads.bars).toHaveBeenCalledTimes(2);
+    await explorer.scan(DEFAULT_EXPLORER);expect(explorer.model).toBe(stopped);
+  });
   it('validates controls before starting any request and exposes missing volume coverage',async()=>{
     const {explorer,reads,snapshots}=setup(110);
     await expect(explorer.scan({...DEFAULT_EXPLORER,count:150})).rejects.toThrow('100');expect(reads.assets).not.toHaveBeenCalled();
