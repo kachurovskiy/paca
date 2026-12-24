@@ -20,6 +20,8 @@ import { interestPaymentDate } from '../core/cash-interest';
 import { allocateTradeFees } from '../taxes/fees';
 import { cashTaxRows, cashIncome, cashFeeTotals } from '../taxes/cash-income';
 import { TaxCashReview } from './tax-cash';
+import { taxSupportMessage } from '../taxes/support-message';
+import { TaxSupportMessage } from './tax-support';
 
 const formats = {
   us: new Intl.NumberFormat('en-US', { style: 'currency', currency: 'USD' }),
@@ -201,6 +203,7 @@ export function TaxesView({ session, vault }: { session: Session; vault: Vault }
       aria-describedby={help ? `tax-${name}-help` : undefined} aria-invalid={!valid}
       onInput={event => changeInput(name, event.currentTarget.value)} />{help && <small id={`tax-${name}-help`}>{help}</small>}</label>;
   };
+  const supportMessage = taxSupportMessage(reportSnapshot());
   return <div class="feature-page taxes-page">
     <div class="page-heading"><div><span class="eyebrow">YOUR PORTFOLIO</span><h1>Taxes</h1><p>Best-effort estimates for trading gains, dividends and cash interest, with fees and withholding.</p></div>
       <div class="toolbar"><button disabled={!model.historyProgress} onClick={() => { clearPdf(); if (importing) session.portfolio.pauseHistory(); else { void session.portfolio.history(); void session.taxInterest.load(true); void session.taxCash.load(true); } }}>
@@ -242,6 +245,8 @@ export function TaxesView({ session, vault }: { session: Session; vault: Vault }
       <div class="table-scroll" tabIndex={0} role="region" aria-label="Sales without prior buys"><table><thead><tr><th>Symbol</th><th>Sale date</th><th>Unmatched quantity</th><th>Price · USD</th><th>Fill ID</th></tr></thead>
         <tbody>{unmatchedSales.map(({ fill, qty }) => <tr key={fill.id}><td>{fill.symbol}</td><td>{taxDate(fill.transactionTime, approach)}</td><td>{qty}</td><td>{fill.price}</td><td>{fill.id}</td></tr>)}</tbody></table></div>
     </details>}
+    {supportMessage && <TaxSupportMessage message={supportMessage} vault={vault}
+      filename={`paca-alpaca-support-${year}-${session.environment}.txt`} />}
     <div class="tax-grid">
       <section class="panel tax-settings" aria-label="Calculation inputs"><h2>Calculation inputs</h2>
         {approach === 'us' ? <><p>Choose your planning rates. The defaults are examples, not rates inferred from your income.</p><div class="tax-fields">
