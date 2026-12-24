@@ -26,3 +26,23 @@ export function sampleTaxReport(approach: TaxApproach = 'us', count = 1): TaxRep
     assumptions: taxAssumptions(approach), sources: taxSources[approach],
   };
 }
+
+/** Synthetic scale regression: partial fills, long broker IDs, and repeated evidence. */
+export function largeGermanTaxReport(): TaxReport {
+  const report = sampleTaxReport('germany', 1362);
+  const symbol = (i: number) => `EXM${String(i % 497).padStart(3, '0')}`;
+  const id = (i: number) => `00000000-0000-4000-8000-${String(i).padStart(12, '0')}`;
+  report.classifications = Object.fromEntries(Array.from({ length: 497 }, (_, i) => [symbol(i), {
+    treatment: i % 2 ? 'fund' as const : 'stock' as const, name: `Example Global Investments ${i} Corporation ${i % 2 ? 'ETF' : 'Common Stock'}`,
+    source: 'Alpaca asset catalog' as const, reason: i % 2 ? 'Fund or exchange-traded product included; no partial exemption assumed.'
+      : 'Broker name explicitly identifies common or ordinary shares.', checkedAt: report.historyCheckedAt!,
+  }]));
+  report.lots = report.lots.map((lot, i) => {
+    const date = new Date(Date.UTC(2026, 0, 1 + i % 63)).toISOString().slice(0, 10);
+    return { ...lot, symbol: symbol(i), entryId: id(i % 552), exitId: id(552 + i),
+      openedAt: '2024-01-03T15:00:00.123456789Z', closedAt: `${date}T15:00:00.123456789Z`, disposed: date, realized: date,
+      instrument: i % 497 % 2 ? 'fund' as const : 'stock' as const,
+      assumptions: i % 497 % 2 ? ['No fund partial exemption assumed.'] : [], exitFx: { date, rate: .8, source: 'ECB' as const } };
+  });
+  return report;
+}

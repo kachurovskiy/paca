@@ -92,6 +92,11 @@ for (const standalone of [false, true]) test(`${standalone ? 'standalone' : 'dev
   const germanPdf = await pdfReport(page, info.outputPath('taxes-germany.pdf'));
   expect(germanPdf).toContain('EUR 164.05'); expect(germanPdf).toContain('0.9 EUR/USD; ECB;');
   expect(germanPdf).toContain('Capital-income tax'); expect(germanPdf).toContain('Church tax');
+  const germanCover = germanPdf.split('\n')[0];
+  expect(germanCover).toContain('Steuerübersicht 2026'); expect(germanCover).toContain('586,00 Euro');
+  expect(germanCover).toContain('Höhe des in Anspruch genommenen Sparer-Pauschbetrages');
+  expect(germanCover).toContain('Kirchensteuer zur Kapitalertragsteuer'); expect(germanCover).toContain('164,05 Euro');
+  expect(germanCover).toContain('Keine amtliche Steuerbescheinigung');
   await page.getByLabel('Transaction date', { exact: true }).selectOption('2024-01-03');
   await page.getByLabel('EUR per USD', { exact: true }).fill('.8');
   await page.getByRole('button', { name: 'Set manual rate', exact: true }).click();
@@ -181,6 +186,50 @@ test('PDF export includes every lot beyond the visible table and works without n
   const text = await pdfReport(page, info.outputPath('taxes-all-lots.pdf'));
   expect(text).toContain('125 matched lots: 125 included'); expect(text).toContain('USD 300.00');
   expect(text).toContain('record-0248'); expect(text).toContain('record-0249');
+  expect(broker.errors).toEqual([]); expect(broker.writes).toEqual([]);
+});
+
+test('large German reports offer complete downloadable parts of at most 200 pages', async ({ page }, info) => {
+  test.setTimeout(90000);
+  const broker = new BrokerFixture();
+  broker.activities = Array.from({ length: 5000 }, (_, i) => ({
+    ...fill(`record-${String(i).padStart(5, '0')}`, i % 2 ? 'sell' : 'buy', 1, i % 2 ? 110 : 100, '2026-03-02'),
+    transaction_time: new Date(Date.UTC(2026, 2, 2, 12, 0, i)).toISOString(),
+  }));
+  broker.assetCatalog = [{ symbol: 'AAPL', name: 'Example Common Stock', class: 'us_equity' }];
+  await broker.install(page, true);
+  await page.route('https://api.frankfurter.dev/**', route => route.fulfill({ json: [{ date: '2026-03-02', rate: .9, base: 'USD', quote: 'EUR' }] }));
+  await broker.connected(page); await page.getByRole('link', { name: 'taxes', exact: true }).click();
+  await expect(page.locator('.history-sync')).toContainText('5,000 fills saved', { timeout: 30000 });
+  await page.getByRole('button', { name: 'Germany', exact: true }).click();
+  await expect(page.locator('.tax-summary')).toContainText('2500 included · 0 excluded · 0 pending');
+  await page.context().setOffline(true);
+  await page.getByRole('button', { name: 'Download PDF', exact: true }).click();
+  const parts = page.getByRole('region', { name: 'PDF report parts', exact: true });
+  await expect(parts).toBeVisible({ timeout: 30000 });
+  const buttons = parts.getByRole('button'), count = await buttons.count(); expect(count).toBeGreaterThan(1);
+  let text = '', pages = 0;
+  for (let i = 0; i < count; i++) {
+    const pending = page.waitForEvent('download'); await buttons.nth(i).click(); const download = await pending;
+    expect(download.suggestedFilename()).toContain(`-part-${String(i + 1).padStart(2, '0')}-of-${String(count).padStart(2, '0')}.pdf`);
+    await download.saveAs(info.outputPath(download.suggestedFilename()));
+    const task = getDocument({ data: new Uint8Array(await readFile((await download.path())!)), useSystemFonts: true });
+    try {
+      const doc = await task.promise; expect(doc.numPages).toBeLessThanOrEqual(200); pages += doc.numPages;
+      for (let p = 1; p <= doc.numPages; p++) {
+        const content = await (await doc.getPage(p)).getTextContent();
+        text += content.items.map(item => 'str' in item ? item.str : '').join(' ') + '\n';
+      }
+    } finally { await task.destroy(); }
+  }
+  expect(pages).toBeGreaterThan(200); expect(text).toContain('Steuerübersicht 2026');
+  expect(text).toContain('2500. AAPL'); expect(text).toContain('record-00000'); expect(text).toContain('record-04999');
+  await page.getByLabel('Stock-loss carryforward (EUR)', { exact: true }).fill('100');
+  await expect(parts).toHaveCount(0);
+  await page.getByRole('button', { name: 'Download PDF', exact: true }).click();
+  await expect(page.getByRole('button', { name: 'Creating PDF…', exact: true })).toBeVisible();
+  await page.getByRole('button', { name: 'United States', exact: true }).click(); await expect(parts).toHaveCount(0);
+  await expect(page.getByRole('button', { name: 'Download PDF', exact: true })).toBeEnabled();
   expect(broker.errors).toEqual([]); expect(broker.writes).toEqual([]);
 });
 

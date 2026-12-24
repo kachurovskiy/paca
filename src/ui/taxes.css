@@ -5,4 +5,5 @@
 @media(max-width:600px){.tax-instrument-row{grid-template-columns:1fr}.tax-instrument-filters>label{min-width:0;flex-basis:100%}}
 .tax-rate-filter{max-width:230px;margin:12px 0}.tax-fx-status{color:var(--muted);font-variant-numeric:tabular-nums}.tax-fx td button+button{margin-left:8px}.tax-unmatched{min-width:0}.tax-unmatched summary{font-weight:600}.tax-unmatched p{line-height:1.55}.tax-unmatched td:last-child{white-space:normal;overflow-wrap:anywhere;max-width:240px}.tax-lots .table-heading{flex-wrap:wrap;gap:12px}.tax-lots .table-heading>label{min-width:180px}
 .tax-coverage{margin-bottom:20px}.tax-bulk select{width:100%;max-width:100%;min-width:0}.tax-lots .cell-detail{max-width:220px;white-space:normal}
+.tax-pdf-parts{margin-bottom:20px}.tax-pdf-parts .toolbar{flex-wrap:wrap}
 @media(max-width:600px){.tax-fx-form>label{flex-basis:100%;max-width:none}}

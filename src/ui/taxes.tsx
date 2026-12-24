@@ -6,7 +6,7 @@ import { fetchTaxRates, missingRateDates } from '../taxes/fx';
 import { taxDate, taxLedger, taxRows, type FxRates, type Instrument } from '../taxes/ledger';
 import { readTaxSettings, saveTaxSettings, TAX_YEARS, taxSettingsKey, yearSettings, type TaxSettings } from '../taxes/preferences';
 import { reportFilename, taxAssumptions, taxSources, type TaxReport } from '../taxes/report';
-import { taxReportPdf } from '../taxes/pdf';
+import { taxReportPdfFiles, type TaxPdfFile } from '../taxes/pdf-files';
 import { EmptyRow, Segmented, TablePanel } from './controls';
 import { HistoryStatus } from './history-progress';
 import { download, number, useFeature } from './hooks';
@@ -33,13 +33,18 @@ export function TaxesView({ session, vault }: { session: Session; vault: Vault }
   const fxAttempted = useRef(new Set<string>());
   const pdfRequest = useRef<AbortController | null>(null);
   const [pdfLoading, setPdfLoading] = useState(false), [exportError, setExportError] = useState('');
+  const [pdfFiles, setPdfFiles] = useState<TaxPdfFile[]>([]);
   const [visible, setVisible] = useState(100);
   const [lotFilter, setLotFilter] = useState('all');
   const { approach, year, instruments: manualInstruments } = settings, { inputs, rates } = yearSettings(settings);
   const currency = approach === 'us' ? 'USD' : 'EUR';
   const money = (value: number | null | undefined) => value == null ? '—' : formats[approach].format(value);
+  const clearPdf = () => {
+    pdfRequest.current?.abort(); pdfRequest.current = null; setPdfLoading(false); setPdfFiles([]);
+  };
   const update = (change: (previous: TaxSettings) => TaxSettings) => {
     const next = change(current.current), version = ++saveVersion.current;
+    clearPdf();
     current.current = next; setSettings(next); setSaving(true); setSaveError('');
     void saveTaxSettings(vault, key, next).then(() => { if (saveVersion.current === version) setSaving(false); })
       .catch(() => { if (saveVersion.current === version) { setSaving(false); setSaveError('Changes are active but could not be saved. Check browser storage and retry.'); } });
@@ -58,6 +63,7 @@ export function TaxesView({ session, vault }: { session: Session; vault: Vault }
   }, [session]);
   useEffect(() => {
     fxRequest.current?.abort(); fxRequest.current = null; fxAttempted.current.clear();
+    clearPdf();
     setFxLoading(false); setFxError(''); setVisible(100); setLotFilter('all');
   }, [year, approach]);
   const ledger = useMemo(() => taxLedger(model.activities), [model.activities]);
@@ -69,6 +75,7 @@ export function TaxesView({ session, vault }: { session: Session; vault: Vault }
     [symbols, manualInstruments, classification.records]);
   const instruments = useMemo(() => Object.fromEntries(Object.entries(classifications).flatMap(([symbol, item]) => item.treatment ? [[symbol, item.treatment]] : [])) as Record<string, Instrument>, [classifications]);
   const rows = useMemo(() => taxRows(ledger, year, approach, instruments, rates), [ledger, year, approach, instruments, rates]);
+  useEffect(() => { clearPdf(); }, [model.activities, classification.records, model.activitiesComplete, model.activitiesCheckedAt, model.historyProgress]);
   const dates = [...new Set(rows.filter(row => row.status === 'Included' || row.status === 'Missing EUR rate')
     .flatMap(row => [row.acquired, row.disposed]))].sort();
   const missingDates = missingRateDates(dates, rates), missingDateKey = missingDates.join(',');
@@ -143,11 +150,12 @@ export function TaxesView({ session, vault }: { session: Session; vault: Vault }
       catch { setExportError('The report could not be downloaded. Unlock the workspace and retry.'); }
       return;
     }
-    const controller = new AbortController(); pdfRequest.current = controller; setPdfLoading(true);
+    const controller = new AbortController(); pdfRequest.current = controller; setPdfLoading(true); setPdfFiles([]);
     try {
-      const bytes = await taxReportPdf(snapshot, controller.signal);
+      const files = await taxReportPdfFiles(snapshot, controller.signal);
       controller.signal.throwIfAborted(); vault.assertUnlocked();
-      download(reportFilename(snapshot, 'pdf'), new Blob([new Uint8Array(bytes).buffer], { type: 'application/pdf' }));
+      if (files.length === 1) download(files[0].name, new Blob([new Uint8Array(files[0].bytes).buffer], { type: 'application/pdf' }));
+      else setPdfFiles(files);
     } catch { if (!controller.signal.aborted) setExportError('The PDF could not be created. Retry or download the JSON calculation report.'); }
     finally { if (!controller.signal.aborted) { pdfRequest.current = null; setPdfLoading(false); } }
   };
@@ -164,6 +172,13 @@ export function TaxesView({ session, vault }: { session: Session; vault: Vault }
         <button onClick={() => void exportReport('json')} disabled={!model.activities.length && !model.activitiesComplete}>Download JSON</button>
         <button onClick={() => void exportReport('pdf')} disabled={pdfLoading || (!model.activities.length && !model.activitiesComplete)}>{pdfLoading ? 'Creating PDF…' : 'Download PDF'}</button></div></div>
     {exportError && <p class="notice" role="alert">{exportError}</p>}
+    {pdfFiles.length > 1 && <section class="panel tax-pdf-parts" aria-label="PDF report parts"><h2>PDF report ready</h2>
+      <p>The complete report is divided into {pdfFiles.length} parts of at most 200 pages. Download every part; the page numbers continue across files.</p>
+      <div class="toolbar">{pdfFiles.map((file, index) => <button key={file.name} title={file.name} onClick={() => {
+        try { vault.assertUnlocked(); download(file.name, new Blob([new Uint8Array(file.bytes).buffer], { type: 'application/pdf' })); }
+        catch { setExportError('The PDF could not be downloaded. Unlock the workspace and retry.'); }
+      }}>Download PDF part {index + 1} of {pdfFiles.length} ({file.pages} pages)</button>)}</div>
+    </section>}
     <div class="tax-selection"><Segmented label="Tax approach" value={approach} options={[{ value: 'us', label: 'United States' }, { value: 'germany', label: 'Germany' }]}
       onChange={value => update(previous => ({ ...previous, approach: value }))} />
       <label>Tax year<select aria-label="Tax year" value={year} onChange={event => update(previous => ({ ...previous, year: Number(event.currentTarget.value) }))}>

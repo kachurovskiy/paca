@@ -183,6 +183,10 @@ Missing exchange-rate dates appear first in the rate editor and in incomplete PD
 
 **Download PDF** creates a searchable, paginated report locally, including every matched lot beyond the visible table's limit, calculation inputs, instrument classifications and their reasons, source fill IDs, per-date exchange rates, exclusions, assumptions and sources. It works offline after the history and any required rates have loaded. **Download JSON** provides the same calculation data in a machine-readable format. Both formats identify the account/environment and import completeness; incomplete reports contain no tax estimate. Reports are planning aids, not filing forms or the account's total tax liability. Exported files contain unencrypted financial data.
 
+German PDFs open with a bank-certificate-style table: capital income after loss netting and fund exemptions but before the allowance, the allowance applied in this estimate, capital-income tax, solidarity surcharge and church tax. The cover uses German labels and euro formatting; the existing calculation details follow on subsequent pages. These are modeled amounts, not certified tax deductions or direct Anlage KAP field mappings. Incomplete covers mark amounts as unavailable.
+
+German detail tables use landscape pages with compact, readable rows. Each matched lot links to complete fill IDs/timestamps and exchange rates; shared classifications and assumptions are listed once. Every lot, amount and source remains in the report. If the compact report exceeds 200 pages, the download panel provides numbered PDF parts with at most 200 pages each and continuous report page numbers. Download all parts for the complete calculation.
+
 ## Password protection
 
 Create a password of at least 12 characters. A successful password entry unlocks this browser profile for 14 hours, including reloads, new tabs, and reopening the browser. Reopening never extends that deadline. The app locks when the window expires and requires the password again. Disconnect keeps the page disconnected until reconnect/reload; Forget saved keys removes saved credentials.

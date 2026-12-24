@@ -1,7 +1,8 @@
 import { describe, expect, it } from 'vitest';
 import { getDocument } from 'pdfjs-dist/legacy/build/pdf.mjs';
 import { taxReportPdf } from './pdf';
-import { sampleTaxReport } from './report-test-fixtures';
+import { largeGermanTaxReport, sampleTaxReport } from './report-test-fixtures';
+import { germanEstimate } from './calculation';
 
 async function readPdf(bytes: Uint8Array) {
   const task = getDocument({ data: bytes, useSystemFonts: true }), document = await task.promise;
@@ -50,6 +51,46 @@ describe('downloadable tax PDFs read by an independent PDF engine', () => {
     expect(result.pages.filter(page => page.includes('Matched sale lots (continued)')).length).toBeGreaterThan(0);
     expect(result.pages.filter(page => page.includes('Matching and conversion details (continued)')).length).toBeGreaterThan(0);
   });
+  it('fits 1,362 German lots, 1,914 source fills and 497 instruments below 200 pages without dropping evidence', async () => {
+    const report = largeGermanTaxReport(), result = await readPdf(await taxReportPdf(report));
+    expect(result.pages.length).toBeLessThanOrEqual(200);
+    expect(result.pages[0]).toContain('Steuerübersicht 2026');
+    expect(result.text).toContain('Matching fills (continued)'); expect(result.text).toContain('Exchange rates');
+    for (const [i, lot] of report.lots.entries()) {
+      expect(result.text).toContain(`${i + 1}. ${lot.symbol}`);
+      expect(result.text).toContain(lot.entryId); expect(result.text).toContain(lot.exitId);
+    }
+    for (const item of Object.values(report.classifications!)) expect(result.text).toContain(item.name);
+    expect(result.text.match(/No fund partial exemption assumed\./g)).toHaveLength(1);
+    expect(result.text).toContain('2024-01-03T15:00:00.123456789Z');
+    console.info(`German PDF scale regression: ${result.pages.length} pages for 1,362 lots / 1,914 fills / 497 instruments.`);
+  }, 30000);
+  it('places the German certificate-style table on page one with localized amounts before and after the allowance', async () => {
+    const report = sampleTaxReport('germany', 100);
+    report.inputs = { ...report.inputs, allowanceUsed: '250', stockLoss: '500', otherLoss: '100', germanyOtherAdjustment: '50' };
+    report.estimate = germanEstimate(11000, report.inputs);
+    const result = await readPdf(await taxReportPdf(report)), cover = result.pages[0];
+    expect(cover).toContain('Steuerübersicht 2026'); expect(cover).toContain('BEST EFFORT');
+    expect(cover).toContain('PAPER-KONTO: simulierte Trades');
+    expect(cover).toContain('Höhe der Kapitalerträge'); expect(cover).toContain('10.450,00 Euro');
+    expect(cover).toContain('Höhe des in Anspruch genommenen Sparer-Pauschbetrages'); expect(cover).toContain('750,00 Euro');
+    expect(cover).toContain('Kapitalertragsteuer'); expect(cover).toContain('2.425,00 Euro');
+    expect(cover).toContain('Solidaritätszuschlag'); expect(cover).toContain('133,38 Euro');
+    expect(cover).toContain('Kirchensteuer zur Kapitalertragsteuer'); expect(cover).toContain('0,00 Euro');
+    expect(cover).toContain('Geschätzte Steuerbelastung insgesamt: 2.558,38 Euro');
+    expect(cover).toContain('Keine amtliche Steuerbescheinigung'); expect(cover).toContain('kein Nachweis einbehaltener oder gezahlter Steuern');
+    expect(cover).not.toContain('Zeile 7'); expect(cover).not.toContain('Calculation summary');
+    expect(result.text).toContain('EUR 2,558.38'); expect(result.text).toContain('entry-0100');
+  });
+  it('keeps negative German income in the loss details and shows a zero-tax live cover without a negative allowance', async () => {
+    const report = sampleTaxReport('germany'); report.account.environment = 'live';
+    report.inputs.allowanceUsed = '0'; report.estimate = germanEstimate(-500, report.inputs, -100);
+    report.grossGains = { shortTerm: -600, longTerm: 0 };
+    const result = await readPdf(await taxReportPdf(report)), cover = result.pages[0];
+    expect(cover).toContain('Höhe der Kapitalerträge'); expect(cover).toContain('Höhe des in Anspruch genommenen Sparer-Pauschbetrages');
+    expect(cover.match(/0,00 Euro/g)).toHaveLength(6); expect(cover).not.toContain('PAPER-KONTO');
+    expect(result.text).toContain('Remaining stock loss EUR 500.00'); expect(result.text).toContain('Remaining general loss EUR 100.00');
+  });
   it('labels incomplete reports without a fabricated zero estimate and retains exclusions', async () => {
     const report = sampleTaxReport('germany');
     report.estimate = null; report.grossGains = null; report.status = 'Incomplete estimate'; report.completeHistory = false;
@@ -60,6 +101,9 @@ describe('downloadable tax PDFs read by an independent PDF engine', () => {
     const fill = { id: 'unmatched-identifier', orderId: 'order', type: 'fill', symbol: 'MSFT', side: 'sell' as const, qty: 7, price: 99, transactionTime: '2026-03-02T15:00:00Z' };
     report.salesWithoutPriorBuy = [{ fill, qty: 3 }]; report.unsupportedFills = [{ ...fill, id: 'option-identifier', symbol: 'AAPL260320C00200000' }];
     const result = await readPdf(await taxReportPdf(report));
+    expect(result.pages[0]).toContain('Unvollständige Berechnung');
+    expect(result.pages[0].match(/Nicht verfügbar/g)).toHaveLength(6);
+    expect(result.pages[0]).not.toContain('0,00 Euro');
     expect(result.text).toContain('INCOMPLETE ESTIMATE'); expect(result.text).toContain('Tax estimate unavailable');
     expect(result.text).not.toContain('Calculation summary'); expect(result.text).toContain('Missing EUR rate.');
     expect(result.text).toContain('Missing EUR rates'); expect(result.text).toContain('2024-01-03, 2026-03-02');
@@ -78,12 +122,14 @@ describe('downloadable tax PDFs read by an independent PDF engine', () => {
     expect(result.text).toContain('Manual override.'); expect(result.text).toContain('Alpaca asset catalog');
     expect(result.text).toContain('2026-09-17T14:30:00.000Z');
   });
-  it('wraps long identifiers and messages without losing characters or overflowing pages', async () => {
-    const report = sampleTaxReport(); report.account.id = 'very-long-account-'.repeat(60);
+  it.each(['us', 'germany'] as const)('wraps long %s identifiers and messages without losing characters or overflowing pages', async approach => {
+    const report = sampleTaxReport(approach); report.account.id = 'very-long-account-'.repeat(60);
     report.historyError = 'A message with (parentheses), <tags>, backslashes \\ and a character: 漢. '.repeat(60);
     const result = await readPdf(await taxReportPdf(report));
     expect(result.text).toContain('[U+6F22]'); expect(result.text).toContain('(parentheses), <tags>, backslashes \\');
     expect(result.text).toContain('entry-0001');
+    if (approach === 'germany') expect(result.pages[0]).toContain('Kirchensteuer zur Kapitalertragsteuer');
+    else expect(result.pages[0]).not.toContain('Steuerübersicht');
   });
   it('cancels before rendering and during a large report', async () => {
     const controller = new AbortController(); controller.abort();

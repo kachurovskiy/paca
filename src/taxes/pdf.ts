@@ -2,8 +2,9 @@ import { PDFDocument, StandardFonts, rgb, type PDFFont, type PDFPage } from 'pdf
 import type { FxRate } from './ledger';
 import type { TaxReport } from './report';
 import { instrumentLabels } from './instrument';
+import { germanPdfEvidence } from './pdf-evidence';
 
-const width = 595.28, height = 841.89, margin = 40, bottom = 48, contentWidth = width - 2 * margin;
+const portraitWidth = 595.28, portraitHeight = 841.89, margin = 40, bottom = 48;
 const ink = rgb(.075, .09, .13), muted = rgb(.35, .39, .44), accent = rgb(.12, .29, .72);
 const pale = rgb(.95, .96, .98), line = rgb(.85, .87, .91);
 const decimal = (value: number | null) => value === null ? 'Unavailable' : value.toLocaleString('en-US', { minimumFractionDigits: 2, maximumFractionDigits: 2 });
@@ -32,10 +33,13 @@ export async function taxReportPdf(report: TaxReport, signal?: AbortSignal): Pro
   pdf.setTitle(`Paca tax calculation - ${title}`); pdf.setAuthor('paca'); pdf.setCreator('paca'); pdf.setLanguage('en-US');
   pdf.setSubject(`${report.status}; ${report.account.environment} account; best-effort trading estimate`);
   pdf.setCreationDate(new Date(report.generatedAt)); pdf.setModificationDate(new Date(report.generatedAt));
-  let page: PDFPage, y = 0;
+  let page!: PDFPage, y = 0; // Assigned by nextPage() before any drawing.
+  let landscape = false, width = portraitWidth, height = portraitHeight, contentWidth = width - 2 * margin;
   const draw = (text: string, x: number, top: number, size: number, font = regular, color = ink) =>
     page.drawText(text, { x, y: top - size, size, font, color });
-  const nextPage = () => {
+  const nextPage = (wide = landscape) => {
+    landscape = wide; width = wide ? portraitHeight : portraitWidth; height = wide ? portraitWidth : portraitHeight;
+    contentWidth = width - 2 * margin;
     signal?.throwIfAborted(); page = pdf.addPage([width, height]); y = height - 76;
     draw('paca / TAX CALCULATION', margin, height - 27, 9, bold, accent);
     const tag = `${title} / ${report.account.environment === 'paper' ? 'PAPER SIMULATION' : 'LIVE ACCOUNT'}`;
@@ -66,21 +70,21 @@ export async function taxReportPdf(report: TaxReport, signal?: AbortSignal): Pro
     y -= 6;
   };
   const heading = (text: string) => { ensure(65); y -= 10; paragraph(text, 13, bold, accent); };
-  const table = async (label: string, headers: string[], proportions: number[], rows: Iterable<string[]>, keepTogether = false) => {
+  const table = async (label: string, headers: string[], proportions: number[], rows: Iterable<string[]>, keepTogether = false, compact = false) => {
     const widths = proportions.map(value => contentWidth * value / proportions.reduce((sum, item) => sum + item, 0));
-    const size = 8, leading = 11;
+    const size = 8, leading = compact ? 10 : 11, padding = compact ? 6 : 12;
     const header = () => {
       const cells = headers.map((value, i) => wrap(value, widths[i] - 12, size, bold));
-      const space = Math.max(...cells.map(cell => cell.length)) * leading + 12;
+      const space = Math.max(...cells.map(cell => cell.length)) * leading + padding;
       ensure(space + 24);
       page.drawRectangle({ x: margin, y: y - space, width: contentWidth, height: space, color: pale });
       let x = margin;
-      cells.forEach((cell, i) => { cell.forEach((value, n) => draw(value, x + 6, y - 6 - n * leading, size, bold, muted)); x += widths[i]; });
+      cells.forEach((cell, i) => { cell.forEach((value, n) => draw(value, x + 6, y - padding / 2 - n * leading, size, bold, muted)); x += widths[i]; });
       y -= space;
     };
     const records = keepTogether ? [...rows] : rows;
     if (keepTogether) {
-      const required = 100 + [...records].reduce((sum, row) => sum + 12
+      const required = 100 + [...records].reduce((sum, row) => sum + padding
         + Math.max(...row.map((value, i) => wrap(value, widths[i] - 12, size, regular).length)) * leading, 0);
       if (required < height - 160) ensure(required);
     }
@@ -90,16 +94,16 @@ export async function taxReportPdf(report: TaxReport, signal?: AbortSignal): Pro
     for (const row of records) {
       const cells = row.map((value, i) => wrap(value, widths[i] - 12, size, regular));
       const count = Math.max(...cells.map(cell => cell.length));
-      const space = count * leading + 12;
+      const space = count * leading + padding;
       if (space <= height - 160 && y - space < bottom) continueTable();
       let offset = 0;
       while (offset < count) {
-        const capacity = Math.floor((y - bottom - 12) / leading);
+        const capacity = Math.floor((y - bottom - padding) / leading);
         if (capacity < 1) { continueTable(); continue; }
-        const take = Math.min(capacity, count - offset), used = take * leading + 12;
+        const take = Math.min(capacity, count - offset), used = take * leading + padding;
         if (rowIndex % 2) page.drawRectangle({ x: margin, y: y - used, width: contentWidth, height: used, color: pale });
         let x = margin;
-        cells.forEach((cell, i) => { cell.slice(offset, offset + take).forEach((value, n) => draw(value, x + 6, y - 6 - n * leading, size)); x += widths[i]; });
+        cells.forEach((cell, i) => { cell.slice(offset, offset + take).forEach((value, n) => draw(value, x + 6, y - padding / 2 - n * leading, size)); x += widths[i]; });
         y -= used; page.drawLine({ start: { x: margin, y }, end: { x: width - margin, y }, thickness: .3, color: line });
         offset += take;
         if (offset < count) continueTable();
@@ -112,6 +116,46 @@ export async function taxReportPdf(report: TaxReport, signal?: AbortSignal): Pro
   };
   const money = (value: number | null) => `${report.currency} ${decimal(value)}`;
   nextPage();
+  if (report.approach === 'germany') {
+    const estimate = report.completeHistory && !report.blockers.length && report.estimate && 'capital' in report.estimate ? report.estimate : null;
+    const euro = (value: number | undefined) => value === undefined ? 'Nicht verfügbar'
+      : `${value.toLocaleString('de-DE', { minimumFractionDigits: 2, maximumFractionDigits: 2 })} Euro`;
+    paragraph(`Steuerübersicht ${report.year}`, 22, bold);
+    paragraph('BEST EFFORT · SCHÄTZUNG', 10, bold, accent);
+    paragraph('Jahresübersicht im Stil einer Steuerbescheinigung', 11, regular, muted);
+    if (report.account.environment === 'paper') paragraph('PAPER-KONTO: simulierte Trades ohne steuerliche Wirkung.', 10, bold);
+    paragraph(estimate ? 'Berechnete Beträge für die einbezogenen Trades dieses Depots.'
+      : 'Unvollständige Berechnung. Beträge sind noch nicht verfügbar; offene Punkte folgen in den Berechnungsdetails.', 10);
+    y -= 10;
+    // Keep the five familiar certificate rows on the cover, ahead of variable-length
+    // account IDs, import errors and the detailed audit trail. These are modeled
+    // amounts, not evidence of tax withheld or direct Anlage KAP field mappings.
+    const rows: [string, string, number | undefined][] = [
+      ['Höhe der Kapitalerträge', 'Einbezogene Trades nach Verlustverrechnung und Teilfreistellungen, vor Sparer-Pauschbetrag.', estimate ? Math.max(0, estimate.net) : undefined],
+      ['Höhe des in Anspruch genommenen Sparer-Pauschbetrages', 'In dieser Berechnung berücksichtigt; anderweitig genutzte Beträge sind bereits abgezogen.', estimate?.allowanceApplied],
+      ['Kapitalertragsteuer', 'Berechnete Steuer, kein bescheinigter Steuerabzug.', estimate?.capital],
+      ['Solidaritätszuschlag', 'Berechneter Zuschlag zur Kapitalertragsteuer.', estimate?.solidarity],
+      ['Kirchensteuer zur Kapitalertragsteuer', 'Berechnet mit dem gewählten Kirchensteuersatz.', estimate?.church],
+    ];
+    const amountWidth = 135, divider = width - margin - amountWidth;
+    for (const [label, note, value] of rows) {
+      const labels = wrap(label, contentWidth - amountWidth - 16, 10, regular);
+      const notes = wrap(note, contentWidth - amountWidth - 16, 8, regular);
+      const amounts = wrap(euro(value), amountWidth - 16, 10, regular);
+      const space = Math.max(labels.length * 14 + 4 + notes.length * 11, amounts.length * 14) + 18;
+      page.drawRectangle({ x: margin, y: y - space, width: contentWidth, height: space, borderColor: line, borderWidth: .6 });
+      page.drawLine({ start: { x: divider, y }, end: { x: divider, y: y - space }, thickness: .6, color: line });
+      labels.forEach((value, i) => draw(value, margin + 8, y - 9 - i * 14, 10));
+      notes.forEach((value, i) => draw(value, margin + 8, y - 13 - labels.length * 14 - i * 11, 8, regular, muted));
+      amounts.forEach((value, i) => draw(value, width - margin - 8 - textWidth(value, 10, regular), y - 9 - i * 14, 10));
+      y -= space;
+    }
+    y -= 18;
+    paragraph(`Geschätzte Steuerbelastung insgesamt: ${euro(estimate?.tax)}`, 12, bold);
+    paragraph('Keine amtliche Steuerbescheinigung. Die Steuerbeträge sind Schätzungen und kein Nachweis einbehaltener oder gezahlter Steuern.', 9, regular, muted);
+    paragraph('Zinsen, Dividenden und weitere nicht erfasste Erträge sind nicht enthalten. Berechnungsdetails, Verlustbestände und offene Positionen folgen auf den nächsten Seiten.', 9, regular, muted);
+    nextPage();
+  }
   paragraph('Annual trading estimate', 22, bold);
   paragraph('BEST EFFORT', 10, bold, accent);
   paragraph(title, 14, regular, muted);
@@ -162,27 +206,59 @@ ${report.unsupportedFills.length} unsupported fills; ${report.salesWithoutPriorB
   if (report.missingExchangeRateDates?.length) {
     heading('Missing EUR rates'); paragraph(report.missingExchangeRateDates.join(', '), 9);
   }
-  if (report.classifications && Object.keys(report.classifications).length) {
+  if (report.approach === 'us' && report.classifications && Object.keys(report.classifications).length) {
     await table('Instrument classifications', ['Symbol / treatment', 'Broker name', 'Source / reason'], [100, 210, 205],
       Object.entries(report.classifications).map(([symbol, item]) => [
         `${symbol}\n${instrumentLabels[item.treatment ?? 'other']}`, item.name || 'Unavailable',
         `${item.source}\n${item.reason}${item.checkedAt ? `\nChecked: ${new Date(item.checkedAt).toISOString()}` : ''}`,
       ]));
   }
-  nextPage();
-  await table('Matched sale lots', ['Lot / symbol', 'Acquired / disposed / realized', 'Quantity', `Cost ${report.currency}`, `Proceeds ${report.currency}`, `Gain ${report.currency}`, 'Status / term'],
-    [55, 85, 45, 70, 70, 70, 120], report.lots.map((lot, i) => [
-      `${i + 1}. ${lot.symbol}`, `${lot.acquired}\n${lot.disposed}\n${lot.realized}`, String(lot.qty), decimal(lot.cost), decimal(lot.proceeds), decimal(lot.gain),
-      `${lot.status}\n${lot.direction}${report.approach === 'us' ? ` / ${lot.term}-term` : ''}`,
-    ]));
-  if (report.lots.length) {
+  if (report.approach === 'germany') {
+    const evidence = germanPdfEvidence(report);
+    nextPage(true);
+    paragraph('Lot references', 13, bold, accent);
+    paragraph('Each lot references its entry and exit fills (F). Fill references give the full broker ID, execution timestamp, tax date and exchange-rate reference (R). L = long; S = short. Longs acquire at entry and dispose at exit; shorts dispose at entry and acquire at exit. The realized date is listed for every lot.', 9);
+    await table('Categories and status codes', ['Code', 'Meaning'], [1, 7], [
+      ...evidence.categories.map(({ ref, value }) => [ref, instrumentLabels[value]]),
+      ...evidence.statuses.map(({ ref, value }) => [ref, value]),
+    ], false, true);
+    if (evidence.notes.length) await table('Lot assumptions', ['Note', 'Assumption'], [1, 10],
+      evidence.notes.map(({ ref, value }) => [ref, value]), false, true);
     nextPage();
-    await table('Matching and conversion details', ['Lot / symbol', 'Fill IDs and execution timestamps (UTC offsets retained)', 'Original USD amounts', 'EUR conversion'],
-      [55, 195, 95, 170], report.lots.map((lot, i) => [
-        `${i + 1}. ${lot.symbol}`, `Entry: ${lot.entryId}\n${lot.openedAt}\nExit: ${lot.exitId}\n${lot.closedAt}`,
-        `Cost: ${decimal(lot.costUsd)}\nProceeds: ${decimal(lot.proceedsUsd)}`,
-        `${instrumentLabels[lot.instrument]}\n${report.approach === 'germany' ? `Acquisition ${lot.acquired}: ${fxText(lot.entryFx)}\nDisposal ${lot.disposed}: ${fxText(lot.exitFx)}\nGain after exemption: ${money(lot.taxableGain)}` : 'No FX conversion (USD)'}\n${lot.assumptions.join(' ')}`,
+    await table('Matched sale lots', ['Lot / symbol', 'Entry / exit', 'Realized', 'Quantity', 'Cost USD', 'Proceeds USD', 'Cost EUR', 'Proceeds EUR', 'Gain EUR', 'After exemption EUR', 'Category / L-S / status', 'Notes'],
+      [64, 64, 64, 48, 62, 62, 62, 62, 62, 62, 96, 44], evidence.lots.map(({ lot, number, entry, exit, category, status, notes }) => [
+        `${number}. ${lot.symbol}`, `${entry} / ${exit}`, lot.realized, String(lot.qty), decimal(lot.costUsd), decimal(lot.proceedsUsd),
+        decimal(lot.cost), decimal(lot.proceeds), decimal(lot.gain), decimal(lot.taxableGain), `${category} / ${lot.direction === 'short' ? 'S' : 'L'} / ${status}`, notes,
+      ]), false, true);
+    if (evidence.fills.length) {
+      nextPage();
+      await table('Matching fills', ['Ref', 'Broker fill ID', 'Execution timestamp (UTC offset retained)', 'Side', 'Tax date', 'FX ref'],
+        [40, 280, 240, 50, 90, 50], evidence.fills.map(({ ref, value }) => [ref, value.id, value.timestamp, value.side, value.date, value.rate]), false, true);
+      await table('Exchange rates', ['Ref', 'Transaction date', 'EUR per USD / source / fixing date'], [45, 100, 400],
+        evidence.rates.map(({ ref, value }) => [ref, value.date, fxText(value.rate ?? undefined)]), false, true);
+    }
+    if (evidence.classifications.length) {
+      await table('Instrument classifications', ['Symbol', 'Category', 'Broker name', 'Evidence'], [80, 60, 540, 70],
+        evidence.classifications.map(item => [item.symbol, item.category, item.name, item.evidence]), false, true);
+      await table('Classification evidence', ['Ref', 'Source', 'Checked at', 'Reason'], [40, 140, 180, 390],
+        evidence.decisions.map(({ ref, value }) => [ref, value.source, value.checkedAt ? new Date(value.checkedAt).toISOString() : 'Not checked', value.reason]), false, true);
+    }
+  } else {
+    nextPage();
+    await table('Matched sale lots', ['Lot / symbol', 'Acquired / disposed / realized', 'Quantity', `Cost ${report.currency}`, `Proceeds ${report.currency}`, `Gain ${report.currency}`, 'Status / term'],
+      [55, 85, 45, 70, 70, 70, 120], report.lots.map((lot, i) => [
+        `${i + 1}. ${lot.symbol}`, `${lot.acquired}\n${lot.disposed}\n${lot.realized}`, String(lot.qty), decimal(lot.cost), decimal(lot.proceeds), decimal(lot.gain),
+        `${lot.status}\n${lot.direction} / ${lot.term}-term`,
       ]));
+    if (report.lots.length) {
+      nextPage();
+      await table('Matching and conversion details', ['Lot / symbol', 'Fill IDs and execution timestamps (UTC offsets retained)', 'Original USD amounts', 'EUR conversion'],
+        [55, 195, 95, 170], report.lots.map((lot, i) => [
+          `${i + 1}. ${lot.symbol}`, `Entry: ${lot.entryId}\n${lot.openedAt}\nExit: ${lot.exitId}\n${lot.closedAt}`,
+          `Cost: ${decimal(lot.costUsd)}\nProceeds: ${decimal(lot.proceedsUsd)}`,
+          `${instrumentLabels[lot.instrument]}\nNo FX conversion (USD)\n${lot.assumptions.join(' ')}`,
+        ]));
+    }
   }
   if (report.unsupportedFills.length) await table('Unsupported fills (excluded)', ['Symbol / side', 'Execution timestamp', 'Quantity / price (USD)', 'Fill ID'], [120, 145, 95, 155],
     report.unsupportedFills.map(fill => [fill.symbol + ' / ' + fill.side, fill.transactionTime, `${fill.qty} / ${fill.price}`, fill.id]));
@@ -191,7 +267,7 @@ ${report.unsupportedFills.length} unsupported fills; ${report.salesWithoutPriorB
     await table('Sales without prior buys (excluded)', ['Symbol', 'Execution timestamp', 'Unmatched qty / price (USD)', 'Fill ID'], [80, 145, 130, 160],
       report.salesWithoutPriorBuy.map(({ fill, qty }) => [fill.symbol, fill.transactionTime, `${qty} / ${fill.price}`, fill.id]));
   }
-  nextPage(); heading('Method and limitations');
+  nextPage(false); heading('Method and limitations');
   report.assumptions.forEach((value, i) => paragraph(`${i + 1}. ${value}`));
   paragraph('Amounts are rounded for display; calculations retain precision until the tax components are rounded. PDF and JSON use the same report snapshot. Characters outside the built-in font are written as [U+codepoint].', 9, regular, muted);
   heading('Sources');
@@ -201,7 +277,7 @@ ${report.unsupportedFills.length} unsupported fills; ${report.salesWithoutPriorB
     page = value;
     const footer = `Page ${index + 1} of ${pages.length}`;
     draw('paca | Planning estimate - not a tax return', margin, 30, 8, regular, muted);
-    draw(footer, width - margin - textWidth(footer, 8, regular), 30, 8, regular, muted);
+    draw(footer, value.getWidth() - margin - textWidth(footer, 8, regular), 30, 8, regular, muted);
   });
   signal?.throwIfAborted();
   return pdf.save();
