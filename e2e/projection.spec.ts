@@ -13,8 +13,10 @@ async function chartWithHistory(page: Page, standalone = false, intradayCount = 
   let daily = 0, calendars = 0;
   await broker.install(page, standalone);
   await page.route('**/v2/calendar?*', route => {
-    calendars++;
     const start = Date.parse(new URL(route.request().url()).searchParams.get('start')!);
+    // The header requests the current session; only count projection calendars here.
+    if (start <= broker.now) return route.fallback();
+    calendars++;
     dates.length = 0;
     for (let t = start; dates.length < 130; t += day) {
       const d = new Date(t);
@@ -263,23 +265,25 @@ test('a log chart shows scheduled future dates while placing and dragging a bars
   await tool.selectOption('Bars pattern');
   const box=(await chart.locator('.chart-canvas').boundingBox())!;
   const x=(t:number)=>box.x+box.width*t, y=box.y+box.height*.52;
+  // The daily view keeps a year of history, so the forecast is in the final quarter.
+  const placeX=x(.8), dragX=x(.9);
   await page.mouse.click(x(.1),y);
   await page.mouse.click(x(.24),y);
-  await page.mouse.move(x(.61),y);
+  await page.mouse.move(placeX,y);
   await expect(chart.locator('.chart-ohlc')).toContainText('Projection');
   const first=(await chart.locator('.chart-ohlc').innerText()).split(' · ')[1];
-  await page.mouse.click(x(.61),y);
+  await page.mouse.click(placeX,y);
   await expect(tool).toHaveValue('Cursor');
   await chart.screenshot({path:info.outputPath('log-projection-copy.png')});
-  await page.mouse.move(x(.61),y);await page.mouse.down();
-  await page.mouse.move(x(.73),y-38,{steps:10});
+  await page.mouse.move(placeX,y);await page.mouse.down();
+  await page.mouse.move(dragX,y-38,{steps:10});
   const axisDate=chart.locator('.chart-future-date');
   await expect(axisDate).toBeVisible();
   const second=await axisDate.innerText();
   expect(second).not.toBe(first);
   expect(dates.map(sessionLabel)).toEqual(expect.arrayContaining([first,second]));
   await page.mouse.up();
-  await page.mouse.move(x(.73),y);
+  await page.mouse.move(dragX,y);
   await expect(chart.locator('.chart-ohlc')).toContainText(second);
   expect(broker.errors).toEqual([]);
 });
