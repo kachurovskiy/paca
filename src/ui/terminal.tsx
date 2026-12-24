@@ -193,17 +193,20 @@ export function TerminalView({session,vault,symbols,changeWatchlist,openChart,ch
           {drawings.map(d=>{
             const visibility=`${d.hidden?'Show':'Hide'} ${d.tool} drawing`;
             return <div key={d.id} data-hidden={d.hidden||undefined}>
-              <Icon name={toolIcon(d.tool)}/>
-              <span title={d.text||d.tool}>{d.text||d.tool}<small>{chartPrice(d.symbol,d.points[0]?.price)}{d.hidden&&' · Hidden'}</small>
-                <DrawingSession drawing={d} change={session=>update(active.id,{drawings:active.drawings.map(v=>v===d?{...d,session}:v)})}/>
-                <DrawingScale drawing={d} change={scale=>update(active.id,{drawings:active.drawings.map(v=>v===d?{...d,scale}:v)})}/>
-              </span>
-              <button class="icon-button" aria-label={visibility} title={visibility}
-                onClick={()=>update(active.id,{drawings:active.drawings.map(v=>v===d?{...d,hidden:!d.hidden}:v)})}>
-                <Icon name={d.hidden?'eyeOff':'eye'} size={17}/>
-              </button>
-              <button class="icon-button" aria-label={`Delete ${d.tool} drawing`} title="Delete drawing"
-                onClick={()=>update(active.id,{drawings:active.drawings.filter(v=>v!==d)})}><Icon name="trash" size={15}/></button>
+              <div class="object-item-heading"><Icon name={toolIcon(d.tool)} size={16}/>
+                <span title={d.text||d.tool}>{d.text||d.tool}</span>
+                <button class="icon-button" aria-label={visibility} title={visibility}
+                  onClick={()=>update(active.id,{drawings:active.drawings.map(v=>v===d?{...d,hidden:!d.hidden}:v)})}>
+                  <Icon name={d.hidden?'eyeOff':'eye'} size={17}/>
+                </button>
+                <button class="icon-button" aria-label={`Delete ${d.tool} drawing`} title="Delete drawing"
+                  onClick={()=>update(active.id,{drawings:active.drawings.filter(v=>v!==d)})}><Icon name="trash" size={15}/></button>
+              </div>
+              <div class="object-item-details">
+                <small title={`Anchor price: ${chartPrice(d.symbol,d.points[0]?.price)}${d.hidden?' · Hidden':''}`}>{chartPrice(d.symbol,d.points[0]?.price)}{d.hidden&&' · Hidden'}</small>
+                <DrawingSession compact drawing={d} change={session=>update(active.id,{drawings:active.drawings.map(v=>v===d?{...d,session}:v)})}/>
+                <DrawingScale compact drawing={d} change={scale=>update(active.id,{drawings:active.drawings.map(v=>v===d?{...d,scale}:v)})}/>
+              </div>
             </div>;
           })}
           {!drawings.length&&<p class="watchlist-empty">Choose a drawing tool on the left, then click the chart.</p>}
