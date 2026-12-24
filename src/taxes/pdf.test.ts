@@ -39,7 +39,7 @@ describe('downloadable tax PDFs read by an independent PDF engine', () => {
     report.cashActivities = { complete: true, checkedAt: report.historyCheckedAt, error: '', rows, fees, realizedTradingFees: 0, totals: { ...income, feesPaid: cashFeeTotals(rows, fees) } };
     report.estimate = germanEstimate(110, report.inputs, income.taxableDividends, income.foreignCredit);
     const result = await readPdf(await taxReportPdf(report));
-    expect(result.pages[0]).toContain('Ausländischer Steuerabzug laut Alpaca'); expect(result.pages[0]).toContain('Angerechnete ausländische Steuer');
+    expect(result.pages[0]).toContain('Anrechenbare ausländische Steuer'); expect(result.pages[0]).toContain('Zeile 43');
     expect(result.pages[0]).toContain('1,27 Euro'); expect(result.pages[0]).toContain('118,51 Euro');
     expect(result.text).not.toContain('div-tax'); expect(result.text).not.toContain('div-paid');
     expect(result.text).toContain('Annual dividends by instrument'); expect(result.text).toContain('Monthly withholding summary');
@@ -142,31 +142,48 @@ describe('downloadable tax PDFs read by an independent PDF engine', () => {
     expect(result.text).not.toContain('2024-01-03T15:00:00.123456789Z');
     console.info(`German PDF scale regression: ${result.pages.length} pages for 1,362 lots / 1,914 fills / 497 instruments; fees included: ${withFees}.`);
   }, 30000);
-  it('places the German certificate-style table on page one with localized amounts before and after the allowance', async () => {
+  it('puts form amounts before estimate inputs on page one with year-specific entry guidance', async () => {
     const report = sampleTaxReport('germany', 100);
     report.inputs = { ...report.inputs, allowanceUsed: '250', stockLoss: '500', otherLoss: '100', germanyOtherAdjustment: '50' };
     report.estimate = germanEstimate(11000, report.inputs);
     const result = await readPdf(await taxReportPdf(report)), cover = result.pages[0];
     expect(cover).toContain('Steuerübersicht 2026'); expect(cover).toContain('BEST EFFORT');
     expect(cover).toContain('PAPER-KONTO: simulierte Trades');
-    expect(cover).toContain('Höhe der Kapitalerträge'); expect(cover).toContain('10.450,00 Euro');
-    expect(cover).toContain('Höhe des in Anspruch genommenen Sparer-Pauschbetrages'); expect(cover).toContain('750,00 Euro');
+    expect(cover).toContain('Ausländische Erträge ohne Fonds'); expect(cover).toContain('11.000,00 Euro');
+    expect(cover).toContain('Zeile 16'); expect(cover).toContain('Zeile 17'); expect(cover).toContain('Zeile 19');
+    expect(cover).toContain('Anderweitig genutzter Sparer-Pauschbetrag'); expect(cover).toContain('250,00 Euro');
+    expect(cover).toContain('Zwischenstand'); expect(cover).not.toContain('750,00 Euro');
     expect(cover).toContain('Kapitalertragsteuer'); expect(cover).toContain('2.425,00 Euro');
     expect(cover).toContain('Solidaritätszuschlag'); expect(cover).toContain('133,38 Euro');
-    expect(cover).toContain('Kirchensteuer zur Kapitalertragsteuer'); expect(cover).toContain('0,00 Euro');
+    expect(cover).toContain('Kirchensteuer'); expect(cover).toContain('0,00 Euro');
+    expect(cover).toContain('kein Eintrag als Steuerabzug');
     expect(cover).toContain('Geschätzte Steuerbelastung insgesamt: 2.558,38 Euro');
     expect(cover).toContain('Keine amtliche Steuerbescheinigung'); expect(cover).toContain('kein Nachweis einbehaltener oder gezahlter Steuern');
     expect(cover).not.toContain('Zeile 7'); expect(cover).not.toContain('Calculation summary');
     expect(result.text).toContain('EUR 2,558.38'); expect(result.text).not.toContain('entry-0100');
   });
-  it('keeps negative German income in the loss details and shows a zero-tax live cover without a negative allowance', async () => {
-    const report = sampleTaxReport('germany'); report.account.environment = 'live';
+  it('shows negative current-year income separately from positive loss fields and zero estimated tax', async () => {
+    const report = sampleTaxReport('germany', 2); report.account.environment = 'live';
+    report.lots[0].gain = -500; report.lots[1].gain = -100; report.lots[1].instrument = 'other';
     report.inputs.allowanceUsed = '0'; report.estimate = germanEstimate(-500, report.inputs, -100);
     report.grossGains = { shortTerm: -600, longTerm: 0 };
     const result = await readPdf(await taxReportPdf(report)), cover = result.pages[0];
-    expect(cover).toContain('Höhe der Kapitalerträge'); expect(cover).toContain('Höhe des in Anspruch genommenen Sparer-Pauschbetrages');
-    expect(cover.match(/0,00 Euro/g)).toHaveLength(6); expect(cover).not.toContain('PAPER-KONTO');
+    expect(cover).toContain('Ausländische Erträge ohne Fonds'); expect(cover).toContain('-600,00 Euro');
+    expect(cover).toContain('500,00 Euro'); expect(cover).toContain('100,00 Euro');
+    expect(cover).toContain('Geschätzte Steuerbelastung insgesamt: 0,00 Euro'); expect(cover).not.toContain('PAPER-KONTO');
     expect(result.text).toContain('Remaining stock loss EUR 500.00'); expect(result.text).toContain('Remaining general loss EUR 100.00');
+  });
+  it('fits all supported fund categories and a separate fund-short amount on the first page', async () => {
+    const report = sampleTaxReport('germany', 4);
+    const types = ['equity-fund', 'mixed-fund', 'fund', 'fund'] as const;
+    report.lots.forEach((lot, i) => { lot.instrument = types[i]; if (i === 3) lot.direction = 'short'; });
+    report.cashActivities.rows = cashTaxRows(types.slice(0, 3).map((_, i) => cashActivity(`fund-${i}`, 'DIV', 100, { symbol: `F${i}` })),
+      2026, 'germany', { F0: 'equity-fund', F1: 'mixed-fund', F2: 'fund' }, { '2026-03-31': { date: '2026-03-31', source: 'ECB', rate: .8 } });
+    const cover = (await readPdf(await taxReportPdf(report))).pages[0];
+    for (const field of [4, 5, 8, 14, 17, 26]) expect(cover).toContain(`Zeile ${field}`);
+    expect(cover).toContain('Vorabpauschalen (nicht ermittelt)'); expect(cover).toContain('Nicht ermittelt');
+    expect(cover).toContain('Fonds-Leerverkäufe'); expect(cover).toContain('Zuordnung prüfen');
+    expect(cover).toContain('Keine amtliche Steuerbescheinigung'); expect(cover).toContain('kein Eintrag als Steuerabzug');
   });
   it('labels incomplete reports without a fabricated zero estimate and retains exclusions', async () => {
     const report = sampleTaxReport('germany');
@@ -179,7 +196,7 @@ describe('downloadable tax PDFs read by an independent PDF engine', () => {
     report.salesWithoutPriorBuy = [{ fill, qty: 3 }]; report.unsupportedFills = [{ ...fill, id: 'option-identifier', symbol: 'AAPL260320C00200000' }];
     const result = await readPdf(await taxReportPdf(report));
     expect(result.pages[0]).toContain('Unvollständige Berechnung');
-    expect(result.pages[0].match(/Nicht verfügbar/g)).toHaveLength(6);
+    expect(result.pages[0].match(/Nicht verfügbar/g)).toHaveLength(10);
     expect(result.pages[0]).not.toContain('0,00 Euro');
     expect(result.text).toContain('INCOMPLETE ESTIMATE'); expect(result.text).toContain('Tax estimate unavailable');
     expect(result.text).not.toContain('Calculation summary'); expect(result.text).toContain('Missing EUR rate.');
@@ -200,7 +217,7 @@ describe('downloadable tax PDFs read by an independent PDF engine', () => {
     const result = await readPdf(await taxReportPdf(report));
     expect(result.text).toContain('[U+6F22]'); expect(result.text).toContain('(parentheses), <tags>, backslashes \\');
     expect(result.text).not.toContain('entry-0001');
-    if (approach === 'germany') expect(result.pages[0]).toContain('Kirchensteuer zur Kapitalertragsteuer');
+    if (approach === 'germany') expect(result.pages[0]).toContain('kein Eintrag als Steuerabzug');
     else expect(result.pages[0]).not.toContain('Steuerübersicht');
   });
   it('cancels before rendering and during a large report', async () => {

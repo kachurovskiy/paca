@@ -70,8 +70,10 @@ for (const standalone of [false, true]) test(`${standalone ? 'standalone' : 'dev
   expect(de.cashActivities.totals.feesPaid.transfer).toBe(34); expect(de.cashActivities.totals.grossDividends).toBeCloseTo(8.512);
   expect(de.lots[0].cost).toBeCloseTo(454.5); expect(de.lots[0].proceeds).toBeCloseTo(439.432);
   const pdf = await pdfReport(page, info.outputPath('dividends-fees-withholding.pdf'));
-  expect(pdf.split('\n')[0]).toContain('8,51 Euro'); expect(pdf.split('\n')[0]).toContain('0,91 Euro');
-  expect(pdf.split('\n')[0]).toContain('Ausländischer Steuerabzug laut Alpaca'); expect(pdf).not.toContain('old-buy-cost'); expect(pdf).toContain('Transfer / conversion fees');
+  expect(pdf.split('\n')[0]).toContain('-6,56 Euro'); expect(pdf.split('\n')[0]).toContain('0,91 Euro');
+  expect(pdf.split('\n')[0]).toContain('15,07 Euro'); expect(pdf.split('\n')[0]).toContain('Zeile 19');
+  expect(pdf.split('\n')[0]).toContain('Anrechenbare ausländische Steuer'); expect(pdf.split('\n')[0]).toContain('Zeile 43');
+  expect(pdf).not.toContain('old-buy-cost'); expect(pdf).toContain('Transfer / conversion fees');
   expect(pdf).toContain('Monthly fees by category'); expect(pdf).toContain('Annual dividends by instrument'); expect(pdf).not.toContain('Dividend: dividend');
   const cashPanel = page.getByRole('region', { name: 'Dividends, fees and withholding', exact: true });
   await cashPanel.getByText('Review 6 cash activities', { exact: true }).click();
@@ -82,7 +84,7 @@ for (const standalone of [false, true]) test(`${standalone ? 'standalone' : 'dev
   expect(broker.errors).toEqual([]); expect(broker.writes).toEqual([]);
 });
 
-test('dividend-only accounts use fund exemptions, treaty caps and allowance without claiming a refund', async ({ page }) => {
+test('dividend-only accounts use fund exemptions, treaty caps and allowance without claiming a refund', async ({ page }, info) => {
   const broker = new BrokerFixture(); broker.cashActivities = [cashRecord('dividend', 'DIV', 100, 'Dividend from FUND'), cashRecord('withheld', 'DIVNRA', -30, 'DIV tax withholding on $100 at 30% for tax country DEU')];
   broker.assetCatalog = [{ symbol: 'FUND', name: 'Example ETF', class: 'us_equity' }]; await broker.install(page);
   await page.route('https://api.frankfurter.dev/**', route => route.fulfill({ json: [{ date: '2026-03-31', rate: .8, base: 'USD', quote: 'EUR' }] }));
@@ -97,6 +99,11 @@ test('dividend-only accounts use fund exemptions, treaty caps and allowance with
   await page.getByLabel('Allowance already used (EUR)').fill('0');
   await expect(page.locator('.tax-summary h2')).toHaveText('€0.00');
   expect((await report(page)).estimate).toMatchObject({ foreignTaxCredit: 0, unusedForeignTax: 8.4 });
+  const fundCover = (await pdfReport(page, info.outputPath('fund-filing-guide.pdf'))).split('\n')[0];
+  expect(fundCover).toContain('Anlage KAP-INV'); expect(fundCover).toContain('Zeile 4');
+  expect(fundCover).toContain('80,00 Euro'); expect(fundCover).not.toContain('56,00 Euro');
+  expect(fundCover).toContain('8,40 Euro'); expect(fundCover).toContain('Zeile 43');
+  expect(fundCover).toContain('Nicht ermittelt');
   broker.cashActivities = [cashRecord('exempt', 'DIVTXEX', 30, 'Tax-exempt distribution from FUND')];
   await page.getByRole('button', { name: 'United States', exact: true }).click();
   await page.getByRole('button', { name: 'Refresh dividends and fees', exact: true }).click();
@@ -284,8 +291,9 @@ for (const standalone of [false, true]) test(`${standalone ? 'standalone' : 'dev
   expect(germanPdf).toContain('Capital-income tax'); expect(germanPdf).toContain('Church tax');
   const germanCover = germanPdf.split('\n')[0];
   expect(germanCover).toContain('Steuerübersicht 2026'); expect(germanCover).toContain('586,00 Euro');
-  expect(germanCover).toContain('Höhe des in Anspruch genommenen Sparer-Pauschbetrages');
-  expect(germanCover).toContain('Kirchensteuer zur Kapitalertragsteuer'); expect(germanCover).toContain('164,05 Euro');
+  expect(germanCover).toContain('Anderweitig genutzter Sparer-Pauschbetrag'); expect(germanCover).toContain('Zeile 14');
+  expect(germanCover).toContain('Kirchensteuer'); expect(germanCover).toContain('164,05 Euro');
+  expect(germanCover).toContain('kein Eintrag als Steuerabzug'); expect(germanCover).toContain('Zeile 16');
   expect(germanCover).toContain('Keine amtliche Steuerbescheinigung');
   await page.getByLabel('Transaction date', { exact: true }).selectOption('2024-01-03');
   await page.getByLabel('EUR per USD', { exact: true }).fill('.8');

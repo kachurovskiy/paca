@@ -2,6 +2,7 @@ import { PDFDocument, StandardFonts, rgb, type PDFFont, type PDFPage } from 'pdf
 import type { TaxReport } from './report';
 import { instrumentLabels } from './instrument';
 import { pdfSummary } from './pdf-summary';
+import { germanFilingGuide } from './german-filing';
 
 const portraitWidth = 595.28, portraitHeight = 841.89, margin = 40, bottom = 48;
 const ink = rgb(.075, .09, .13), muted = rgb(.35, .39, .44), accent = rgb(.12, .29, .72);
@@ -115,48 +116,27 @@ export async function taxReportPdf(report: TaxReport, signal?: AbortSignal): Pro
   const money = (value: number | null) => `${report.currency} ${decimal(value)}`;
   const cash = report.cashActivities, totals = cash.totals;
   const summary = pdfSummary(report);
+  const filing = report.approach === 'germany' ? germanFilingGuide(report) : null;
   nextPage();
-  if (report.approach === 'germany') {
-    const estimate = report.completeHistory && report.cashInterest.complete && cash.complete && !report.blockers.length && report.estimate && 'capital' in report.estimate ? report.estimate : null;
-    const euro = (value: number | undefined) => value === undefined ? 'Nicht verfügbar'
+  if (filing) {
+    const estimate = filing.ready && !report.blockers.length && report.estimate && 'capital' in report.estimate ? report.estimate : null;
+    const euro = (value: number | null | undefined) => value === undefined || value === null ? 'Nicht verfügbar'
       : `${value.toLocaleString('de-DE', { minimumFractionDigits: 2, maximumFractionDigits: 2 })} Euro`;
     paragraph(`Steuerübersicht ${report.year}`, 22, bold);
     paragraph('BEST EFFORT · SCHÄTZUNG', 10, bold, accent);
-    paragraph('Jahresübersicht im Stil einer Steuerbescheinigung', 11, regular, muted);
-    if (report.account.environment === 'paper') paragraph('PAPER-KONTO: simulierte Trades ohne steuerliche Wirkung.', 10, bold);
-    paragraph(estimate ? 'Berechnete Beträge für Trades, Dividenden und Guthabenzinsen dieses Depots.'
-      : 'Unvollständige Berechnung. Beträge sind noch nicht verfügbar; offene Punkte folgen in den Berechnungsdetails.', 10);
-    y -= 10;
-    // Keep the five familiar certificate rows on the cover, ahead of variable-length
-    // account IDs, import errors and the detailed audit trail. These are modeled
-    // amounts, not evidence of tax withheld or direct Anlage KAP field mappings.
-    const rows: [string, string, number | undefined][] = [
-      ['Höhe der Kapitalerträge', 'Erträge nach Transaktionskosten, Verlustverrechnung und Teilfreistellungen, vor Sparer-Pauschbetrag.', estimate ? Math.max(0, estimate.net) : undefined],
-      ['Höhe des in Anspruch genommenen Sparer-Pauschbetrages', 'In dieser Berechnung berücksichtigt; anderweitig genutzte Beträge sind bereits abgezogen.', estimate?.allowanceApplied],
-      ['Kapitalertragsteuer', 'Berechnet nach anrechenbarer ausländischer Steuer; kein bescheinigter Steuerabzug.', estimate?.capital],
-      ['Solidaritätszuschlag', 'Berechneter Zuschlag zur Kapitalertragsteuer.', estimate?.solidarity],
-      ['Kirchensteuer zur Kapitalertragsteuer', 'Berechnet mit dem gewählten Kirchensteuersatz.', estimate?.church],
-    ];
-    if (totals && totals.withholding !== 0) rows.push(
-      ['Ausländischer Steuerabzug laut Alpaca', 'Importierte Einbehalte abzüglich Erstattungen; kein deutscher Steuerabzug.', totals.withholding],
-      ['Angerechnete ausländische Steuer', 'Geschätzte Anrechnung unter Beachtung der angesetzten Grenzen.', estimate?.foreignTaxCredit]);
-    const amountWidth = 135, divider = width - margin - amountWidth;
-    for (const [label, note, value] of rows) {
-      const labels = wrap(label, contentWidth - amountWidth - 16, 10, regular);
-      const notes = wrap(note, contentWidth - amountWidth - 16, 8, regular);
-      const amounts = wrap(euro(value), amountWidth - 16, 10, regular);
-      const space = Math.max(labels.length * 14 + 4 + notes.length * 11, amounts.length * 14) + 18;
-      page.drawRectangle({ x: margin, y: y - space, width: contentWidth, height: space, borderColor: line, borderWidth: .6 });
-      page.drawLine({ start: { x: divider, y }, end: { x: divider, y: y - space }, thickness: .6, color: line });
-      labels.forEach((value, i) => draw(value, margin + 8, y - 9 - i * 14, 10));
-      notes.forEach((value, i) => draw(value, margin + 8, y - 13 - labels.length * 14 - i * 11, 8, regular, muted));
-      amounts.forEach((value, i) => draw(value, width - margin - 8 - textWidth(value, 10, regular), y - 9 - i * 14, 10));
-      y -= space;
-    }
-    y -= 18;
-    paragraph(`Geschätzte Steuerbelastung insgesamt: ${euro(estimate?.tax)}`, 12, bold);
-    paragraph('Keine amtliche Steuerbescheinigung. Die Steuerbeträge sind Schätzungen und kein Nachweis einbehaltener oder gezahlter Steuern.', 9, regular, muted);
-    paragraph('Importierte Dividenden, Guthabenzinsen, Handelskosten und anrechenbare Quellensteuer sind berücksichtigt. Transfergebühren sind separat ausgewiesen. Details und offene Positionen folgen.', 9, regular, muted);
+    if (report.account.environment === 'paper') paragraph('PAPER-KONTO: simulierte Trades ohne steuerliche Wirkung.', 9, bold);
+    paragraph(`${filing.interim ? 'Zwischenstand – Steuerjahr noch nicht vollständig erfasst' : 'Datenstand'}: ${filing.asOf}.`, 9, bold);
+    paragraph(filing.ready ? 'Beträge dieses Depots für die Steuererklärung. Fonds vor Teilfreistellung; Hinweise zur Übernahme auf der Folgeseite.'
+      : 'Unvollständige Berechnung. Beträge sind noch nicht verfügbar; offene Punkte folgen in den Berechnungsdetails.', 9);
+    await table('Eintragungshilfe', ['Betrag / Bedeutung', `Formular ${report.year}`, 'EUR'], [265, 120, 130],
+      filing.rows.map(row => [row.label, row.field, row.id === 'advance' ? 'Nicht ermittelt' : euro(row.amount)]), false, true);
+    paragraph(`Geschätzte Steuerbelastung insgesamt: ${euro(estimate?.tax)}`, 11, bold);
+    paragraph(`Nur Berechnung, kein Eintrag als Steuerabzug: Kapitalertragsteuer ${euro(estimate?.capital)}; Solidaritätszuschlag ${euro(estimate?.solidarity)}; Kirchensteuer ${euro(estimate?.church)}.`, 9);
+    paragraph('Keine amtliche Steuerbescheinigung; kein Nachweis einbehaltener oder gezahlter Steuern. Die Darin-Zeilen nicht nochmals zum Ertrag addieren.', 9, regular, muted);
+    nextPage();
+    heading('Hinweise zur Eintragung');
+    filing.notes.forEach(note => paragraph(note, 9));
+    if (filing.source) paragraph(filing.source.url, 8, regular, muted);
     nextPage();
   }
   paragraph('Annual investment estimate', 22, bold);
