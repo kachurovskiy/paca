@@ -13,6 +13,7 @@ import { ExecutionStore } from '../trading/storage';
 import type { Vault } from '../core/vault';
 import { TaxInstruments } from '../taxes/instruments';
 import { TaxInterest } from '../taxes/interest';
+import { TaxCashActivities } from '../taxes/cash-activities';
 
 /** Composition and lifetime only. Services own their state, policy and subscriptions. */
 export class Session {
@@ -23,7 +24,7 @@ export class Session {
   private readonly unwatchPositions: () => void;
   private watched: string[] = [];
   private constructor(readonly environment: 'paper' | 'live', readonly accountId: string,
-    readonly market: Market, readonly portfolio: Portfolio, readonly trading: Trading, readonly taxInstruments: TaxInstruments, readonly taxInterest: TaxInterest,
+    readonly market: Market, readonly portfolio: Portfolio, readonly trading: Trading, readonly taxInstruments: TaxInstruments, readonly taxInterest: TaxInterest, readonly taxCash: TaxCashActivities,
     private readonly broker: ReturnType<typeof createBroker>, private readonly db: Database) {
     this.timer = setInterval(() => { void trading.tick().catch(() => {}); }, 5000);
     this.unwatchPositions = portfolio.subscribe(() => this.watch(this.watched));
@@ -45,7 +46,8 @@ export class Session {
       const portfolio = new Portfolio(broker.account, broker.market, trading, new HistoryStore(db, scope));
       const taxInstruments = new TaxInstruments(broker.assets, vault, credentials.environment, account.id);
       const taxInterest = new TaxInterest(broker.interest, vault, credentials.environment, account.id);
-      session = new Session(credentials.environment, account.id, market, portfolio, trading, taxInstruments, taxInterest, broker, db);
+      const taxCash = new TaxCashActivities(broker.taxCash, vault, credentials.environment, account.id);
+      session = new Session(credentials.environment, account.id, market, portfolio, trading, taxInstruments, taxInterest, taxCash, broker, db);
       await trading.initialize(); active();
       session.watch(symbols.length ? symbols : ['SPY']);
       await broker.connect(); active();
@@ -64,7 +66,7 @@ export class Session {
   async dispose(): Promise<void> {
     if (this.disposed) return; this.disposed = true;
     const settled = this.trading.dispose();
-    clearInterval(this.timer); this.unwatchPositions(); this.portfolio.dispose(); this.market.dispose(); this.taxInstruments.dispose(); this.taxInterest.dispose();
+    clearInterval(this.timer); this.unwatchPositions(); this.portfolio.dispose(); this.market.dispose(); this.taxInstruments.dispose(); this.taxInterest.dispose(); this.taxCash.dispose();
     this.broker.stopReads();
     await settled; this.broker.dispose(); this.db.close();
   }

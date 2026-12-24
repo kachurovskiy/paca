@@ -15,6 +15,11 @@ import { resolveInstrument } from '../taxes/classification';
 import { TaxInstrumentReview } from './tax-instruments';
 import { instrumentLabels, isFund } from '../taxes/instrument';
 import { interestRows } from '../taxes/interest';
+import { dividendSymbol, dividendTypes } from '../core/cash-activity';
+import { interestPaymentDate } from '../core/cash-interest';
+import { allocateTradeFees } from '../taxes/fees';
+import { cashTaxRows, cashIncome, cashFeeTotals } from '../taxes/cash-income';
+import { TaxCashReview } from './tax-cash';
 
 const formats = {
   us: new Intl.NumberFormat('en-US', { style: 'currency', currency: 'USD' }),
@@ -26,6 +31,7 @@ export function TaxesView({ session, vault }: { session: Session; vault: Vault }
   const model = useFeature(session.portfolio);
   const classification = useFeature(session.taxInstruments);
   const interest = useFeature(session.taxInterest);
+  const cash = useFeature(session.taxCash);
   const key = taxSettingsKey(session.environment, session.accountId);
   const [settings, setSettings] = useState(() => readTaxSettings(vault, key, new Date().getFullYear()));
   const current = useRef(settings), saveVersion = useRef(0);
@@ -62,6 +68,7 @@ export function TaxesView({ session, vault }: { session: Session; vault: Vault }
   useEffect(() => {
     if (session.portfolio.model.historyProgress?.phase !== 'paused') void session.portfolio.history();
     void session.taxInterest.load();
+    void session.taxCash.load();
     return () => { fxRequest.current?.abort(); pdfRequest.current?.abort(); };
   }, [session]);
   useEffect(() => {
@@ -69,9 +76,11 @@ export function TaxesView({ session, vault }: { session: Session; vault: Vault }
     clearPdf();
     setFxLoading(false); setFxError(''); setVisible(100); setLotFilter('all');
   }, [year, approach]);
-  const ledger = useMemo(() => taxLedger(model.activities), [model.activities]);
+  const fees = useMemo(() => allocateTradeFees(cash.activities, model.activities), [cash.activities, model.activities]);
+  const ledger = useMemo(() => taxLedger(model.activities, fees.byFill), [model.activities, fees]);
   const symbols = useMemo(() => [...new Set(ledger.lots.filter(lot => Number(taxDate(lot.closedAt, approach).slice(0, 4)) === year)
-    .map(lot => lot.symbol))].sort(), [ledger, approach, year]);
+    .map(lot => lot.symbol).concat(cash.activities.filter(item => dividendTypes.has(item.type)
+      && Number(interestPaymentDate(item.date)?.slice(0, 4)) === year).map(dividendSymbol).filter(Boolean)))].sort(), [ledger, approach, year, cash.activities]);
   const symbolKey = symbols.join(',');
   useEffect(() => { if (model.activitiesComplete) void session.taxInstruments.load(symbols); }, [session, model.activitiesComplete, symbolKey]);
   const classifications = useMemo(() => Object.fromEntries(symbols.map(symbol => [symbol, resolveInstrument(manualInstruments[symbol], classification.records[symbol])])),
@@ -83,10 +92,16 @@ export function TaxesView({ session, vault }: { session: Session; vault: Vault }
   const interestIncome = credited.reduce((sum, row) => sum + row.amount!, 0);
   const pendingInterest = payments.filter(row => row.treatment === 'Missing EUR rate').length;
   const interestKnown = interest.complete && !interest.loading && !pendingInterest;
+  const cashRows = useMemo(() => cashTaxRows([...cash.activities, ...interest.activities], year, approach, instruments, rates), [cash.activities, interest.activities, year, approach, instruments, rates]);
+  const income = cashIncome(cashRows, approach), feeTotals = cashFeeTotals(cashRows, fees.rows);
+  const cashKnown = cash.complete && !cash.loading && interest.complete && !interest.loading && !income.missingDates.length;
+  const lotFillIds = new Set(rows.flatMap(row => [row.entryId, row.exitId]));
+  const feeEvidence = fees.rows.filter(fee => Number(interestPaymentDate(fee.date)?.slice(0, 4)) === year || fee.allocations.some(item => lotFillIds.has(item.fillId)));
   useEffect(() => { clearPdf(); }, [model.activities, classification.records, model.activitiesComplete, model.activitiesCheckedAt, model.historyProgress,
-    interest.activities, interest.complete, interest.checkedAt, interest.loading, interest.error]);
+    interest.activities, interest.complete, interest.checkedAt, interest.loading, interest.error, cash.activities, cash.complete, cash.loading, cash.checkedAt, cash.error]);
   const dates = [...new Set(rows.filter(row => row.status === 'Included' || row.status === 'Missing EUR rate')
-    .flatMap(row => [row.acquired, row.disposed]).concat(payments.filter(row => row.amountUsd !== 0).map(row => row.paymentDate)))].sort();
+    .flatMap(row => [row.acquired, row.disposed]).concat(payments.filter(row => row.amountUsd !== 0).map(row => row.paymentDate),
+      cashRows.filter(row => row.amountUsd !== 0 && row.status === 'executed' && row.treatment !== 'Excluded manually').map(row => row.paymentDate)))].sort();
   const missingDates = missingRateDates(dates, rates), missingDateKey = missingDates.join(',');
   const included = rows.filter(row => row.status === 'Included');
   const excluded = rows.filter(row => !['Included', 'Missing EUR rate'].includes(row.status));
@@ -98,16 +113,22 @@ export function TaxesView({ session, vault }: { session: Session; vault: Vault }
   const stockGain = included.filter(row => row.instrument === 'stock').reduce((sum, row) => sum + row.taxableGain!, 0);
   const otherGain = included.filter(row => row.instrument !== 'stock').reduce((sum, row) => sum + row.taxableGain!, 0);
   const exemptionReduction = included.reduce((sum, row) => sum + row.gain! - row.taxableGain!, 0);
-  const us = usEstimate(shortGain, longGain, inputs, interestIncome), germany = germanEstimate(stockGain, inputs, otherGain + interestIncome);
+  const realizedFees = included.reduce((sum, row) => sum + (row.buyFeeUsd ?? 0) * (row.entryFx?.rate ?? 1) + (row.sellFeeUsd ?? 0) * (row.exitFx?.rate ?? 1), 0);
+  const us = usEstimate(shortGain, longGain + income.capitalDistributions, inputs, interestIncome, income.ordinaryDividends, income.federalWithholding),
+    germany = germanEstimate(stockGain, inputs, otherGain + interestIncome + income.taxableDividends, income.foreignCredit);
   const estimate = approach === 'us' ? us : germany;
+  const remainingTax = approach === 'us' ? us?.remainingTax : germany?.tax;
   const blockers: string[] = [];
   if (!model.activitiesComplete) blockers.push('Finish importing history to establish FIFO cost basis.');
   if (!interest.complete || interest.loading) blockers.push(interest.loading ? 'Importing cash interest from Alpaca.' : 'Import cash interest to establish income coverage.');
+  if (!cash.complete || cash.loading) blockers.push(cash.loading ? 'Importing dividends, fees and withholding from Alpaca.' : 'Import dividends, fees and withholding to establish coverage.');
   if (ledger.invalid) blockers.push(`${ledger.invalid} invalid or conflicting fills need review.`);
   if (missing || pendingInterest) blockers.push(`${fxLoading ? 'Loading' : 'Missing'} EUR rates for ${missingDates.length} transaction dates (${missing} matched lots${pendingInterest ? `; ${pendingInterest} interest payments` : ''}).`);
-  if (model.activitiesComplete && interest.complete && !included.length && !credited.length && !missing && !pendingInterest) blockers.push('There are no included matched trades or interest payments for this year.');
-  if (!estimate) blockers.push('Correct the calculation inputs. Rates must be 0–100%; losses and allowance used must be nonnegative and within the displayed limits.');
-  const ready = blockers.length === 0 && (included.length > 0 || credited.length > 0);
+  if (income.missingDates.length) blockers.push(`Missing EUR rates for ${income.missingDates.length} dividend or withholding dates.`);
+  const hasIncome = included.length > 0 || credited.length > 0 || cashRows.some(row => ['Included dividend', 'US tax-exempt distribution'].includes(row.treatment));
+  if (model.activitiesComplete && interest.complete && cash.complete && !hasIncome && !missing && !pendingInterest && !income.missingDates.length) blockers.push('There are no included matched trades, dividends or interest payments for this year.');
+  if (!estimate) blockers.push('Correct the calculation inputs. Rates must be 0–100%; losses and allowance used must be nonnegative and within the displayed limits. Qualified dividends cannot exceed included ordinary dividends.');
+  const ready = blockers.length === 0 && hasIncome;
   const importing = !model.historyProgress || ['restoring', 'checking', 'importing'].includes(model.historyProgress.phase);
   const assumptions = taxAssumptions(approach);
   const loadRates = async (requestedDates = missingDates.length ? missingDates : dates) => {
@@ -152,6 +173,8 @@ export function TaxesView({ session, vault }: { session: Session; vault: Vault }
     cashInterest: { complete: interest.complete && !interest.loading, checkedAt: interest.checkedAt, error: interest.error,
       total: interestKnown ? interestIncome : null, totalUsd: interest.complete && !interest.loading
         ? payments.filter(row => row.type === 'INT' && row.status === 'executed' && row.amountUsd > 0).reduce((sum, row) => sum + row.amountUsd, 0) : null, rows: payments },
+    cashActivities: { complete: cash.complete && !cash.loading, checkedAt: cash.checkedAt, error: cash.error, rows: cashRows,
+      fees: feeEvidence, totals: cashKnown ? { ...income, feesPaid: feeTotals } : null, realizedTradingFees: ready ? realizedFees : null },
     assumptions, sources: taxSources[approach],
   });
   const exportReport = async (format: 'json' | 'pdf') => {
@@ -179,11 +202,12 @@ export function TaxesView({ session, vault }: { session: Session; vault: Vault }
       onInput={event => changeInput(name, event.currentTarget.value)} />{help && <small id={`tax-${name}-help`}>{help}</small>}</label>;
   };
   return <div class="feature-page taxes-page">
-    <div class="page-heading"><div><span class="eyebrow">YOUR PORTFOLIO</span><h1>Taxes</h1><p>Best-effort annual estimates for trading gains and paid cash interest.</p></div>
-      <div class="toolbar"><button disabled={!model.historyProgress} onClick={() => { if (importing) session.portfolio.pauseHistory(); else { void session.portfolio.history(); void session.taxInterest.load(true); } }}>
+    <div class="page-heading"><div><span class="eyebrow">YOUR PORTFOLIO</span><h1>Taxes</h1><p>Best-effort estimates for trading gains, dividends and cash interest, with fees and withholding.</p></div>
+      <div class="toolbar"><button disabled={!model.historyProgress} onClick={() => { clearPdf(); if (importing) session.portfolio.pauseHistory(); else { void session.portfolio.history(); void session.taxInterest.load(true); void session.taxCash.load(true); } }}>
         {importing ? 'Pause import' : model.activitiesComplete ? 'Refresh history' : 'Resume import'}</button>
         <button onClick={() => void exportReport('json')} disabled={!model.activities.length && !model.activitiesComplete}>Download JSON</button>
         <button onClick={() => void exportReport('pdf')} disabled={pdfLoading || (!model.activities.length && !model.activitiesComplete)}>{pdfLoading ? 'Creating PDF…' : 'Download PDF'}</button></div></div>
+    <p class="tax-help">PDF: annual tax summary with instrument totals and monthly income, fees and withholding. JSON: complete transaction records and calculation details.</p>
     {exportError && <p class="notice" role="alert">{exportError}</p>}
     {pdfFiles.length > 1 && <section class="panel tax-pdf-parts" aria-label="PDF report parts"><h2>PDF report ready</h2>
       <p>The complete report is divided into {pdfFiles.length} parts of at most 200 pages. Download every part; the page numbers continue across files.</p>
@@ -201,14 +225,16 @@ export function TaxesView({ session, vault }: { session: Session; vault: Vault }
     <HistoryStatus model={model} />
     {session.environment === 'paper' && <p class="tax-context">Paper account · Simulated trades. These estimates do not represent taxable activity.</p>}
     <div class="tax-summary panel"><div><span class="eyebrow">{approach === 'us' ? 'FEDERAL' : 'GERMAN'} ESTIMATE · {year} · BEST EFFORT</span>
-      <h2>{ready ? money(estimate!.tax) : '—'}</h2><p>Tax on included trades and cash interest, before unentered adjustments</p></div>
-      <dl><div><dt>Gross realized gain · {currency}</dt><dd>{ready ? money(shortGain + longGain) : '—'}</dd></div>
+      <h2>{ready ? money(remainingTax) : '—'}</h2><p>Estimated tax remaining after applicable withholding / credits</p></div>
+      <dl><div><dt>Realized trading gain after fees · {currency}</dt><dd>{ready ? money(shortGain + longGain) : '—'}</dd></div>
         <div><dt>Cash interest · {currency}</dt><dd>{interestKnown ? money(interestIncome) : '—'}</dd></div>
+        <div><dt>Gross dividends · {currency}</dt><dd>{cashKnown ? money(income.grossDividends) : '—'}</dd></div>
+        <div><dt>Tax already withheld · {currency}</dt><dd>{cashKnown ? money(income.withholding) : '—'}</dd></div>
         <div><dt>Taxable income after inputs</dt><dd>{ready ? money(estimate!.taxable) : '—'}</dd></div>
         <div><dt>Matched lots</dt><dd>{included.length} included · {excluded.length} excluded · {missing} pending</dd></div></dl>
     </div>
     {blockers.length > 0 && <div class="tax-review" role="status"><strong>Complete the estimate</strong><ul>{blockers.map(message => <li key={message}>{message}</li>)}</ul></div>}
-    <p class="tax-context">Includes shares, funds, other listed securities, matched short trades and paid cash interest. Unclear instruments use estimated treatment; fund exemptions default to 0%. Dividends, fund distributions and unmatched positions remain outside this estimate.</p>
+    <p class="tax-context">Includes shares, funds, other listed securities, matched short trades, dividends and paid cash interest. Trading fees adjust cost basis or proceeds. Unclear instruments use estimated treatment; fund exemptions default to 0%. Unmatched positions and return-of-capital basis adjustments need review.</p>
     {model.activitiesComplete && !rows.length && <p class="tax-context">No matched trades in {year}. Open positions are not realized gains.</p>}
     {(excluded.length > 0 || unsupported.length > 0) && <p class="tax-context">Excluded: {excluded.length} matched lots · {unsupported.length} unsupported fills. Details are listed in the report.</p>}
     {unmatchedSales.length > 0 && <details class="tax-review tax-unmatched"><summary>Review unmatched sales / open shorts ({unmatchedSales.length})</summary>
@@ -222,28 +248,35 @@ export function TaxesView({ session, vault }: { session: Session; vault: Vault }
           {field('shortRate', 'Short-term rate (%)', 'Ordinary-income scenario rate', 0, 100)}
           {field('longRate', 'Long-term rate (%)', 'Capital-gains scenario rate', 0, 100)}
           {field('interestRate', 'Interest income rate (%)', 'Ordinary-income scenario rate for paid cash interest', 0, 100)}
+          {field('dividendRate', 'Ordinary dividend rate (%)', 'Default scenario until qualified amounts are verified', 0, 100)}
+          {field('qualifiedDividends', 'Verified qualified dividends (USD)', 'Part of included ordinary dividends taxed at the long-term rate; reconcile Form 1099-DIV', 0, Math.max(0, income.ordinaryDividends))}
           {field('shortLoss', 'Short-term loss carryforward (USD)')}{field('longLoss', 'Long-term loss carryforward (USD)')}
           {field('shortAdjustment', 'Short-term net adjustment (USD)', 'Signed change to gain, including verified wash-sale or fee adjustments', -1e12)}
           {field('longAdjustment', 'Long-term net adjustment (USD)', 'Signed change to gain after reviewing basis and holding periods', -1e12)}
         </div><label class="tax-checkbox"><input type="checkbox" checked={inputs.separate} onChange={event => changeInput('separate', event.currentTarget.checked)} />Married filing separately</label>
           {ready && us && <dl class="tax-breakdown"><div><dt>Short-term after netting</dt><dd>{money(us.shortNet)}</dd></div><div><dt>Long-term after netting</dt><dd>{money(us.longNet)}</dd></div>
             <div><dt>Tax on interest income</dt><dd>{money(us.interestTax)}</dd></div>
+            <div><dt>Tax on dividends</dt><dd>{money(us.dividendTax)}</dd></div><div><dt>Tax before withholding</dt><dd>{money(us.tax)}</dd></div>
+            <div><dt>Withholding applied</dt><dd>{money(us.withholdingApplied)}</dd></div><div><dt>Excess withholding · review</dt><dd>{money(us.excessWithholding)}</dd></div>
             <div><dt>Potential ordinary-income deduction, up to</dt><dd>{money(us.deduction)}</dd></div><div><dt>Loss remaining after maximum deduction</dt><dd>{money(us.remainingLoss)}</dd></div></dl>}
           <p class="tax-help">Loss deductions and carryforwards need the Schedule D worksheet. The estimate does not subtract a tax benefit for losses.</p>
         </> : <><p>Private investments: separate share and general loss pools, capital-income tax, solidarity surcharge and optional church tax.</p>
           <label class="tax-checkbox"><input type="checkbox" checked={inputs.joint} onChange={event => changeInput('joint', event.currentTarget.checked)} />Joint assessment · €2,000 allowance</label>
           <div class="tax-fields">{field('allowanceUsed', 'Allowance already used (EUR)', `Annual allowance: €${inputs.joint ? '2,000' : '1,000'}`, 0, inputs.joint ? 2000 : 1000)}
             {field('stockLoss', 'Stock-loss carryforward (EUR)')}{field('otherLoss', 'General investment-loss carryforward (EUR)')}
-            {field('germanyAdjustment', 'Net stock-gain adjustment (EUR)', 'Signed change for verified fees, basis or settlement-year corrections', -1e12)}
+            {field('germanyAdjustment', 'Net stock-gain adjustment (EUR)', 'Signed change for additional verified basis or settlement-year corrections; imported trading fees are already included', -1e12)}
             {field('germanyOtherAdjustment', 'Net other-investment adjustment (EUR)', 'Signed change after any applicable fund exemption, including verified interest or advance-tax corrections', -1e12)}
             <label>Church tax<select aria-label="Church tax" value={inputs.church} onChange={event => changeInput('church', event.currentTarget.value as TaxInputs['church'])}>
               <option value="0">None</option><option value="8">8% · Bavaria / Baden-Württemberg</option><option value="9">9%</option></select></label></div>
           {ready && germany && <dl class="tax-breakdown"><div><dt>Share gains before loss inputs</dt><dd>{money(stockGain)}</dd></div>
             <div><dt>Other gains after fund exemptions</dt><dd>{money(otherGain)}</dd></div><div><dt>Fund exemption adjustment</dt><dd>{money(exemptionReduction)}</dd></div>
             <div><dt>Cash interest in general income</dt><dd>{money(interestIncome)}</dd></div>
+            <div><dt>Dividends after fund exemptions</dt><dd>{money(income.taxableDividends)}</dd></div>
             <div><dt>Allowance applied</dt><dd>{money(germany.allowanceApplied)}</dd></div>
             <div><dt>Capital-income tax</dt><dd>{money(germany.capital)}</dd></div><div><dt>Solidarity surcharge</dt><dd>{money(germany.solidarity)}</dd></div>
             <div><dt>Church tax</dt><dd>{money(germany.church)}</dd></div><div><dt>Remaining stock loss</dt><dd>{money(germany.remainingLoss)}</dd></div>
+            <div><dt>German tax before foreign credit</dt><dd>{money(germany.taxBeforeCredit)}</dd></div><div><dt>Foreign tax credit applied</dt><dd>{money(germany.foreignTaxCredit)}</dd></div>
+            <div><dt>Unused foreign credit · review</dt><dd>{money(germany.unusedForeignTax)}</dd></div>
             <div><dt>Remaining general loss</dt><dd>{money(germany.remainingOtherLoss)}</dd></div></dl>}
         </>}
       </section>
@@ -257,16 +290,19 @@ export function TaxesView({ session, vault }: { session: Session; vault: Vault }
     </div>
     <section class="panel tax-settings" aria-label="Cash interest"><div class="tax-section-heading"><div><h2>Cash interest</h2>
       <p>Alpaca interest payments in {year}: {interestKnown ? money(interestIncome) : 'coverage incomplete'}.</p></div>
-      <button disabled={interest.loading} onClick={() => void session.taxInterest.load(true)}>{interest.loading ? 'Importing interest…' : 'Refresh interest'}</button></div>
+      <button disabled={interest.loading} onClick={() => { clearPdf(); void session.taxInterest.load(true); }}>{interest.loading ? 'Importing interest…' : 'Refresh interest'}</button></div>
       <p class="tax-help" role="status">{interest.loading ? 'Importing all interest pages…' : interest.complete ? 'Interest history imported.' : 'Interest history not imported.'}
         {interest.checkedAt ? ` Last checked: ${new Date(interest.checkedAt).toLocaleString()}.` : ''}</p>
       {interest.error && <p class="notice" role="alert">{interest.error}</p>}
-      <p class="tax-help">Posted positive INT payments are included automatically using the broker payment date, including interest credited as SWEEPFDIC quantity. Negative interest entries may be margin charges or corrections; withholding and unposted entries are listed for review and do not reduce income or estimated tax automatically. Reconcile them against your statement.</p>
+      <p class="tax-help">Posted positive INT payments are included automatically using the broker payment date, including interest credited as SWEEPFDIC quantity. Negative interest may be margin charges or corrections and needs review. Interest withholding is also shown in the tax-paid overview below.</p>
       {payments.length ? <details><summary>Review {payments.length} interest activities · {credited.length} included · {pendingInterest} pending · {payments.filter(row => row.treatment.startsWith('Review')).length} for review</summary>
         <div class="table-scroll" tabIndex={0} role="region" aria-label="Interest activities"><table><thead><tr><th>Payment date</th><th>Type / description</th><th>Amount · USD</th><th>Amount · {currency}</th><th>Status</th><th>Activity ID</th></tr></thead>
           <tbody>{payments.map(row => <tr key={row.id}><td>{row.paymentDate}</td><td>{row.type}<small class="cell-detail">{row.description}</small></td><td>{formats.us.format(row.amountUsd)}{row.amountSource === 'sweep_qty' && <small class="cell-detail">SWEEPFDIC quantity; net cash {formats.us.format(row.netAmountUsd)}</small>}</td><td>{money(row.amount)}</td><td>{row.treatment}{row.treatment === 'Review status' && <small class="cell-detail">{row.status}</small>}</td><td>{row.id}</td></tr>)}</tbody></table></div>
       </details> : interest.complete && !interest.loading && <p class="tax-help">No interest activities returned for {year}.</p>}
     </section>
+    <TaxCashReview rows={cashRows} fees={feeEvidence} income={income} costs={feeTotals} realizedFees={ready ? realizedFees : null} complete={cash.complete && interest.complete}
+      loading={cash.loading || interest.loading} checkedAt={cash.checkedAt} error={cash.error} currency={currency} money={money}
+      refresh={() => { clearPdf(); void session.taxCash.load(true); void session.taxInterest.load(true); }} />
     {approach === 'germany' && <section class="panel tax-fx" aria-label="EUR exchange rates"><div class="tax-section-heading"><div><h2>EUR exchange rates</h2><p>EUR per 1 USD · Purchase costs, proceeds and interest payments are converted on their own dates.</p></div>
       <button disabled={fxLoading || !dates.length} onClick={() => void loadRates()}>{fxLoading ? 'Loading rates…' : missingDates.length ? 'Load missing ECB rates' : 'Refresh ECB rates'}</button></div>
       <p class="tax-help">Missing ECB reference rates load automatically via Frankfurter after history is imported, including dates added by classification changes. Weekends and holidays use the latest preceding fixing, up to seven days old. Manual overrides are preserved.</p>
@@ -290,8 +326,8 @@ export function TaxesView({ session, vault }: { session: Session; vault: Vault }
     <section class="panel tax-method" aria-label="Method and limitations"><h2>Method and limitations</h2><p>{assumptions[0]}</p>
       {approach === 'us' && <p class="tax-review">Wash sales are not automatically adjusted. Review losses and replacement purchases within 30 days before or after a sale, across all accounts, before relying on the result.</p>}
       <details><summary>Calculation rules and sources</summary><ul>{assumptions.slice(1).map(text => <li key={text}>{text}</li>)}</ul>
-        <p>{approach === 'germany' ? 'Capital-income tax = taxable gain ÷ (4 + church-tax rate). Solidarity = 5.5% of that tax; church tax = the selected rate × that tax.'
-          : 'Net each capital-gain category, offset opposite-sign balances, then apply your selected rates. Add paid cash interest separately at its ordinary-income scenario rate.'}</p>
+        <p>{approach === 'germany' ? 'Capital-income tax = (taxable income − 4 × eligible foreign tax credit) ÷ (4 + church-tax rate). Solidarity and church tax use that reduced tax.'
+          : 'Net capital-gain categories including capital distributions, then apply scenario rates. Add interest and dividends, then subtract applicable federal withholding to show the estimated balance.'}</p>
         <ul>{taxSources[approach].map(source => <li key={source.url}><a href={source.url} target="_blank" rel="noreferrer">{source.title}</a></li>)}</ul></details>
     </section>
   </div>;

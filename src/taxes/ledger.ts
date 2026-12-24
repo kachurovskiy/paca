@@ -9,6 +9,7 @@ export interface TaxLot {
   id: string; symbol: string; openedAt: string; closedAt: string;
   entryId: string; exitId: string; direction: 'long' | 'short';
   qty: number; costUsd: number; proceedsUsd: number;
+  buyFeeUsd?: number; sellFeeUsd?: number;
 }
 export interface TaxLedger { lots: TaxLot[]; unsupported: TradeActivity[]; unmatchedSales: { fill: TradeActivity; qty: number }[]; invalid: number }
 const quantity = (value: number) => Number(value.toFixed(9));
@@ -29,7 +30,8 @@ export function longTerm(opened: string, closed: string): boolean {
   return closed > anniversary;
 }
 /** Preserve each acquisition fill's basis and date, including partial sales and reversals. */
-export function taxLedger(activities: readonly TradeActivity[]): TaxLedger {
+export function taxLedger(activities: readonly TradeActivity[], feesByFill: Readonly<Record<string, number>> = {}): TaxLedger {
+  const fee = (id: string) => Object.hasOwn(feesByFill, id) ? feesByFill[id] : 0;
   const result: TaxLedger = { lots: [], unsupported: [], unmatchedSales: [], invalid: 0 };
   const seen = new Map<string, TradeActivity>(), fills: TradeActivity[] = [];
   for (const fill of activities) {
@@ -59,7 +61,9 @@ export function taxLedger(activities: readonly TradeActivity[]): TaxLedger {
       result.lots.push({ id: JSON.stringify([entry.fill.id, fill.id]), symbol: fill.symbol,
         openedAt: entry.fill.transactionTime, closedAt: fill.transactionTime, entryId: entry.fill.id, exitId: fill.id,
         direction: long ? 'long' : 'short', qty, costUsd: qty * (long ? entry.fill.price : fill.price),
-        proceedsUsd: qty * (long ? fill.price : entry.fill.price) });
+        proceedsUsd: qty * (long ? fill.price : entry.fill.price),
+        buyFeeUsd: qty * fee(long ? entry.fill.id : fill.id) / (long ? entry.fill.qty : fill.qty),
+        sellFeeUsd: qty * fee(long ? fill.id : entry.fill.id) / (long ? fill.qty : entry.fill.qty) });
       entry.qty = quantity(entry.qty - qty); remaining = quantity(remaining - qty);
       if (!entry.qty) inventory.first++;
     }
@@ -100,8 +104,8 @@ export function taxRows(ledger: TaxLedger, year: number, approach: TaxApproach,
     const entryFx = approach === 'germany' ? rates[acquired] : undefined, exitFx = approach === 'germany' ? rates[disposed] : undefined;
     const validRate = (rate?: FxRate) => !!rate && Number.isFinite(rate.rate) && rate.rate > 0;
     if (status === 'Included' && approach === 'germany' && (!validRate(entryFx) || !validRate(exitFx))) status = 'Missing EUR rate';
-    const cost = status === 'Included' ? lot.costUsd * (entryFx?.rate ?? 1) : null;
-    const proceeds = status === 'Included' ? lot.proceedsUsd * (exitFx?.rate ?? 1) : null;
+    const cost = status === 'Included' ? (lot.costUsd + (lot.buyFeeUsd ?? 0)) * (entryFx?.rate ?? 1) : null;
+    const proceeds = status === 'Included' ? (lot.proceedsUsd - (lot.sellFeeUsd ?? 0)) * (exitFx?.rate ?? 1) : null;
     const gain = cost === null || proceeds === null ? null : proceeds - cost;
     return { ...lot, acquired, disposed, realized, instrument, exemption, assumptions,
       term: !short && longTerm(acquired, disposed) ? 'long' : 'short', status,

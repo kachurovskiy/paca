@@ -10,6 +10,7 @@ const fill = (id: string, side: 'buy' | 'sell', qty: number, price: number, date
   activity_type: 'FILL', type: 'fill', id, order_id: id, side, qty: String(qty), price: String(price), symbol, transaction_time: date + 'T15:00:00Z',
 });
 const cashInterest = (id: string, amount: number, date = '2026-01-30') => ({ id, activity_type: 'INT', date, net_amount: String(amount), description: 'Cash interest' });
+const cashRecord = (id: string, type: string, amount: number, description = '', date = '2026-03-31') => ({ id, activity_type: type, date, net_amount: String(amount), description });
 async function report(page: Page) {
   const pending = page.waitForEvent('download');
   await page.getByRole('button', { name: 'Download JSON', exact: true }).click();
@@ -40,6 +41,86 @@ const activities = () => [fill('a', 'buy', 10, 100, '2024-01-03'), fill('b', 'se
   fill('g', 'sell', 1, 100, '2026-03-05', 'MSFT'), fill('h', 'buy', 1, 80, '2026-03-06', 'MSFT'),
   fill('i', 'buy', 1, 2, '2026-03-06', 'AAPL260320C00200000'), fill('j', 'sell', 2, 90, '2026-03-07', 'OPEN')];
 
+for (const standalone of [false, true]) test(`${standalone ? 'standalone' : 'development'} includes dividends, paid tax and trade/transfer fees with a concise German PDF`, async ({ page }, info) => {
+  const broker = new BrokerFixture();
+  broker.activities = [fill('old-buy', 'buy', 10, 100, '2025-01-03', 'EXM'), fill('sale', 'sell', 5, 110, '2026-03-31', 'EXM')];
+  broker.assetCatalog = [{ symbol: 'EXM', name: 'Example Common Stock', class: 'us_equity' }];
+  broker.cashActivities = [cashRecord('old-buy-cost', 'FEE', -10, 'Buy commission on 2025-01-03', '2025-01-03'),
+    cashRecord('dividend', 'DIV', 10.64, 'Dividend from EXM'), cashRecord('withheld', 'DIVNRA', -1.59, 'DIV tax withholding on $10.64 at 15% for tax country DEU; w8w9: w8'),
+    cashRecord('taf', 'FEE', -.2, 'TAF fee for proceed of 5 shares on 2026-03-31'), cashRecord('cat', 'FEE', -.01, 'CAT fee for proceed of 1 trades on 2026-03-31'),
+    cashRecord('reg', 'FEE', -.5, 'REG fee for proceed of $550 on 2026-03-31', '2026-04-01'),
+    cashRecord('transfer', 'FEE', -40, 'Funding Wallet outgoing alpaca conversion fee', '2026-12-07')];
+  await broker.install(page, standalone);
+  await page.route('https://api.frankfurter.dev/**', route => route.fulfill({ json: [['2025-01-03', .9], ['2026-03-31', .8], ['2026-04-01', .81], ['2026-12-07', .85]]
+    .map(([date, rate]) => ({ date, rate, base: 'USD', quote: 'EUR' })) }));
+  await broker.connected(page); await page.getByRole('link', { name: 'taxes', exact: true }).click();
+  await expect(page.locator('.tax-summary h2')).toHaveText('$7.60');
+  const us = await report(page);
+  expect(us.estimate).toMatchObject({ tax: 9.19, withholdingApplied: 1.59, remainingTax: 7.6 });
+  expect(us.cashActivities.totals).toMatchObject({ grossDividends: 10.64, withholding: 1.59, feesPaid: { transfer: 40 } });
+  expect(us.lots[0].buyFeeUsd).toBe(5); expect(us.lots[0].sellFeeUsd).toBeCloseTo(.71); expect(us.lots[0].gain).toBeCloseTo(44.29);
+  expect(us.cashActivities.fees.map((item: { id: string }) => item.id)).toContain('old-buy-cost');
+  await page.getByLabel('Verified qualified dividends (USD)', { exact: true }).fill('10.64');
+  await expect(page.locator('.tax-summary h2')).toHaveText('$6.65');
+  await page.getByRole('button', { name: 'Germany', exact: true }).click();
+  await page.getByLabel('Allowance already used (EUR)').fill('1000');
+  await expect(page.locator('.tax-summary h2')).toHaveText('€0.91');
+  const de = await report(page);
+  expect(de.estimate).toMatchObject({ tax: .91, foreignTaxCredit: 1.27 }); expect(de.estimate.remainingLoss).toBeCloseTo(15.068);
+  expect(de.cashActivities.totals.feesPaid.transfer).toBe(34); expect(de.cashActivities.totals.grossDividends).toBeCloseTo(8.512);
+  expect(de.lots[0].cost).toBeCloseTo(454.5); expect(de.lots[0].proceeds).toBeCloseTo(439.432);
+  const pdf = await pdfReport(page, info.outputPath('dividends-fees-withholding.pdf'));
+  expect(pdf.split('\n')[0]).toContain('8,51 Euro'); expect(pdf.split('\n')[0]).toContain('0,91 Euro');
+  expect(pdf.split('\n')[0]).toContain('Ausländischer Steuerabzug laut Alpaca'); expect(pdf).not.toContain('old-buy-cost'); expect(pdf).toContain('Transfer / conversion fees');
+  expect(pdf).toContain('Monthly fees by category'); expect(pdf).toContain('Annual dividends by instrument'); expect(pdf).not.toContain('Dividend: dividend');
+  const cashPanel = page.getByRole('region', { name: 'Dividends, fees and withholding', exact: true });
+  await cashPanel.getByText('Review 6 cash activities', { exact: true }).click();
+  await cashPanel.screenshot({ path: info.outputPath('cash-activities-desktop.png') });
+  await page.setViewportSize({ width: 390, height: 844 });
+  expect(await page.evaluate(() => document.documentElement.scrollWidth <= innerWidth)).toBe(true);
+  await cashPanel.screenshot({ path: info.outputPath('cash-activities-mobile.png') });
+  expect(broker.errors).toEqual([]); expect(broker.writes).toEqual([]);
+});
+
+test('dividend-only accounts use fund exemptions, treaty caps and allowance without claiming a refund', async ({ page }) => {
+  const broker = new BrokerFixture(); broker.cashActivities = [cashRecord('dividend', 'DIV', 100, 'Dividend from FUND'), cashRecord('withheld', 'DIVNRA', -30, 'DIV tax withholding on $100 at 30% for tax country DEU')];
+  broker.assetCatalog = [{ symbol: 'FUND', name: 'Example ETF', class: 'us_equity' }]; await broker.install(page);
+  await page.route('https://api.frankfurter.dev/**', route => route.fulfill({ json: [{ date: '2026-03-31', rate: .8, base: 'USD', quote: 'EUR' }] }));
+  await broker.connected(page); await page.getByRole('link', { name: 'taxes', exact: true }).click();
+  await expect(page.locator('.tax-summary h2')).toHaveText('$0.00'); expect((await report(page)).estimate).toMatchObject({ tax: 24, excessWithholding: 6 });
+  await page.getByRole('button', { name: 'Germany', exact: true }).click(); await page.getByLabel('Allowance already used (EUR)').fill('1000');
+  await expect(page.locator('.tax-summary h2')).toHaveText('€8.44');
+  expect((await report(page)).estimate).toMatchObject({ foreignTaxCredit: 12, taxBeforeCredit: 21.1 });
+  await page.getByLabel('Instrument filter').selectOption('all');
+  await page.getByLabel('FUND tax treatment').selectOption('equity-fund');
+  await expect(page.locator('.tax-summary h2')).toHaveText('€5.91');
+  await page.getByLabel('Allowance already used (EUR)').fill('0');
+  await expect(page.locator('.tax-summary h2')).toHaveText('€0.00');
+  expect((await report(page)).estimate).toMatchObject({ foreignTaxCredit: 0, unusedForeignTax: 8.4 });
+  broker.cashActivities = [cashRecord('exempt', 'DIVTXEX', 30, 'Tax-exempt distribution from FUND')];
+  await page.getByRole('button', { name: 'United States', exact: true }).click();
+  await page.getByRole('button', { name: 'Refresh dividends and fees', exact: true }).click();
+  await expect(page.getByRole('region', { name: 'Dividends, fees and withholding', exact: true })).toContainText('$30.00');
+  await expect(page.locator('.tax-summary h2')).toHaveText('$0.00');
+  expect((await report(page)).cashActivities.totals).toMatchObject({ grossDividends: 30, taxableDividends: 0 });
+  expect(broker.errors).toEqual([]); expect(broker.writes).toEqual([]);
+});
+
+test('dividend and fee import failures are incomplete until retried, with complete pagination and replacement', async ({ page }) => {
+  const broker = new BrokerFixture(); broker.cashActivities = Array.from({ length: 101 }, (_, i) => cashRecord(`div-${i}`, 'DIV', 1));
+  await broker.install(page); let fail = true;
+  await page.route('**/v2/account/activities?*', route => new URL(route.request().url()).searchParams.get('activity_types')?.startsWith('DIV,') && fail
+    ? route.fulfill({ status: 403, json: { message: 'Cash activities unavailable' } }) : route.fallback());
+  await broker.connected(page); await page.getByRole('link', { name: 'taxes', exact: true }).click();
+  const cashPanel = page.getByRole('region', { name: 'Dividends, fees and withholding', exact: true });
+  await expect(cashPanel).toContainText('coverage is unknown'); expect(await report(page)).toMatchObject({ estimate: null, cashActivities: { complete: false, totals: null } });
+  fail = false; await page.getByRole('button', { name: 'Refresh dividends and fees', exact: true }).click();
+  await expect(page.locator('.tax-summary h2')).toHaveText('$24.24'); expect((await report(page)).cashActivities.rows).toHaveLength(101);
+  broker.cashActivities[100].net_amount = '2'; await page.getByRole('button', { name: 'Refresh dividends and fees', exact: true }).click();
+  await expect(page.locator('.tax-summary h2')).toHaveText('$24.48'); expect((await report(page)).cashActivities.rows).toHaveLength(101);
+  expect(broker.errors).toEqual([]); expect(broker.writes).toEqual([]);
+});
+
 for (const standalone of [false, true]) test(`${standalone ? 'standalone' : 'development'} counts cash and sweep interest without any closed trades`, async ({ page }, info) => {
   const broker = new BrokerFixture();
   broker.interestActivities = [cashInterest('paid-cash', 100),
@@ -53,12 +134,12 @@ for (const standalone of [false, true]) test(`${standalone ? 'standalone' : 'dev
     return route.fulfill({ json: [{ date: '2026-01-30', rate: .8, base: 'USD', quote: 'EUR' }, { date: '2026-02-27', rate: .9, base: 'USD', quote: 'EUR' }] });
   });
   await broker.connected(page); await page.getByRole('link', { name: 'taxes', exact: true }).click();
-  await expect(page.locator('.tax-summary h2')).toHaveText('$36.00');
+  await expect(page.locator('.tax-summary h2')).toHaveText('$21.00');
   const us = await report(page);
   expect(us).toMatchObject({ includedLots: 0, cashInterest: { complete: true, total: 150, totalUsd: 150 }, estimate: { tax: 36, interestIncome: 150, capitalTax: 0 } });
   expect(us.cashInterest.rows).toHaveLength(6); expect(us.cashInterest.rows.find((row: { id: string }) => row.id === 'paid-sweep')).toMatchObject({ amountSource: 'sweep_qty', netAmountUsd: 0, quantity: 50 });
   await page.getByLabel('Interest income rate (%)', { exact: true }).fill('30');
-  await expect(page.locator('.tax-summary h2')).toHaveText('$45.00');
+  await expect(page.locator('.tax-summary h2')).toHaveText('$30.00');
   await page.getByRole('button', { name: 'Germany', exact: true }).click();
   await expect(page.locator('.tax-summary h2')).toHaveText('€0.00');
   await page.getByLabel('Allowance already used (EUR)').fill('1000');
@@ -78,16 +159,16 @@ for (const standalone of [false, true]) test(`${standalone ? 'standalone' : 'dev
   await page.setViewportSize({ width: 1280, height: 900 });
   const pdf = await pdfReport(page, info.outputPath('cash-interest.pdf'));
   expect(pdf.split('\n')[0]).toContain('125,00 Euro'); expect(pdf.split('\n')[0]).toContain('32,97 Euro');
-  expect(pdf).toContain('paid-sweep'); expect(pdf).toContain('sweep_qty'); expect(pdf).toContain('Review withholding');
+  expect(pdf).not.toContain('paid-sweep'); expect(pdf).not.toContain('sweep_qty'); expect(pdf).toContain('Monthly interest summary'); expect(pdf).toContain('Review withholding');
   await page.getByRole('button', { name: 'United States', exact: true }).click();
   await page.getByLabel('Tax year', { exact: true }).selectOption('2025');
   await expect(page.locator('.tax-summary h2')).toHaveText('$239.76');
   expect((await report(page)).cashInterest.rows).toHaveLength(1);
   await page.getByLabel('Tax year', { exact: true }).selectOption('2026');
-  await expect(page.locator('.tax-summary h2')).toHaveText('$45.00');
+  await expect(page.locator('.tax-summary h2')).toHaveText('$30.00');
   await expect(page.locator('.tax-saved')).toContainText('encrypted');
   await page.reload(); await unlock(page);
-  await expect(page.locator('.tax-summary h2')).toHaveText('$45.00');
+  await expect(page.locator('.tax-summary h2')).toHaveText('$30.00');
   expect(broker.requests.filter(url => url.searchParams.get('activity_types') === 'INT,INTNRA,INTTW')).toHaveLength(1);
   expect(broker.errors).toEqual([]); expect(broker.writes).toEqual([]);
 });
@@ -96,15 +177,18 @@ test('interest import failures remain explicit, with retry and last complete cov
   const broker = new BrokerFixture(); broker.activities = activities().slice(0, 2);
   await broker.install(page);
   let fail = true;
-  await page.route('**/v2/account/activities?*', route => fail
+  await page.route('**/v2/account/activities?*', route => new URL(route.request().url()).searchParams.get('activity_types') !== 'INT,INTNRA,INTTW' ? route.fallback() : fail
     ? route.fulfill({ status: 403, json: { message: 'Interest endpoint unavailable' } })
     : route.fulfill({ json: [cashInterest('paid', 100)] }));
   await broker.connected(page); await page.getByRole('link', { name: 'taxes', exact: true }).click();
   await expect(page.getByRole('region', { name: 'Cash interest', exact: true })).toContainText('Interest coverage is unknown');
+  const cashPanel = page.getByRole('region', { name: 'Dividends, fees and withholding', exact: true });
+  await expect(cashPanel.getByText('Tax withheld, net of refunds', { exact: true }).locator('..').locator('dd')).toHaveText('—');
   await expect(page.locator('.tax-summary h2')).toHaveText('—');
   expect(await report(page)).toMatchObject({ estimate: null, cashInterest: { complete: false, total: null, totalUsd: null } });
   fail = false; await page.getByRole('button', { name: 'Refresh interest', exact: true }).click();
   await expect(page.locator('.tax-summary h2')).toHaveText('$54.00');
+  await expect(cashPanel.getByText('Tax withheld, net of refunds', { exact: true }).locator('..').locator('dd')).toHaveText('$0.00');
   fail = true; await page.getByRole('button', { name: 'Refresh interest', exact: true }).click();
   await expect(page.getByRole('region', { name: 'Cash interest', exact: true })).toContainText('Showing the last complete import');
   expect(await report(page)).toMatchObject({ cashInterest: { complete: true, total: 100, error: expect.stringContaining('last complete import') }, estimate: { tax: 54 } });
@@ -177,7 +261,7 @@ for (const standalone of [false, true]) test(`${standalone ? 'standalone' : 'dev
   await expect(page.getByRole('region', { name: 'Sales without prior buys', exact: true }).locator('tbody td').last()).toHaveText('j');
   const usPdf = await pdfReport(page, info.outputPath('taxes-us.pdf'));
   expect(usPdf).toContain('USD 148.80'); expect(usPdf).toContain('PAPER ACCOUNT: simulated trades');
-  expect(usPdf).toContain('Instrument classifications'); expect(usPdf).toContain('Manual override.');
+  expect(usPdf).toContain('Trading totals by instrument'); expect(usPdf).toContain('(manual)');
   expect(usPdf).toContain('closed short'); expect(usPdf.replace(/\s+/g, '')).toContain('AAPL260320C00200000');
   await page.getByLabel('Short-term rate (%)', { exact: true }).fill('37');
   await expect(page.locator('.tax-summary h2')).toHaveText('$164.40');
@@ -196,7 +280,7 @@ for (const standalone of [false, true]) test(`${standalone ? 'standalone' : 'dev
   expect(germany).toMatchObject({ approach: 'germany', currency: 'EUR', estimate: { tax: 164.05, taxable: 586 }, germanBuckets: { stockGain: 570, otherGain: 16 } });
   expect(germany.lots[0]).toMatchObject({ cost: 450, proceeds: 560, gain: 110, entryFx: { date: '2024-01-03', rate: .9, source: 'ECB' } });
   const germanPdf = await pdfReport(page, info.outputPath('taxes-germany.pdf'));
-  expect(germanPdf).toContain('EUR 164.05'); expect(germanPdf).toContain('0.9 EUR/USD; ECB;');
+  expect(germanPdf).toContain('EUR 164.05'); expect(germanPdf).toContain('transaction-date rate');
   expect(germanPdf).toContain('Capital-income tax'); expect(germanPdf).toContain('Church tax');
   const germanCover = germanPdf.split('\n')[0];
   expect(germanCover).toContain('Steuerübersicht 2026'); expect(germanCover).toContain('586,00 Euro');
@@ -271,13 +355,16 @@ test('an unfinished fill import cannot produce a tax estimate', async ({ page })
   await expect(page.locator('.tax-summary h2')).toHaveText('—');
   const partial = await report(page);
   expect(partial.completeHistory).toBe(false); expect(partial.estimate).toBeNull();
+  const fees = page.getByText('Trading fees in included realized lots', { exact: true }).locator('..').locator('dd');
+  await expect(fees).toHaveText('—');
   release();
   await expect(page.locator('.history-sync')).toContainText('102 fills saved');
   await expect(page.locator('.tax-summary h2')).toHaveText('$122.40');
+  await expect(fees).toHaveText('$0.00');
   expect(broker.errors).toEqual([]); expect(broker.writes).toEqual([]);
 });
 
-test('PDF export includes every lot beyond the visible table and works without network access', async ({ page }, info) => {
+test('PDF summary includes all lots beyond the visible table while JSON retains their IDs, offline', async ({ page }, info) => {
   const broker = new BrokerFixture();
   broker.activities = Array.from({ length: 250 }, (_, i) => ({
     ...fill(`record-${String(i).padStart(4, '0')}`, i % 2 ? 'sell' : 'buy', 1, i % 2 ? 110 : 100, '2026-03-02'),
@@ -291,11 +378,15 @@ test('PDF export includes every lot beyond the visible table and works without n
   await page.context().setOffline(true);
   const text = await pdfReport(page, info.outputPath('taxes-all-lots.pdf'));
   expect(text).toContain('125 matched lots: 125 included'); expect(text).toContain('USD 300.00');
-  expect(text).toContain('record-0248'); expect(text).toContain('record-0249');
+  expect(text).not.toContain('record-0248'); expect(text).not.toContain('record-0249');
+  expect(text).toContain('12,500.00'); expect(text).toContain('13,750.00'); expect(text).toContain('1,250.00');
+  expect(text.split('\n').length).toBeLessThanOrEqual(12);
+  const detailed = await report(page); expect(detailed.lots).toHaveLength(125);
+  expect(detailed.lots.at(-1)).toMatchObject({ entryId: 'record-0248', exitId: 'record-0249' });
   expect(broker.errors).toEqual([]); expect(broker.writes).toEqual([]);
 });
 
-test('large German reports offer complete downloadable parts of at most 200 pages', async ({ page }, info) => {
+test('large German histories produce a short single PDF and retain full JSON detail', async ({ page }, info) => {
   test.setTimeout(90000);
   const broker = new BrokerFixture();
   broker.activities = Array.from({ length: 5000 }, (_, i) => ({
@@ -310,31 +401,17 @@ test('large German reports offer complete downloadable parts of at most 200 page
   await page.getByRole('button', { name: 'Germany', exact: true }).click();
   await expect(page.locator('.tax-summary')).toContainText('2500 included · 0 excluded · 0 pending');
   await page.context().setOffline(true);
-  await page.getByRole('button', { name: 'Download PDF', exact: true }).click();
-  const parts = page.getByRole('region', { name: 'PDF report parts', exact: true });
-  await expect(parts).toBeVisible({ timeout: 30000 });
-  const buttons = parts.getByRole('button'), count = await buttons.count(); expect(count).toBeGreaterThan(1);
-  let text = '', pages = 0;
-  for (let i = 0; i < count; i++) {
-    const pending = page.waitForEvent('download'); await buttons.nth(i).click(); const download = await pending;
-    expect(download.suggestedFilename()).toContain(`-part-${String(i + 1).padStart(2, '0')}-of-${String(count).padStart(2, '0')}.pdf`);
-    await download.saveAs(info.outputPath(download.suggestedFilename()));
-    const task = getDocument({ data: new Uint8Array(await readFile((await download.path())!)), useSystemFonts: true });
-    try {
-      const doc = await task.promise; expect(doc.numPages).toBeLessThanOrEqual(200); pages += doc.numPages;
-      for (let p = 1; p <= doc.numPages; p++) {
-        const content = await (await doc.getPage(p)).getTextContent();
-        text += content.items.map(item => 'str' in item ? item.str : '').join(' ') + '\n';
-      }
-    } finally { await task.destroy(); }
-  }
-  expect(pages).toBeGreaterThan(200); expect(text).toContain('Steuerübersicht 2026');
-  expect(text).toContain('2500. AAPL'); expect(text).toContain('record-00000'); expect(text).toContain('record-04999');
+  const text = await pdfReport(page, info.outputPath('large-german-summary.pdf'));
+  expect(text.split('\n').length).toBeLessThanOrEqual(12);
+  expect(text).toContain('2500 matched lots: 2500 included');
+  expect(text).toContain('225,000.00'); expect(text).toContain('247,500.00'); expect(text).toContain('22,500.00');
+  expect(text).not.toContain('record-00000'); expect(text).not.toContain('record-04999');
+  const detailed = await report(page); expect(detailed.lots).toHaveLength(2500);
+  expect(detailed.lots.at(-1)).toMatchObject({ entryId: 'record-04998', exitId: 'record-04999' });
+  await expect(page.getByRole('region', { name: 'PDF report parts', exact: true })).toHaveCount(0);
   await page.getByLabel('Stock-loss carryforward (EUR)', { exact: true }).fill('100');
-  await expect(parts).toHaveCount(0);
-  await page.getByRole('button', { name: 'Download PDF', exact: true }).click();
-  await expect(page.getByRole('button', { name: 'Creating PDF…', exact: true })).toBeVisible();
-  await page.getByRole('button', { name: 'United States', exact: true }).click(); await expect(parts).toHaveCount(0);
+  const updated = await pdfReport(page, info.outputPath('large-german-summary-updated.pdf'));
+  expect(updated).not.toEqual(text); expect(updated).toContain('22,400.00');
   await expect(page.getByRole('button', { name: 'Download PDF', exact: true })).toBeEnabled();
   expect(broker.errors).toEqual([]); expect(broker.writes).toEqual([]);
 });
@@ -590,7 +667,9 @@ for (const standalone of [false, true]) test(`${standalone ? 'standalone' : 'dev
   expect(updated.germanBuckets).toMatchObject({ stockGain: 8, otherGain: 117, exemptionReduction: 30 });
   const pdf = await pdfReport(page, info.outputPath('best-effort-germany.pdf'));
   expect(pdf).toContain('BEST EFFORT'); expect(pdf).toContain('EUR 25.58'); expect(pdf).toContain('German investment categories');
-  expect(pdf).toContain('30% fund exemption selected'); expect(pdf).toContain('still-open');
+  expect(pdf).toContain('30% fund exemption selected'); expect(pdf).not.toContain('still-open');
+  expect(pdf).toContain('Unmatched sales / open shorts'); expect(pdf).toContain('OPEN');
+  expect(updated.salesWithoutPriorBuy[0].fill.id).toBe('still-open');
   await expect(page.locator('.tax-saved')).toHaveText('Settings encrypted on this device');
   await page.reload(); await unlock(page); await broker.ready(page);
   await expect(page.locator('.tax-summary h2')).toHaveText('€25.58');

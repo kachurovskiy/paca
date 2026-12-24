@@ -53,6 +53,6 @@ export function TaxInstrumentReview({ symbols, classifications, manual, loading,
       {matches.length > visible && <button class="tax-more" onClick={() => setVisible(value => value + 50)}>Show more instruments ({matches.length - visible} remaining)</button>}
     </>}
     {!matches.length && <p class="tax-help">{!symbols.length ? 'Instruments appear after buys and sells are matched.' : filter === 'review' && !query ? 'No general assumptions to refine. Choose All instruments to inspect the categories.' : 'No instruments match this filter.'}</p>}
-    <p class="tax-help">Fund exemptions apply only to German long fund sales when selected. The default is 0%. New manual choices take precedence; earlier stock-only choices are reset for this broader estimate.</p>
+    <p class="tax-help">Selected fund exemptions apply to German long fund sales and distributions. The default is 0%. New manual choices take precedence; earlier stock-only choices are reset for this broader estimate.</p>
   </section>;
 }

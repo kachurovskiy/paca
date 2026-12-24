@@ -1,14 +1,12 @@
 import { PDFDocument, StandardFonts, rgb, type PDFFont, type PDFPage } from 'pdf-lib';
-import type { FxRate } from './ledger';
 import type { TaxReport } from './report';
 import { instrumentLabels } from './instrument';
-import { germanPdfEvidence } from './pdf-evidence';
+import { pdfSummary } from './pdf-summary';
 
 const portraitWidth = 595.28, portraitHeight = 841.89, margin = 40, bottom = 48;
 const ink = rgb(.075, .09, .13), muted = rgb(.35, .39, .44), accent = rgb(.12, .29, .72);
 const pale = rgb(.95, .96, .98), line = rgb(.85, .87, .91);
 const decimal = (value: number | null) => value === null ? 'Unavailable' : value.toLocaleString('en-US', { minimumFractionDigits: 2, maximumFractionDigits: 2 });
-const fxText = (rate?: FxRate) => rate ? `${rate.rate} EUR/USD; ${rate.source}; fixing ${rate.date}` : 'Missing';
 
 /** Local, text-based PDF. No browser printing, external fonts, uploads or remote rendering. */
 export async function taxReportPdf(report: TaxReport, signal?: AbortSignal): Promise<Uint8Array> {
@@ -72,7 +70,7 @@ export async function taxReportPdf(report: TaxReport, signal?: AbortSignal): Pro
   const heading = (text: string) => { ensure(65); y -= 10; paragraph(text, 13, bold, accent); };
   const table = async (label: string, headers: string[], proportions: number[], rows: Iterable<string[]>, keepTogether = false, compact = false) => {
     const widths = proportions.map(value => contentWidth * value / proportions.reduce((sum, item) => sum + item, 0));
-    const size = 8, leading = compact ? 10 : 11, padding = compact ? 6 : 12;
+    const size = 9, leading = compact ? 11 : 12, padding = compact ? 6 : 12;
     const header = () => {
       const cells = headers.map((value, i) => wrap(value, widths[i] - 12, size, bold));
       const space = Math.max(...cells.map(cell => cell.length)) * leading + padding;
@@ -115,28 +113,33 @@ export async function taxReportPdf(report: TaxReport, signal?: AbortSignal): Pro
     y -= 10;
   };
   const money = (value: number | null) => `${report.currency} ${decimal(value)}`;
+  const cash = report.cashActivities, totals = cash.totals;
+  const summary = pdfSummary(report);
   nextPage();
   if (report.approach === 'germany') {
-    const estimate = report.completeHistory && report.cashInterest.complete && !report.blockers.length && report.estimate && 'capital' in report.estimate ? report.estimate : null;
+    const estimate = report.completeHistory && report.cashInterest.complete && cash.complete && !report.blockers.length && report.estimate && 'capital' in report.estimate ? report.estimate : null;
     const euro = (value: number | undefined) => value === undefined ? 'Nicht verfügbar'
       : `${value.toLocaleString('de-DE', { minimumFractionDigits: 2, maximumFractionDigits: 2 })} Euro`;
     paragraph(`Steuerübersicht ${report.year}`, 22, bold);
     paragraph('BEST EFFORT · SCHÄTZUNG', 10, bold, accent);
     paragraph('Jahresübersicht im Stil einer Steuerbescheinigung', 11, regular, muted);
     if (report.account.environment === 'paper') paragraph('PAPER-KONTO: simulierte Trades ohne steuerliche Wirkung.', 10, bold);
-    paragraph(estimate ? 'Berechnete Beträge für die einbezogenen Trades und Guthabenzinsen dieses Depots.'
+    paragraph(estimate ? 'Berechnete Beträge für Trades, Dividenden und Guthabenzinsen dieses Depots.'
       : 'Unvollständige Berechnung. Beträge sind noch nicht verfügbar; offene Punkte folgen in den Berechnungsdetails.', 10);
     y -= 10;
     // Keep the five familiar certificate rows on the cover, ahead of variable-length
     // account IDs, import errors and the detailed audit trail. These are modeled
     // amounts, not evidence of tax withheld or direct Anlage KAP field mappings.
     const rows: [string, string, number | undefined][] = [
-      ['Höhe der Kapitalerträge', 'Trades und Guthabenzinsen nach Verlustverrechnung und Teilfreistellungen, vor Sparer-Pauschbetrag.', estimate ? Math.max(0, estimate.net) : undefined],
+      ['Höhe der Kapitalerträge', 'Erträge nach Transaktionskosten, Verlustverrechnung und Teilfreistellungen, vor Sparer-Pauschbetrag.', estimate ? Math.max(0, estimate.net) : undefined],
       ['Höhe des in Anspruch genommenen Sparer-Pauschbetrages', 'In dieser Berechnung berücksichtigt; anderweitig genutzte Beträge sind bereits abgezogen.', estimate?.allowanceApplied],
-      ['Kapitalertragsteuer', 'Berechnete Steuer, kein bescheinigter Steuerabzug.', estimate?.capital],
+      ['Kapitalertragsteuer', 'Berechnet nach anrechenbarer ausländischer Steuer; kein bescheinigter Steuerabzug.', estimate?.capital],
       ['Solidaritätszuschlag', 'Berechneter Zuschlag zur Kapitalertragsteuer.', estimate?.solidarity],
       ['Kirchensteuer zur Kapitalertragsteuer', 'Berechnet mit dem gewählten Kirchensteuersatz.', estimate?.church],
     ];
+    if (totals && totals.withholding !== 0) rows.push(
+      ['Ausländischer Steuerabzug laut Alpaca', 'Importierte Einbehalte abzüglich Erstattungen; kein deutscher Steuerabzug.', totals.withholding],
+      ['Angerechnete ausländische Steuer', 'Geschätzte Anrechnung unter Beachtung der angesetzten Grenzen.', estimate?.foreignTaxCredit]);
     const amountWidth = 135, divider = width - margin - amountWidth;
     for (const [label, note, value] of rows) {
       const labels = wrap(label, contentWidth - amountWidth - 16, 10, regular);
@@ -153,7 +156,7 @@ export async function taxReportPdf(report: TaxReport, signal?: AbortSignal): Pro
     y -= 18;
     paragraph(`Geschätzte Steuerbelastung insgesamt: ${euro(estimate?.tax)}`, 12, bold);
     paragraph('Keine amtliche Steuerbescheinigung. Die Steuerbeträge sind Schätzungen und kein Nachweis einbehaltener oder gezahlter Steuern.', 9, regular, muted);
-    paragraph('Importierte Guthabenzinsen sind einbezogen. Dividenden und weitere nicht erfasste Erträge fehlen. Berechnungsdetails, Zinszahlungen und offene Positionen folgen auf den nächsten Seiten.', 9, regular, muted);
+    paragraph('Importierte Dividenden, Guthabenzinsen, Handelskosten und anrechenbare Quellensteuer sind berücksichtigt. Transfergebühren sind separat ausgewiesen. Details und offene Positionen folgen.', 9, regular, muted);
     nextPage();
   }
   paragraph('Annual investment estimate', 22, bold);
@@ -162,9 +165,10 @@ export async function taxReportPdf(report: TaxReport, signal?: AbortSignal): Pro
   paragraph(report.status.toUpperCase(), 10, bold, accent);
   if (report.account.environment === 'paper') paragraph('PAPER ACCOUNT: simulated trades, not taxable activity.', 10, bold);
   paragraph(report.assumptions[0]);
-  paragraph(report.estimate ? money(report.estimate.tax) : 'Tax estimate unavailable', 26, bold);
-  paragraph('Tax on included trades and cash interest, before unentered adjustments.', 9, regular, muted);
+  paragraph(report.estimate ? money('remainingTax' in report.estimate ? report.estimate.remainingTax : report.estimate.tax) : 'Tax estimate unavailable', 26, bold);
+  paragraph('Estimated tax remaining after applicable withholding / credits. No automatic refund is claimed.', 9, regular, muted);
   paragraph(`Account: ${report.account.broker} / ${report.account.id} / ${report.account.environment}`, 9);
+  paragraph('Annual tax summary. Download JSON for the complete transaction records, broker identifiers, fee allocations and individual exchange rates.', 9, regular, muted);
   paragraph(`Generated: ${report.generatedAt}\nHistory checked: ${report.historyCheckedAt === undefined ? 'Not checked' : new Date(report.historyCheckedAt).toISOString()}
 Import: ${report.completeHistory ? 'Complete' : 'Incomplete'}; status: ${report.historyStatus ?? 'Unknown'}; basis: ${report.basisMethod}; currency: ${report.currency}`, 9);
   if (report.historyError) paragraph(`History refresh error: ${report.historyError}`, 9);
@@ -174,13 +178,17 @@ ${report.unsupportedFills.length} unsupported fills; ${report.salesWithoutPriorB
   if (report.blockers.length) { heading('Items requiring review'); report.blockers.forEach(value => paragraph(value, 9)); }
   if (report.estimate) {
     const estimate = report.estimate;
-    const totals = [['Gross realized gain', money(report.grossGains!.shortTerm + report.grossGains!.longTerm)],
+    const totals = [['Realized trading gain after fees', money(report.grossGains!.shortTerm + report.grossGains!.longTerm)],
       ['Cash interest income', money(report.cashInterest.total)], ['Taxable income after inputs', money(estimate.taxable)]];
     if ('shortNet' in estimate) totals.push(['Short-term gain after netting', money(estimate.shortNet)], ['Long-term gain after netting', money(estimate.longNet)],
-      ['Tax on interest income', money(estimate.interestTax)], ['Potential ordinary-income deduction, up to', money(estimate.deduction)], ['Loss after maximum deduction (before carryover worksheet)', money(estimate.remainingLoss)]);
+      ['Tax on interest income', money(estimate.interestTax)], ['Tax on dividends', money(estimate.dividendTax)], ['Federal withholding applied', money(estimate.withholdingApplied)],
+      ['Estimated tax remaining', money(estimate.remainingTax)], ['Excess withholding (review, not a claimed refund)', money(estimate.excessWithholding)],
+      ['Potential ordinary-income deduction, up to', money(estimate.deduction)], ['Loss after maximum deduction (before carryover worksheet)', money(estimate.remainingLoss)]);
     else totals.push(['Shares after stock-loss inputs', money(estimate.stockNet)], ['Other investments and interest after general-loss inputs', money(estimate.otherNet)],
       ['Allowance applied', money(estimate.allowanceApplied)], ['Capital-income tax', money(estimate.capital)],
-      ['Solidarity surcharge', money(estimate.solidarity)], ['Church tax', money(estimate.church)], ['Remaining stock loss', money(estimate.remainingLoss)], ['Remaining general loss', money(estimate.remainingOtherLoss)]);
+      ['Solidarity surcharge', money(estimate.solidarity)], ['Church tax', money(estimate.church)],
+      ['German tax before foreign credit', money(estimate.taxBeforeCredit)], ['Foreign tax credit applied', money(estimate.foreignTaxCredit)], ['Unused foreign credit (review)', money(estimate.unusedForeignTax)],
+      ['Remaining stock loss', money(estimate.remainingLoss)], ['Remaining general loss', money(estimate.remainingOtherLoss)]);
     totals.push(['Estimated tax', money(estimate.tax)]);
     await table('Calculation summary', ['Item', 'Amount'], [3, 1], totals, true);
   }
@@ -193,6 +201,7 @@ ${report.unsupportedFills.length} unsupported fills; ${report.salesWithoutPriorB
   const inputs = report.approach === 'us' ? [
     ['Short-term scenario rate (%)', input.shortRate], ['Long-term scenario rate (%)', input.longRate],
     ['Interest income scenario rate (%)', input.interestRate],
+    ['Ordinary dividend rate (%)', input.dividendRate], ['Verified qualified dividends (USD)', input.qualifiedDividends],
     ['Short-term loss carryforward (USD)', input.shortLoss], ['Long-term loss carryforward (USD)', input.longLoss],
     ['Short-term net adjustment (USD)', input.shortAdjustment], ['Long-term net adjustment (USD)', input.longAdjustment],
     ['Married filing separately', input.separate ? 'Yes' : 'No'],
@@ -204,8 +213,8 @@ ${report.unsupportedFills.length} unsupported fills; ${report.salesWithoutPriorB
   ];
   await table('Calculation inputs', ['Setting', 'Value'], [3, 1], inputs.map(([label, value]) => [label, value || '(empty)']), true);
   paragraph(report.approach === 'us'
-    ? 'Net each capital-gain category, offset opposite-sign balances, then apply the selected scenario rates. Add paid cash interest at its separate ordinary-income rate. No tax benefit is subtracted for a net loss.'
-    : 'Capital-income tax = taxable gain / (4 + church-tax rate as a decimal). Solidarity = 5.5% of that tax; church tax = the selected rate times that tax.', 9);
+    ? 'Net capital-gain categories including capital distributions, then apply scenario rates. Add interest and dividends, then subtract applicable federal withholding. No tax benefit is subtracted for a net capital loss.'
+    : 'Capital-income tax = (taxable income - 4 x eligible foreign tax credit) / (4 + church-tax rate as a decimal). Solidarity and church tax use that reduced tax.', 9);
   if (report.missingExchangeRateDates?.length) {
     heading('Missing EUR rates'); paragraph(report.missingExchangeRateDates.join(', '), 9);
   }
@@ -214,76 +223,69 @@ ${report.unsupportedFills.length} unsupported fills; ${report.salesWithoutPriorB
   paragraph(`Interest import: ${interest.complete ? 'complete' : 'incomplete'}; checked: ${interest.checkedAt ? new Date(interest.checkedAt).toISOString() : 'Not checked'}.`, 9);
   if (interest.error) paragraph(interest.error, 9);
   paragraph(`Included positive INT payments: USD ${decimal(interest.totalUsd)}; report currency: ${money(interest.total)}.`, 9);
-  paragraph('Negative INT entries and INTNRA/INTTW withholding adjustments are retained below for review. They do not reduce income or estimated tax automatically. Broker payment dates are used; reconcile corrections and withholding against statements.', 9);
-  if (interest.rows.length) await table('Interest payment evidence', ['Broker ID / date', 'Type / description', 'USD / report amount', 'FX / treatment'], [150, 125, 100, 140],
-    interest.rows.map(row => [ `${row.id}\n${row.date}\nPayment: ${row.paymentDate}`, `${row.type} / ${row.status}\n${row.description}\n${row.symbol}`,
-      `USD ${decimal(row.amountUsd)}\n${money(row.amount)}\nSource: ${row.amountSource}\nNet cash USD ${decimal(row.netAmountUsd)}${row.amountSource === 'sweep_qty' ? `\nSweep quantity: ${row.quantity}` : ''}`,
-      `${report.approach === 'germany' ? fxText(row.fx) : 'USD (no conversion)'}\n${row.treatment}` ]), false, true);
+  paragraph('Negative INT entries are retained for review. Interest withholding also appears in the tax-paid overview; it does not reduce gross interest. Broker payment dates are used; reconcile corrections and withholding against statements.', 9);
+  if (summary.interest.length) await table('Monthly interest summary', ['Month', 'Treatment', 'Entries', 'USD', report.currency], [70, 180, 55, 105, 105],
+    summary.interest.map(row => [row.month, row.treatment, String(row.count), decimal(row.usd), decimal(row.amount)]), false, true);
   else paragraph(interest.complete ? `No interest activities returned for ${report.year}.` : 'Interest coverage is unknown.', 9);
-  if (report.approach === 'us' && report.classifications && Object.keys(report.classifications).length) {
-    await table('Instrument classifications', ['Symbol / treatment', 'Broker name', 'Source / reason'], [100, 210, 205],
-      Object.entries(report.classifications).map(([symbol, item]) => [
-        `${symbol}\n${instrumentLabels[item.treatment ?? 'other']}`, item.name || 'Unavailable',
-        `${item.source}\n${item.reason}${item.checkedAt ? `\nChecked: ${new Date(item.checkedAt).toISOString()}` : ''}`,
-      ]));
-  }
-  if (report.approach === 'germany') {
-    const evidence = germanPdfEvidence(report);
+  heading('Dividends, expenses and tax already paid');
+  paragraph(`Cash activity import: ${cash.complete ? 'complete' : 'incomplete'}; checked: ${cash.checkedAt ? new Date(cash.checkedAt).toISOString() : 'Not checked'}.`, 9);
+  if (cash.error) paragraph(cash.error, 9);
+  if (totals) await table('Cash income and expenses', ['Item', report.currency], [3, 1], [
+    ['Gross included dividends / distributions (before withholding)', money(totals.grossDividends)],
+    ['Dividends after selected fund exemptions', money(totals.taxableDividends)],
+    ['Tax withheld, net of refunds', money(totals.withholding)],
+    ['Trading fees paid this year', money(totals.feesPaid.trading)], ['Trading fees in included realized lots', money(cash.realizedTradingFees)],
+    ['Transfer / conversion fees paid (cash cost, no automatic deduction)', money(totals.feesPaid.transfer)],
+    ['Other fees paid (cash cost, review deduction)', money(totals.feesPaid.other)],
+  ], true);
+  else paragraph('Cash income, expense and withholding coverage is incomplete.', 9);
+  if (summary.dividends.length) {
     nextPage(true);
-    paragraph('Lot references', 13, bold, accent);
-    paragraph('Each lot references its entry and exit fills (F). Fill references give the full broker ID, execution timestamp, tax date and exchange-rate reference (R). L = long; S = short. Longs acquire at entry and dispose at exit; shorts dispose at entry and acquire at exit. The realized date is listed for every lot.', 9);
-    await table('Categories and status codes', ['Code', 'Meaning'], [1, 7], [
-      ...evidence.categories.map(({ ref, value }) => [ref, instrumentLabels[value]]),
-      ...evidence.statuses.map(({ ref, value }) => [ref, value]),
-    ], false, true);
-    if (evidence.notes.length) await table('Lot assumptions', ['Note', 'Assumption'], [1, 10],
-      evidence.notes.map(({ ref, value }) => [ref, value]), false, true);
-    nextPage();
-    await table('Matched sale lots', ['Lot / symbol', 'Entry / exit', 'Realized', 'Quantity', 'Cost USD', 'Proceeds USD', 'Cost EUR', 'Proceeds EUR', 'Gain EUR', 'After exemption EUR', 'Category / L-S / status', 'Notes'],
-      [64, 64, 64, 48, 62, 62, 62, 62, 62, 62, 96, 44], evidence.lots.map(({ lot, number, entry, exit, category, status, notes }) => [
-        `${number}. ${lot.symbol}`, `${entry} / ${exit}`, lot.realized, String(lot.qty), decimal(lot.costUsd), decimal(lot.proceedsUsd),
-        decimal(lot.cost), decimal(lot.proceeds), decimal(lot.gain), decimal(lot.taxableGain), `${category} / ${lot.direction === 'short' ? 'S' : 'L'} / ${status}`, notes,
+    await table('Annual dividends by instrument', ['Instrument / treatment', 'Income / status', 'Entries', 'Gross USD', `Gross ${report.currency}`, `Taxable ${report.currency}`],
+      [210, 210, 45, 85, 100, 100], summary.dividends.map(row => [
+        `${row.symbol} / ${instrumentLabels[row.instrument]}`, `${row.type} / ${row.treatment}`, String(row.count), decimal(row.usd), decimal(row.amount), decimal(row.taxable),
       ]), false, true);
-    if (evidence.fills.length) {
-      nextPage();
-      await table('Matching fills', ['Ref', 'Broker fill ID', 'Execution timestamp (UTC offset retained)', 'Side', 'Tax date', 'FX ref'],
-        [40, 280, 240, 50, 90, 50], evidence.fills.map(({ ref, value }) => [ref, value.id, value.timestamp, value.side, value.date, value.rate]), false, true);
-      await table('Exchange rates', ['Ref', 'Transaction date', 'EUR per USD / source / fixing date'], [45, 100, 400],
-        evidence.rates.map(({ ref, value }) => [ref, value.date, fxText(value.rate ?? undefined)]), false, true);
-    }
-    if (evidence.classifications.length) {
-      await table('Instrument classifications', ['Symbol', 'Category', 'Broker name', 'Evidence'], [80, 60, 540, 70],
-        evidence.classifications.map(item => [item.symbol, item.category, item.name, item.evidence]), false, true);
-      await table('Classification evidence', ['Ref', 'Source', 'Checked at', 'Reason'], [40, 140, 180, 390],
-        evidence.decisions.map(({ ref, value }) => [ref, value.source, value.checkedAt ? new Date(value.checkedAt).toISOString() : 'Not checked', value.reason]), false, true);
-    }
-  } else {
-    nextPage();
-    await table('Matched sale lots', ['Lot / symbol', 'Acquired / disposed / realized', 'Quantity', `Cost ${report.currency}`, `Proceeds ${report.currency}`, `Gain ${report.currency}`, 'Status / term'],
-      [55, 85, 45, 70, 70, 70, 120], report.lots.map((lot, i) => [
-        `${i + 1}. ${lot.symbol}`, `${lot.acquired}\n${lot.disposed}\n${lot.realized}`, String(lot.qty), decimal(lot.cost), decimal(lot.proceeds), decimal(lot.gain),
-        `${lot.status}\n${lot.direction} / ${lot.term}-term`,
-      ]));
-    if (report.lots.length) {
-      nextPage();
-      await table('Matching and conversion details', ['Lot / symbol', 'Fill IDs and execution timestamps (UTC offsets retained)', 'Original USD amounts', 'EUR conversion'],
-        [55, 195, 95, 170], report.lots.map((lot, i) => [
-          `${i + 1}. ${lot.symbol}`, `Entry: ${lot.entryId}\n${lot.openedAt}\nExit: ${lot.exitId}\n${lot.closedAt}`,
-          `Cost: ${decimal(lot.costUsd)}\nProceeds: ${decimal(lot.proceedsUsd)}`,
-          `${instrumentLabels[lot.instrument]}\nNo FX conversion (USD)\n${lot.assumptions.join(' ')}`,
-        ]));
-    }
   }
-  if (report.unsupportedFills.length) await table('Unsupported fills (excluded)', ['Symbol / side', 'Execution timestamp', 'Quantity / price (USD)', 'Fill ID'], [120, 145, 95, 155],
-    report.unsupportedFills.map(fill => [fill.symbol + ' / ' + fill.side, fill.transactionTime, `${fill.qty} / ${fill.price}`, fill.id]));
-  if (report.salesWithoutPriorBuy.length) {
-    paragraph('These quantities remain unmatched after considering later purchases. They may be open short entries or missing acquisition history; no cost basis or gain is invented.', 9);
-    await table('Sales without prior buys (excluded)', ['Symbol', 'Execution timestamp', 'Unmatched qty / price (USD)', 'Fill ID'], [80, 145, 130, 160],
-      report.salesWithoutPriorBuy.map(({ fill, qty }) => [fill.symbol, fill.transactionTime, `${qty} / ${fill.price}`, fill.id]));
+  if (summary.withholding.length) {
+    paragraph('Withholding is shown separately from gross income. Positive amounts are tax paid; negative amounts are refunds. Credit candidates are before annual limits; the calculation summary shows the credit actually used. Entries requiring review are counted separately.', 9);
+    await table('Monthly withholding summary', ['Month / type', 'Status / entries', 'Tax paid USD', `Tax paid ${report.currency}`, `Credit candidate ${report.currency}`, 'Review entries'],
+      [95, 110, 85, 85, 100, 70], summary.withholding.map(row => [
+        `${row.month} / ${row.type}`, `${row.status} / ${row.count}`, decimal(row.usd), decimal(row.amount), report.approach === 'germany' ? decimal(row.candidate) : 'See federal payment total', String(row.review),
+      ]), false, true);
   }
+  if (summary.fees.length) {
+    paragraph('Cash fees paid this year differ from fees assigned to realized trades, which can include earlier purchase fees. Trading fees are already included in cost basis or net proceeds. Fees on open positions wait until realization; transfer and other account costs have no automatic deduction.', 9);
+    await table('Monthly fees by category', ['Month / category', 'Treatment / status', 'Entries', 'Cost USD', `Cost ${report.currency}`], [130, 180, 55, 75, 75],
+      summary.fees.map(row => [`${row.month} / ${row.category}`, `${row.treatment} / ${row.status}`, String(row.count), decimal(row.usd), decimal(row.amount)]), false, true);
+  }
+  const included = summary.trades.filter(row => row.status === 'Included');
+  const instrument = (row: typeof summary.trades[number]) => `${row.symbol} / ${instrumentLabels[row.instrument]}${report.classifications?.[row.symbol]?.source === 'manual' ? ' (manual)' : ''}`;
+  if (included.length) {
+    nextPage(true);
+    paragraph('Annual realized trading totals', 15, bold, accent);
+    paragraph(`All ${report.includedLots} included matched lots contribute to these instrument totals. Cost and proceeds include trading fees. Long and short positions stay separate${report.approach === 'us' ? ', as do short-term and long-term gains' : ''}. Manual classifications are marked.`, 9);
+    if (report.approach === 'germany') paragraph('Each purchase and sale is converted separately into EUR using its transaction-date rate. Totals sum those converted amounts; they do not use an average exchange rate.', 9);
+    await table('Trading totals by instrument', ['Instrument / treatment', 'Position', 'Lots', `Cost ${report.currency}`, `Proceeds ${report.currency}`, `Gain ${report.currency}`, `After exemption ${report.currency}`],
+      [200, 90, 45, 95, 95, 95, 110], included.map(row => [instrument(row),
+        `${row.direction === 'short' ? 'Short' : 'Long'}${report.approach === 'us' ? ` / ${row.term}-term` : ''}`, String(row.count),
+        decimal(row.cost), decimal(row.proceeds), decimal(row.gain), decimal(row.taxableGain),
+      ]), false, true);
+  }
+  const excluded = summary.trades.filter(row => row.status !== 'Included');
+  if (excluded.length) await table('Trading exceptions', ['Instrument / treatment', 'Reason', 'Lots', 'Quantity'], [220, 180, 50, 65],
+    excluded.map(row => [instrument(row), row.status, String(row.count), String(row.qty)]), false, true);
+  if (summary.unsupported.length) await table('Unsupported instruments (excluded)', ['Symbol / side', 'Entries', 'Quantity'], [300, 90, 125],
+    summary.unsupported.map(row => [`${row.symbol} / ${row.side}`, String(row.count), String(row.qty)]), false, true);
+  if (summary.unmatched.length) {
+    paragraph('Unmatched sales may be open short entries or missing acquisition history. No cost basis or gain is invented.', 9);
+    await table('Unmatched sales / open shorts', ['Symbol', 'Entries', 'Remaining quantity'], [300, 90, 125],
+      summary.unmatched.map(row => [row.symbol, String(row.count), String(row.qty)]), false, true);
+  }
+  const notes = [...new Set(report.lots.flatMap(lot => lot.assumptions))];
+  if (notes.length) { heading('Trading assumptions'); notes.forEach(note => paragraph(note, 9)); }
   nextPage(false); heading('Method and limitations');
   report.assumptions.forEach((value, i) => paragraph(`${i + 1}. ${value}`));
-  paragraph('Amounts are rounded for display; calculations retain precision until the tax components are rounded. PDF and JSON use the same report snapshot. Characters outside the built-in font are written as [U+codepoint].', 9, regular, muted);
+  paragraph('Amounts are rounded for display; calculations retain precision until the tax components are rounded. PDF summaries and the full JSON export use the same calculation snapshot. Characters outside the built-in font are written as [U+codepoint].', 9, regular, muted);
   heading('Sources');
   for (const source of report.sources) { ensure(50); paragraph(source.title, 10, bold); paragraph(source.url, 8, regular, muted); }
   const pages = pdf.getPages();

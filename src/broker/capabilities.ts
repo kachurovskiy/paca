@@ -1,5 +1,10 @@
 import type { Account, Asset, AssetReference, MarketClock, Order, OrderRequest, Position, TradeActivitiesPage } from '../core/types';
 import type { InterestActivity } from '../core/cash-interest';
+import type { CashActivity } from '../core/cash-activity';
+
+export interface TaxCashReads {
+  getTaxCashActivities(options?: { pageToken?: string; signal?: AbortSignal }): Promise<{ activities: CashActivity[]; nextPageToken: string | null }>;
+}
 
 export interface InterestReads {
   getInterestActivities(options?: { pageToken?: string; signal?: AbortSignal }): Promise<{ activities: InterestActivity[]; nextPageToken: string | null }>;

@@ -33,7 +33,8 @@ describe('US planning estimate', () => {
 describe('German private stock estimate', () => {
   it('applies remaining allowance after stock losses and includes solidarity', () => {
     expect(germanEstimate(5000, { ...defaultInputs(), stockLoss: '1000', allowanceUsed: '250' }))
-      .toEqual({ net: 4000, stockNet: 4000, otherNet: 0, taxable: 3250, allowanceApplied: 750, remainingLoss: 0, remainingOtherLoss: 0, capital: 812.5, solidarity: 44.69, church: 0, tax: 857.19 });
+      .toEqual({ net: 4000, stockNet: 4000, otherNet: 0, taxable: 3250, allowanceApplied: 750, remainingLoss: 0, remainingOtherLoss: 0, capital: 812.5, solidarity: 44.69, church: 0, tax: 857.19,
+        foreignTaxCredit: 0, unusedForeignTax: 0, taxBeforeCredit: 857.19 });
   });
   it('handles joint allowance and retains stock losses without spending the allowance', () => {
     expect(germanEstimate(2500, { ...defaultInputs(), joint: true })).toMatchObject({ taxable: 500, tax: 131.88, allowanceApplied: 2000 });

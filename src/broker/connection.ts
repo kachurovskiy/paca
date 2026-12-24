@@ -1,7 +1,7 @@
 import { type StockFeed } from '../core/stream';
 import type { Credentials } from '../core/types';
 import { AlpacaApi } from './alpaca';
-import { type AccountReads, type AssetReads, type BrokerMutations, type InterestReads } from './capabilities';
+import { type AccountReads, type AssetReads, type BrokerMutations, type InterestReads, type TaxCashReads } from './capabilities';
 import type { MarketReads, MarketStream } from './reads';
 import { AlpacaStream } from './stream';
 import { ApiActivity } from '../core/api-activity';
@@ -22,6 +22,7 @@ export function createBroker(credentials: Credentials, feed: StockFeed = 'sip') 
   const mutations: BrokerMutations = Object.freeze({ submitOrder: api.submitOrder.bind(api), cancelOrder: api.cancelOrder.bind(api) });
   const assets: AssetReads = Object.freeze({ getAssetCatalog: api.getAssetCatalog.bind(api) });
   const interest: InterestReads = Object.freeze({ getInterestActivities: api.getInterestActivities.bind(api) });
+  const taxCash: TaxCashReads = Object.freeze({ getTaxCashActivities: api.getTaxCashActivities.bind(api) });
   const stream: MarketStream = Object.freeze<MarketStream>({
     watchCrypto(pairs, listener) {
       const unsubscribe = crypto.addListener(listener);
@@ -35,7 +36,7 @@ export function createBroker(credentials: Credentials, feed: StockFeed = 'sip') 
     },
     addListener: socket.addListener.bind(socket),
     setOwnerSubscriptions: socket.setOwnerSubscriptions.bind(socket), removeOwner: socket.removeOwner.bind(socket) });
-  return { activity, account, assets, interest, market, mutations, stream,
+  return { activity, account, assets, interest, taxCash, market, mutations, stream,
     routeFeed: socket.setFeed.bind(socket),
     connect: () => socket.connect(),
     stopReads: () => { api.abortReads(); socket.dispose(); crypto.dispose(); },

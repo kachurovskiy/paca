@@ -42,6 +42,7 @@ export class BrokerFixture {
   positions: Record<string, unknown>[] = [];
   activities: Record<string, unknown>[] = [];
   interestActivities: Record<string, unknown>[] = [];
+  cashActivities: Record<string, unknown>[] = [];
   assetCatalog: Record<string, unknown>[] = [];
   requests: URL[] = [];
   socketUrls: string[] = [];
@@ -143,6 +144,11 @@ export class BrokerFixture {
           const cursor = query.get('page_token'), start = cursor ? this.interestActivities.findIndex(item => item.id === cursor) + 1 : 0;
           if (cursor && !start) return json({ message: 'Unknown interest cursor' }, 400);
           return json(this.interestActivities.slice(start, start + Number(query.get('page_size') ?? 100)));
+        }
+        if (query.get('activity_types')?.startsWith('DIV,')) {
+          const cursor = query.get('page_token'), start = cursor ? this.cashActivities.findIndex(item => item.id === cursor) + 1 : 0;
+          if (cursor && !start) return json({ message: 'Unknown cash cursor' }, 400);
+          return json(this.cashActivities.slice(start, start + Number(query.get('page_size') ?? 100)));
         }
         if (this.badHistory) return json([{ activity_type: 'FILL', id: 'broken' }]);
         if (!path.endsWith('/FILL')) return json([]);
