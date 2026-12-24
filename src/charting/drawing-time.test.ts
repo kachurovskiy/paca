@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest';
-import { drawingAtInterval, drawingInSession } from './drawing-time';
+import { drawingAtInterval, drawingInSession, drawingPoint } from './drawing-time';
 import { initialWorkspace, readWorkspace, workspaceForStorage, type ChartPoint, type Drawing } from './workspace';
 
 const minute=60, hour=3600, day=86400;
@@ -87,6 +87,33 @@ describe('drawing times across chart intervals',()=>{
 });
 
 describe('intraday drawing sessions',()=>{
+  it('keeps regular-session whitespace anchors visible after completion, reload and later history',()=>{
+    const future=point('2026-03-09T22:00',hour),marked=drawingPoint(future,'SPY',hour,false);
+    expect(marked).toEqual({...future,regularSpace:true});
+    const d=line([point('2026-03-09T19:00',hour),marked]);
+    const workspace=initialWorkspace(['SPY']);workspace.syncDrawings=true;workspace.charts[0].drawings=[d];
+    const restored=readWorkspace({get:()=>JSON.parse(JSON.stringify(workspaceForStorage(workspace)))},[]);
+    for(const chart of restored.charts){
+      expect(chart.drawings).toEqual([d]);
+      for(const data of [hours,[...hours,candle('2026-03-09T22:00')]]){
+        expect(drawingInSession(chart.drawings[0],data,hour,false)).toBe(true);
+        expect(drawingAtInterval(chart.drawings[0],data,hour)).toEqual(d);
+      }
+    }
+    // Genuine extended-session anchors still follow the existing visibility rules.
+    expect(drawingInSession(line([future]),hours,hour,false)).toBe(false);
+    expect(drawingInSession({...d,session:'extended'},hours,hour,false)).toBe(false);
+  });
+  it('updates whitespace context when moving an anchor and leaves daily and continuous instruments alone',()=>{
+    const future=point('2026-03-09T22:00',hour),marked=drawingPoint(future,'SPY',hour,false);
+    expect(drawingPoint(marked,'SPY',hour,true)).toEqual(future);
+    expect(drawingPoint({...marked,time:utc('2026-03-09T19:00')},'SPY',hour,false).regularSpace).toBeUndefined();
+    expect(drawingPoint(future,'SPY',day,false)).toBe(future);
+    for(const symbol of ['ETH/USD','SPX','US10Y'])expect(drawingPoint(future,symbol,hour,false)).toBe(future);
+    const regular=point('2026-03-09T19:00',hour);
+    expect(drawingPoint(regular,'SPY',hour,false)).toBe(regular);
+    expect(drawingPoint({time:future.time,price:11},'SPY',hour,false).regularSpace).toBe(true);
+  });
   it('keeps regular anchors and prices unchanged through Ext round trips across DST',()=>{
     const d=line([point('2026-03-06T17:00',hour,20,'high'),point('2026-03-09T19:00',hour,12,'close')]);
     const saved=structuredClone(d);

@@ -112,6 +112,7 @@ export function initialWorkspace(symbols: string[]): Workspace {
 const record = (v: unknown): v is Record<string, unknown> => !!v && typeof v === 'object' && !Array.isArray(v);
 const point = (v: unknown): v is ChartPoint => record(v) && typeof v.time === 'number' && Number.isFinite(v.time) && typeof v.price === 'number' && Number.isFinite(v.price) && v.price > 0
   && (v.interval === undefined || INTERVALS.some(t=>t.seconds===v.interval))
+  && (v.regularSpace === undefined || v.regularSpace === true)
   && (v.snap === undefined || typeof v.snap === 'string' && ['open','high','low','close'].includes(v.snap));
 const drawingTool = (value: unknown): value is DrawingTool => DRAWING_TOOLS.includes(value as DrawingTool);
 function trendlineCondition(value: unknown): value is TrendlineCondition {

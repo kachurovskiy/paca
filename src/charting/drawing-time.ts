@@ -11,6 +11,15 @@ const day = 86400;
 const at = (bars: Candle[], time: number) => lowerBound(bars,time,b=>b.time);
 const dateOf = (time:number) => new Date(time*1000).toISOString().slice(0,10);
 
+/** Remember where an intraday anchor was placed, including extrapolated empty space.
+ * Recompute on a time edit; price-only edits retain the original session context. */
+export function drawingPoint(point: ChartPoint, symbol: string, interval: number, extended: boolean): ChartPoint {
+  const regularSpace = !extended && interval < day && !isCryptoPair(symbol) && !reference(symbol) && !regularCandle(point);
+  if (!!point.regularSpace === regularSpace) return point;
+  const {regularSpace: _regularSpace, ...value} = point;
+  return regularSpace ? {...value, regularSpace:true} : value;
+}
+
 function period(date: string, interval: number) {
   const start = Date.parse(date)/1000;
   if (interval === day) return [start,start+day];
@@ -109,6 +118,7 @@ export function drawingInSession(drawing: Drawing, bars: Candle[], interval: num
   const displayed = drawingAtInterval(drawing,bars,interval);
   return drawing.points.every((point,i) => {
     if (!Number.isFinite(new Date(point.time*1000).getTime())) return false;
+    if (point.regularSpace) return true;
     const source = point.interval ?? (!freehand(drawing.tool) && legacyDaily(point.time,true) ? day : 0);
     if (source < day && !regularCandle(point)) return false;
     const projected = displayed.points[i];

@@ -4,6 +4,7 @@ import type { ChartConfig, ChartPoint, Drawing, DrawingTool } from '../charting/
 import { translatePrice } from '../charting/bars-pattern';
 import { defaultDrawingColor } from '../charting/drawing-colors';
 import { defaultDrawingScale } from '../charting/drawing-scale';
+import { drawingPoint } from '../charting/drawing-time';
 import { cursorTool, freehand, pathTool, pointsNeeded, positionTool, textTool } from '../charting/tools';
 import { dragPosition, positionLevels, positionPoints, type PositionHandle } from '../charting/position-drawing';
 import { measurement } from '../charting/measurement';
@@ -41,6 +42,10 @@ export function attachDrawingInput({element, chart, main, layer, state, bars, ti
   // Shift borrows the two-point gesture without changing the toolbar or drawing history.
   let ruler: {readout:HTMLOutputElement; fixed:boolean} | undefined;
   const activeTool=():DrawingTool=>ruler?'Measure':state().tool;
+  const inSession=(point:ChartPoint)=>{
+    const {symbol,extended}=state().config;
+    return drawingPoint(point,symbol,interval(),extended);
+  };
   const coordinates=(event:PointerEvent)=>{
     const rect=element.getBoundingClientRect();
     return {x:event.clientX-rect.left-chart.priceScale('left').width(),y:event.clientY-rect.top};
@@ -61,8 +66,8 @@ export function attachDrawingInput({element, chart, main, layer, state, bars, ti
     const tool=activeTool(),{magnet}=state();
     const step=interval();
     const time=timeAtIndex(freehand(tool)&&!magnet?position:Math.round(position),ts,step);
-    if(freehand(tool)&&!magnet)return {time,price};
-    const point={time,price,interval:step};
+    if(freehand(tool)&&!magnet)return inSession({time,price});
+    const point=inSession({time,price,interval:step});
     if(time>data.at(-1)!.time||time<data[0].time)return point;
     const lo=candleIndex(data,time);
     const bar=lo&&time-data[lo-1].time<data[lo].time-time?data[lo-1]:data[lo];
@@ -75,7 +80,7 @@ export function attachDrawingInput({element, chart, main, layer, state, bars, ti
     }
     const fields=['high','low','open','close'] as const;
     const snap=fields.reduce((best,key)=>Math.abs(bar[key]-price)<Math.abs(bar[best]-price)?key:best);
-    return {time:bar.time,price:bar[snap],interval:step,snap};
+    return inSession({time:bar.time,price:bar[snap],interval:step,snap});
   };
 
   let points:ChartPoint[]=[];
@@ -96,7 +101,7 @@ export function attachDrawingInput({element, chart, main, layer, state, bars, ti
     if(positionTool(tool)&&points.length===2){
       const [a,b]=points,ts=times(),step=interval();
       const end=a.time===b.time?timeAtIndex(indexAtTime(a.time,ts,step)+18,ts,step):b.time;
-      points=positionPoints(a,{...b,time:end},positionLevels(tool,points));
+      points=positionPoints(a,inSession({...b,time:end}),positionLevels(tool,points));
     }
     const {symbol,scale}=state().config;
     return {id:'preview',symbol,tool,points,color:defaultDrawingColor(tool),scale:defaultDrawingScale(tool,scale)};
@@ -229,7 +234,7 @@ export function attachDrawingInput({element, chart, main, layer, state, bars, ti
       const shiftTime=(time:number)=>timeAtIndex(indexAtTime(time,ts,step)+shift,ts,step);
       const next=drag.handle?dragPosition(drawing.tool,displayed.points,drag.handle,point.price-origin.price,shiftTime)?.map((p,i)=>{
         const original=drawing.points[i]??drawing.points[1];
-        return p.time===(displayed.points[i]??displayed.points[1]).time?{...original,price:p.price}:{...p,interval:step};
+        return p.time===(displayed.points[i]??displayed.points[1]).time?{...original,price:p.price}:inSession({...p,interval:step});
       }):
         drawing.points.map((p,i)=>{
           if(index>=0)return i===index?point:p;
@@ -237,7 +242,7 @@ export function attachDrawingInput({element, chart, main, layer, state, bars, ti
           const pattern=drawing.tool==='Bars pattern';
           if(pattern&&i<2)return p;
           const price=translatePrice(p.price,origin.price,point.price,pattern&&state().config.scale==='log');
-          return shift===0?{...p,price}:{price,time:shiftTime(displayed.points[i].time),interval:step};
+          return shift===0?{...p,price}:inSession({price,time:shiftTime(displayed.points[i].time),interval:step});
         });
       if(!next||next.some(p=>p.price<=0))return;
       layer.preview(drag.preview={...drawing,points:next});consume(event);

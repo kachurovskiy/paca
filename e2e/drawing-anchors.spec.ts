@@ -1,5 +1,19 @@
 import { test, expect, type Page } from '@playwright/test';
-import { BrokerFixture } from './support/broker';
+import { BrokerFixture, PASSWORD, unlock } from './support/broker';
+import { VaultCipher } from '../src/core/vault';
+import type { Workspace } from '../src/charting/workspace';
+
+const trackHandles=(page:Page)=>page.evaluateHandle(()=>{
+  const points:{x:number;y:number}[]=[];
+  const original=CanvasRenderingContext2D.prototype.arc;
+  CanvasRenderingContext2D.prototype.arc=function(x,y,r,...args){
+    if(r===3&&this.fillStyle==='#2962ff'&&this.canvas.closest('.chart-canvas')){
+      points.push({x,y});if(points.length>2)points.shift();
+    }
+    return original.call(this,x,y,r,...args);
+  };
+  return points;
+});
 
 async function setup(page:Page, standalone:boolean, lastDay:number) {
   const broker = new BrokerFixture();
@@ -24,19 +38,61 @@ async function setup(page:Page, standalone:boolean, lastDay:number) {
     await pane.getByLabel('Fit loaded history for SPY').click();
     await painted();
   };
-  const handles=await page.evaluateHandle(()=>{
-    const points:{x:number;y:number}[]=[];
-    const original=CanvasRenderingContext2D.prototype.arc;
-    CanvasRenderingContext2D.prototype.arc=function(x,y,r,...args){
-      if(r===3&&this.fillStyle==='#2962ff'&&this.canvas.closest('.chart-canvas')){
-        points.push({x,y});if(points.length>2)points.shift();
-      }
-      return original.call(this,x,y,r,...args);
-    };
-    return points;
-  });
+  const handles=await trackHandles(page);
   return {broker,days,pane,canvas,fit,handles,painted};
 }
+
+for(const standalone of [false,true])for(const mode of ['normal','log'])test(`${standalone?'standalone':'development'} ${mode} regular-session trendline survives its second click, dragging and reload in future whitespace`,async({page},info)=>{
+  const {broker,days,pane,canvas,fit,painted,handles}=await setup(page,standalone,17);
+  await page.getByRole('button',{name:'1h',exact:true}).click();
+  await page.getByLabel('Ext',{exact:true}).uncheck();
+  await page.getByLabel('Price scale',{exact:true}).selectOption(mode);
+  await fit(days.length*8);
+  const box=(await canvas.boundingBox())!;
+  const x=(fraction:number)=>box.x+box.width*fraction,y=(fraction:number)=>box.y+box.height*fraction;
+  await page.mouse.move(x(.65),y(.5));await page.mouse.down();
+  await page.mouse.move(x(.35),y(.5),{steps:12});await page.mouse.up();await painted();
+  const tool=page.getByLabel('Drawing tool',{exact:true});
+  await tool.selectOption('Trend line');
+  await page.mouse.click(x(.32),y(.6));await page.mouse.move(x(.82),y(.3));
+  await expect(canvas.locator('.chart-future-date')).toHaveText(/^Est\./);
+  await page.mouse.click(x(.82),y(.3));await expect(tool).toHaveValue('Cursor');
+  await page.getByRole('button',{name:'Object tree',exact:true}).click();
+  await expect(page.locator('.object-list>div')).toHaveCount(1);
+  // Clear preview strokes: the committed object must paint again and be selectable.
+  await painted();await handles.evaluate(p=>{p.length=0;});
+  await pane.getByLabel('Fit loaded history for SPY').click();await painted();
+  await expect.poll(()=>handles.evaluate(p=>p.length)).toBe(2);
+  const [start]=await handles.evaluate(p=>p.slice());
+  await page.mouse.click(box.x+start.x,box.y+start.y);
+  await expect(pane.locator('.drawing-edit')).toBeVisible();
+
+  const salt=await page.evaluate(()=>JSON.parse(localStorage.getItem('paca.vault.1')!).salt);
+  const cipher=await VaultCipher.derive(PASSWORD,Uint8Array.from(Buffer.from(salt,'base64')));
+  const saved=async()=>{
+    const value=await page.evaluate(()=>localStorage.getItem('paca.vault.1.workspace'));
+    return (await cipher.open(JSON.parse(value!),'paca.vault.1.workspace') as Workspace).charts[0].drawings;
+  };
+  await expect.poll(async()=>(await saved())[0]?.points[1].regularSpace).toBe(true);
+  const before=await saved();
+  // Bring the future handle back on screen, then move it within empty space.
+  await page.mouse.move(x(.65),y(.5));await page.mouse.down();
+  await page.mouse.move(x(.35),y(.5),{steps:12});await page.mouse.up();await painted();
+  const end=(await handles.evaluate(p=>p.slice()))[1];
+  await page.mouse.move(box.x+end.x,box.y+end.y);await page.mouse.down();
+  await page.mouse.move(box.x+end.x-24,box.y+end.y+20,{steps:10});await page.mouse.up();
+  await expect.poll(saved).not.toEqual(before);
+  const moved=await saved();expect(moved[0].points[1].regularSpace).toBe(true);
+  await page.keyboard.press('Control+z');await expect.poll(saved).toEqual(before);
+  await page.keyboard.press('Control+Shift+z');await expect.poll(saved).toEqual(moved);
+  await page.screenshot({path:info.outputPath('completed-trendline.png')});
+  await page.reload();await unlock(page);await broker.ready(page);
+  const reloaded=await trackHandles(page);
+  await fit(days.length*8);await expect.poll(()=>reloaded.evaluate(p=>p.length)).toBe(2);
+  expect(await saved()).toEqual(moved);
+  await expect(page.getByLabel('Ext',{exact:true})).not.toBeChecked();
+  expect(broker.errors).toEqual([]);expect(broker.writes).toEqual([]);
+});
 
 for(const timezoneId of ['UTC','Europe/Berlin','America/Los_Angeles','Pacific/Kiritimati']) test.describe(timezoneId,()=>{
   test.use({timezoneId});
