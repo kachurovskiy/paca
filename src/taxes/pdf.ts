@@ -1,5 +1,6 @@
 import { PDFDocument, StandardFonts, rgb, type PDFFont, type PDFPage } from 'pdf-lib';
 import type { TaxReport } from './report';
+import { pdfTaxMethod } from './report';
 import { instrumentLabels } from './instrument';
 import { pdfSummary } from './pdf-summary';
 import { germanFilingGuide } from './german-filing';
@@ -123,7 +124,7 @@ export async function taxReportPdf(report: TaxReport, signal?: AbortSignal): Pro
     const euro = (value: number | null | undefined) => value === undefined || value === null ? 'Nicht verfügbar'
       : `${value.toLocaleString('de-DE', { minimumFractionDigits: 2, maximumFractionDigits: 2 })} Euro`;
     paragraph(`Steuerübersicht ${report.year}`, 22, bold);
-    paragraph('BEST EFFORT · SCHÄTZUNG', 10, bold, accent);
+    paragraph('Schätzung auf Grundlage der importierten Kontodaten', 9, regular, muted);
     if (report.account.environment === 'paper') paragraph('PAPER-KONTO: simulierte Trades ohne steuerliche Wirkung.', 9, bold);
     paragraph(`${filing.interim ? 'Zwischenstand – Steuerjahr noch nicht vollständig erfasst' : 'Datenstand'}: ${filing.asOf}.`, 9, bold);
     paragraph(filing.ready ? 'Beträge dieses Depots für die Steuererklärung. Fonds vor Teilfreistellung; Hinweise zur Übernahme auf der Folgeseite.'
@@ -140,9 +141,8 @@ export async function taxReportPdf(report: TaxReport, signal?: AbortSignal): Pro
     nextPage();
   }
   paragraph('Annual investment estimate', 22, bold);
-  paragraph('BEST EFFORT', 10, bold, accent);
   paragraph(title, 14, regular, muted);
-  paragraph(report.status.toUpperCase(), 10, bold, accent);
+  if (report.status === 'Incomplete estimate') paragraph(report.status.toUpperCase(), 10, bold, accent);
   if (report.account.environment === 'paper') paragraph('PAPER ACCOUNT: simulated trades, not taxable activity.', 10, bold);
   paragraph(report.assumptions[0]);
   paragraph(report.estimate ? money('remainingTax' in report.estimate ? report.estimate.remainingTax : report.estimate.tax) : 'Tax estimate unavailable', 26, bold);
@@ -211,6 +211,7 @@ ${report.unsupportedFills.length} unsupported fills; ${report.salesWithoutPriorB
   paragraph(`Interest import: ${interest.complete ? 'complete' : 'incomplete'}; checked: ${interest.checkedAt ? new Date(interest.checkedAt).toISOString() : 'Not checked'}.`, 9);
   if (interest.error) paragraph(interest.error, 9);
   paragraph(`Included positive INT payments: USD ${decimal(interest.totalUsd)}; report currency: ${money(interest.total)}.`, 9);
+  if (interest.rows.some(row => row.amountSource === 'sweep_qty')) paragraph('Cash-sweep interest (SWEEPFDIC) uses the credited quantity when the broker reports zero net cash.', 9);
   paragraph('Negative INT entries are retained for review. Interest withholding also appears in the tax-paid overview; it does not reduce gross interest. Broker payment dates are used; reconcile corrections and withholding against statements.', 9);
   if (summary.interest.length) await table('Monthly interest summary', ['Month', 'Treatment', 'Entries', 'USD', report.currency], [70, 180, 55, 105, 105],
     summary.interest.map(row => [row.month, row.treatment, String(row.count), decimal(row.usd), decimal(row.amount)]), false, true);
@@ -249,13 +250,13 @@ ${report.unsupportedFills.length} unsupported fills; ${report.salesWithoutPriorB
   const included = summary.trades.filter(row => row.status === 'Included');
   const instrument = (row: typeof summary.trades[number]) => {
     const classification = report.classifications?.[row.symbol];
-    const tag = classification?.source === 'manual' ? 'manual' : classification?.filingReview ? 'tax review' : classification?.source === 'curated reference' ? 'reference' : '';
+    const tag = classification?.source === 'manual' ? 'manual' : '';
     return `${row.symbol} / ${instrumentLabels[row.instrument]}${tag ? ` (${tag})` : ''}`;
   };
   if (included.length) {
     nextPage(true);
     paragraph('Annual realized trading totals', 15, bold, accent);
-    paragraph(`All ${report.includedLots} included matched lots contribute to these instrument totals. Cost and proceeds include trading fees. Long and short positions stay separate${report.approach === 'us' ? ', as do short-term and long-term gains' : ''}. Manual choices, issuer references and products needing German tax review are marked. Reference URLs, dates and classification reasons are in the JSON report.`, 9);
+    paragraph(`All ${report.includedLots} included matched lots contribute to these instrument totals. Cost and proceeds include trading fees. Long and short positions stay separate${report.approach === 'us' ? ', as do short-term and long-term gains' : ''}. Manual choices are marked. Classification sources and details are in the JSON report.`, 9);
     if (report.approach === 'germany') paragraph('Each purchase and sale is converted separately into EUR using its transaction-date rate. Totals sum those converted amounts; they do not use an average exchange rate.', 9);
     await table('Trading totals by instrument', ['Instrument / treatment', 'Position', 'Lots', `Cost ${report.currency}`, `Proceeds ${report.currency}`, `Gain ${report.currency}`, `After exemption ${report.currency}`],
       [200, 90, 45, 95, 95, 95, 110], included.map(row => [instrument(row),
@@ -276,10 +277,10 @@ ${report.unsupportedFills.length} unsupported fills; ${report.salesWithoutPriorB
   const notes = [...new Set(report.lots.flatMap(lot => lot.assumptions))];
   if (notes.length) { heading('Trading assumptions'); notes.forEach(note => paragraph(note, 9)); }
   nextPage(false); heading('Method and limitations');
-  report.assumptions.forEach((value, i) => paragraph(`${i + 1}. ${value}`));
+  pdfTaxMethod(report.approach).forEach(value => paragraph(value, 9));
   paragraph('Amounts are rounded for display; calculations retain precision until the tax components are rounded. PDF summaries and the full JSON export use the same calculation snapshot. Characters outside the built-in font are written as [U+codepoint].', 9, regular, muted);
   heading('Sources');
-  for (const source of report.sources) { ensure(50); paragraph(source.title, 10, bold); paragraph(source.url, 8, regular, muted); }
+  for (const source of report.sources) { ensure(35); paragraph(`${source.title}: ${source.url}`, 8, regular, muted); }
   const pages = pdf.getPages();
   pages.forEach((value, index) => {
     page = value;

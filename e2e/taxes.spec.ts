@@ -60,11 +60,12 @@ for (const standalone of [false, true]) test(`${standalone ? 'standalone' : 'dev
   await expect(page.getByRole('link', { name: 'Issuer / SEC reference' })).toHaveCount(4);
   const initial = await report(page);
   expect(initial.classifications.NINEQ).toMatchObject({ treatment: 'stock', source: 'curated reference', reference: { taxYear: 2026 } });
-  expect(initial.classifications.IBIT.filingReview).toContain('Spot bitcoin');
+  expect(initial.classifications.IBIT.taxAssumption).toContain('Spot bitcoin');
   await page.getByRole('button', { name: 'Germany', exact: true }).click();
   await expect(page.locator('.tax-summary h2')).toHaveText('€0.00');
   const pdf = await pdfReport(page);
-  expect(pdf).toContain('Sonderprodukt: IBIT'); expect(pdf).toContain('(tax review)'); expect(pdf).toContain('(reference)');
+  expect(pdf).toContain('IBIT'); expect(pdf).toContain('Automatische Berechnungsannahmen');
+  expect(pdf).not.toMatch(/Zuordnung prüfen|separat zuordnen|\(tax review\)|\(reference\)/);
   await page.getByLabel('NINEQ tax treatment').selectOption('exclude');
   await page.getByLabel('IBIT tax treatment').selectOption('fund');
   await page.getByRole('button', { name: 'Refresh classifications', exact: true }).click();
@@ -73,7 +74,7 @@ for (const standalone of [false, true]) test(`${standalone ? 'standalone' : 'dev
   const overridden = await report(page);
   expect(overridden.classifications.NINEQ).toMatchObject({ treatment: 'exclude', source: 'manual' });
   expect(overridden.classifications.IBIT).toMatchObject({ treatment: 'fund', source: 'manual' });
-  expect(overridden.classifications.IBIT.filingReview).toBeUndefined();
+  expect(overridden.classifications.IBIT.taxAssumption).toBeUndefined();
   await page.getByLabel('Instrument filter').selectOption('all');
   await page.getByLabel('NINEQ tax treatment').selectOption('');
   await page.getByLabel('IBIT tax treatment').selectOption('');
@@ -782,7 +783,7 @@ for (const standalone of [false, true]) test(`${standalone ? 'standalone' : 'dev
   expect(updated.estimate).toMatchObject({ stockNet: -12, otherNet: 97, remainingLoss: 12, taxable: 97 });
   expect(updated.germanBuckets).toMatchObject({ stockGain: 8, otherGain: 117, exemptionReduction: 30 });
   const pdf = await pdfReport(page, info.outputPath('best-effort-germany.pdf'));
-  expect(pdf).toContain('BEST EFFORT'); expect(pdf).toContain('EUR 25.58'); expect(pdf).toContain('German investment categories');
+  expect(pdf).toContain('Schätzung auf Grundlage'); expect(pdf).toContain('EUR 25.58'); expect(pdf).toContain('German investment categories');
   expect(pdf).toContain('30% fund exemption selected'); expect(pdf).not.toContain('still-open');
   expect(pdf).toContain('Unmatched sales / open shorts'); expect(pdf).toContain('OPEN');
   expect(updated.salesWithoutPriorBuy[0].fill.id).toBe('still-open');

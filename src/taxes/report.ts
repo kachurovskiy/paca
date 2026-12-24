@@ -76,12 +76,27 @@ export function taxAssumptions(approach: TaxApproach): string[] {
       : 'Share losses offset share gains only. General investment losses may offset remaining gains, dividends and interest. The allowance applies once after netting. German tax = (taxable income - 4 times eligible foreign credit) / (4 + church-tax rate). Solidarity/church tax use that reduced tax; lower-rate assessment is not modeled.',
     approach === 'us'
       ? 'Funds and other listed products use ordinary capital-gain scenario rates. Collectibles rates, section 1256, PFIC and partnership/K-1 rules are not modeled; refine the estimate using verified adjustments.'
-      : 'Funds default to no partial exemption. Selected equity/mixed-fund categories apply 30%/15% to long fund gains/losses and fund distributions. Verify eligibility and deduct previously assessed advance-tax amounts through the adjustment inputs. Special product rules, grandfathering and transitional basis rules are not modeled.',
+      : 'Funds default to no partial exemption. Selected equity/mixed-fund categories apply 30%/15% to long fund gains/losses and fund distributions. For automatic form reporting, closed fund shorts and other securities use general capital-income treatment in Anlage KAP without partial exemption; their losses also enter the other-loss detail. This is a planning assumption, not a product-specific tax determination. Prior advance-tax corrections, special product rules, grandfathering and transitional basis rules are not modeled.',
     approach === 'us'
       ? 'Ordinary dividends use the editable dividend rate. Only a user-verified qualified portion uses the long-term rate; reconcile Form 1099-DIV. Identified US NRA/backup/federal withholding is a tax payment, not an income deduction. Foreign/state or ambiguous withholding needs review. Excess payments are shown separately, not claimed as a refund; residency and treaty filing rules are not determined here.'
       : 'Matched DIVNRA withholding uses a best-effort US dividend treaty ceiling of 15% of gross income, reduced for selected fund exemptions. Matching requires the same payment date and a unique dividend based on symbol and/or the gross amount in the description. Refunds reduce credits. The annual credit is limited to available German tax before church-tax adjustment. Unmatched withholding, taxes potentially reclaimable abroad and withholding on cash interest are not automatically credited; review treaty eligibility and statements. Foreign withholding is not subtracted a second time from the remaining tax.',
     approach === 'us'
       ? 'Cash interest uses its separate ordinary-income scenario rate; it is not a short-term capital gain. Potential capital-loss deduction is capped at $3,000 ($1,500 married filing separately); no deduction tax benefit is subtracted. Actual deduction and carryforward depend on the Schedule D worksheet and other income.'
       : 'Cash interest uses EUR per USD on the broker payment date and joins general investment income without fund exemptions. Share losses cannot offset it. Allowance is €1,000 individual / €2,000 joint for the supported 2023–2026 years, applied once to gains and interest together. Enter the portion already used elsewhere; no automatic pooling with other accounts.',
+  ];
+}
+
+/** Short reader-facing method; the JSON retains taxAssumptions() in full. */
+export function pdfTaxMethod(approach: TaxApproach): string[] {
+  return [
+    'FIFO matching of imported trades, including supported ticker changes. Trading fees adjust purchase costs and sale proceeds. Dividends and paid cash interest are included; withholding is counted separately.',
+    'Manual instrument choices take precedence over dated issuer references and broker descriptions. Unclear products use the stated estimate. Amounts are rounded only for display and final tax components.',
+    approach === 'germany'
+      ? 'Germany: purchases and sales are converted separately at their transaction-date EUR rates. Stock losses stay in their own pool. The €1,000/€2,000 allowance and prior losses affect the estimate, not the gross form-entry figures. Funds default to no exemption; verified equity/mixed-fund choices apply 30%/15% to long fund gains and distributions.'
+      : 'United States: short- and long-term gains, dividends and interest use the selected scenario rates, with applicable withholding deducted. Brackets, state taxes and NIIT are not modeled. Wash-sale adjustments require reconciliation against replacement trades across all accounts.',
+    approach === 'germany'
+      ? 'Form amounts follow the stated automatic instrument assumptions. Prior fund advance-tax amounts, corporate-action basis adjustments and special-product rules are not modeled. The complete assumptions and evidence are retained in JSON.'
+      : 'Corporate-action basis adjustments, qualified-dividend eligibility and special-product rules (including collectibles, partnerships and PFICs) require reconciliation. Closed shorts use the cover date; borrow costs and substitute dividends are not modeled.',
+    'The PDF and JSON use the same calculation snapshot. The JSON contains the full assumptions, source references, classifications, transaction records, fee allocations and individual exchange rates.',
   ];
 }

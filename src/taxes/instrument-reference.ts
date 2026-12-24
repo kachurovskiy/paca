@@ -3,7 +3,7 @@ import type { Instrument } from './instrument';
 export interface InstrumentReference {
   symbol: string; name: string; treatment: Instrument; url: string; reason: string;
   aliases?: readonly string[];
-  filingReview?: string;
+  taxAssumption?: string;
 }
 
 // Independently selected public issuer/SEC facts, not a copied security database.
@@ -20,8 +20,8 @@ const fund = (symbol: string, name: string, url: string, aliases?: string[]): In
 });
 const trust = (symbol: string, name: string, url: string, asset: string): InstrumentReference => ({
   symbol, name, url, treatment: 'other',
-  reason: `${asset} trust: general securities estimate only. German product-specific treatment needs review.`,
-  filingReview: `${asset} trust; German tax treatment and form assignment are not established by its US product label.`,
+  reason: `${asset} trust: general securities treatment assumed, without partial exemption.`,
+  taxAssumption: `${asset} trust: automatically included as general securities income in Anlage KAP. This planning assumption is not established by the US product label.`,
 });
 
 export const instrumentReferences: readonly InstrumentReference[] = [

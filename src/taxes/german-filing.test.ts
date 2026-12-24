@@ -56,36 +56,32 @@ describe('German form-entry amounts', () => {
     expect(guide.rows.find(row => row.id === 'fund-dividends')?.field).toBe('Anlage KAP-INV\nZeile 8');
     expect(guide.notes.join(' ')).toContain('vorläufig als sonstige');
   });
-  it('does not put fund shorts into a partial-exemption field', () => {
+  it('automatically assigns fund shorts to KAP and long fund sales to KAP-INV exactly once', () => {
     const report = sampleTaxReport('germany', 2);
     report.lots[0].instrument = 'fund'; report.lots[0].direction = 'short';
     report.lots[1].instrument = 'fund';
     const guide = germanFilingGuide(report);
-    expect(guide.rows.find(row => row.id === 'income')?.amount).toBe(0);
+    expect(guide.rows.find(row => row.id === 'income')).toMatchObject({ amount: 110, field: 'Anlage KAP\nZeile 16' });
     expect(guide.rows.find(row => row.id === 'fund-sales')).toMatchObject({ field: 'Anlage KAP-INV\nZeile 26', amount: 110 });
-    expect(guide.rows.find(row => row.id === 'fund-shorts')).toMatchObject({ field: 'Zuordnung prüfen', amount: 110 });
-    expect(guide.notes.join(' ')).toContain('Ertragsfelder sind insoweit unvollständig');
-    expect(guide.rows.find(row => row.id === 'fund-shorts')?.label).toContain(report.lots[0].symbol);
+    expect(guide.rows.some(row => row.id === 'fund-shorts')).toBe(false);
+    expect(guide.notes.join(' ')).toContain('Automatische Berechnungsannahmen');
   });
-  it('separates unresolved trust products from both automatic forms without changing the estimate', () => {
+  it('includes trust products and fund shorts in KAP without changing the estimate or requiring classification review', () => {
     const report = sampleTaxReport('germany', 3);
     report.lots = report.lots.map((lot, i) => ({ ...lot, symbol: ['IBIT', 'SPY', 'NORMAL'][i], instrument: i === 1 ? 'fund' : 'other', direction: 'short' }));
     report.classifications = { IBIT: resolveInstrument(undefined, undefined, { symbol: 'IBIT', year: 2026 }) };
+    // Older exported reports may still carry review metadata; it must not omit income.
+    Object.assign(report.classifications.IBIT, { filingReview: 'Legacy product review flag' });
     const estimate = report.estimate;
     const guide = germanFilingGuide(report);
-    expect(guide.rows.find(row => row.id === 'income')?.amount).toBe(110);
-    expect(guide.rows.find(row => row.id === 'fund-shorts')).toMatchObject({ amount: 110, label: expect.stringContaining('SPY') });
-    expect(guide.rows.find(row => row.id === 'fund-shorts')?.label).not.toContain('IBIT');
-    expect(guide.rows.find(row => row.id === 'product-review-IBIT')).toMatchObject({ amount: 110, field: 'Zuordnung prüfen' });
+    expect(guide.rows.find(row => row.id === 'income')?.amount).toBe(330);
+    expect(guide.rows.every(row => row.field.startsWith('Anlage '))).toBe(true);
+    expect(guide.rows.some(row => /fund-shorts|product-review/.test(row.id))).toBe(false);
     expect(report.estimate).toBe(estimate);
     report.completeHistory = false;
-    expect(germanFilingGuide(report).rows.find(row => row.id === 'product-review-IBIT')?.amount).toBeNull();
-    report.completeHistory = true;
-    report.classifications.IBIT = resolveInstrument('other', undefined, { symbol: 'IBIT', year: 2026 });
-    expect(germanFilingGuide(report).rows.find(row => row.id === 'income')?.amount).toBe(220);
-    expect(germanFilingGuide(report).rows.some(row => row.id === 'product-review-IBIT')).toBe(false);
+    expect(germanFilingGuide(report).rows.every(row => row.amount === null)).toBe(true);
   });
-  it('keeps unresolved product distributions and their withholding out of automatic entries', () => {
+  it('includes automatically classified product distributions and matched withholding in their form fields', () => {
     const report = sampleTaxReport('germany', 0);
     report.classifications = { IBIT: resolveInstrument(undefined, undefined, { symbol: 'IBIT', year: 2026 }) };
     report.cashActivities.rows = cashTaxRows([
@@ -93,7 +89,19 @@ describe('German form-entry amounts', () => {
     ], 2026, 'germany', { IBIT: 'other' }, { '2026-03-31': { date: '2026-03-31', rate: .8, source: 'ECB' } });
     report.cashActivities.totals = { ...cashIncome(report.cashActivities.rows, 'germany'), feesPaid: { trading: 0, transfer: 0, other: 0 } };
     const values = Object.fromEntries(germanFilingGuide(report).rows.map(row => [row.id, row.amount]));
-    expect(values).toMatchObject({ income: 0, credit: 0, 'product-review-IBIT': 80, 'product-credit-review': 12 });
+    expect(values).toMatchObject({ income: 80, credit: 12 });
+  });
+  it('keeps fund-short losses in the other-loss detail even for equity and mixed fund classifications', () => {
+    const report = sampleTaxReport('germany', 4);
+    report.lots = report.lots.map((lot, i) => ({ ...lot, instrument: i % 2 ? 'mixed-fund' : 'equity-fund',
+      direction: i < 3 ? 'short' : 'long', gain: [150, -100, -.17, 200][i] }));
+    const values = Object.fromEntries(germanFilingGuide(report).rows.map(row => [row.id, row.amount]));
+    expect(values.income).toBeCloseTo(49.83);
+    expect(values['other-losses']).toBeCloseTo(100.17);
+    expect(values['stock-gains']).toBe(0); expect(values['stock-losses']).toBe(0);
+    expect(values['mixed-fund-sales']).toBe(200);
+    expect(values['equity-fund-sales']).toBeUndefined();
+    expect(values.income! + values['mixed-fund-sales']!).toBeCloseTo(report.lots.reduce((total, lot) => total + lot.gain!, 0));
   });
   it('flags uncalculated advance income even for held funds with no sale or distribution', () => {
     const report = sampleTaxReport('germany', 0); report.instruments = { HELD: 'equity-fund' };

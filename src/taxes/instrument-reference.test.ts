@@ -41,18 +41,18 @@ it.each(['Preferred Shares', 'Warrant', 'Units', 'Rights', '6.5% Notes', 'Levera
 
 it('uses references without a broker response and preserves manual decisions, including exclusions', () => {
   const context = { symbol: 'IBIT', year: 2026 };
-  expect(resolveInstrument(undefined, undefined, context)).toMatchObject({ treatment: 'other', filingReview: expect.stringContaining('Spot bitcoin') });
+  expect(resolveInstrument(undefined, undefined, context)).toMatchObject({ treatment: 'other', taxAssumption: expect.stringContaining('Spot bitcoin') });
   const manual = resolveInstrument('fund', undefined, context);
   expect(manual).toMatchObject({ source: 'manual', treatment: 'fund', name: 'iShares Bitcoin Trust' });
-  expect(manual.filingReview).toBeUndefined();
+  expect(manual.taxAssumption).toBeUndefined();
   expect(resolveInstrument('exclude', undefined, context).treatment).toBe('exclude');
-  expect(resolveInstrument(undefined, undefined, context).filingReview).toBeDefined();
+  expect(resolveInstrument(undefined, undefined, context).taxAssumption).toBeDefined();
 });
 
-it('retains explicit product-review reasons instead of assuming bullion and bitcoin trusts are ordinary funds', () => {
+it('retains explicit automatic tax assumptions for bullion and bitcoin trusts', () => {
   for (const symbol of ['IBIT', 'GLD', 'SLV']) {
     const item = resolve(symbol);
-    expect(item.treatment).toBe('other'); expect(item.filingReview).toBeTruthy();
+    expect(item.treatment).toBe('other'); expect(item.taxAssumption).toContain('Anlage KAP');
     expect(item.reference?.url).toMatch(/^https:\/\//);
   }
 });

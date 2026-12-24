@@ -9,7 +9,7 @@ export interface InstrumentClassification {
 export interface ResolvedInstrument extends InstrumentClassification {
   source: 'manual' | 'curated reference' | 'Alpaca asset catalog' | 'best-effort assumption';
   reference?: { url: string; reviewedOn: string; taxYear: number };
-  filingReview?: string;
+  taxAssumption?: string;
 }
 export const CLASSIFICATION_VERSION = 3;
 
@@ -60,7 +60,7 @@ export function resolveInstrument(manual: Instrument | undefined, automatic: Ins
   const reference = known ? { url: known.url, reviewedOn: REFERENCE_REVIEWED_ON, taxYear: REFERENCE_YEAR } : undefined;
   if (manual) return { treatment: manual, name: automatic?.name || known?.name || '', reason: 'Manual override.', checkedAt: automatic?.checkedAt ?? 0, source: 'manual', reference };
   if (known) return { treatment: known.treatment, name: known.name, reason: known.reason,
-    checkedAt: automatic?.checkedAt ?? 0, source: 'curated reference', reference, filingReview: known.filingReview };
+    checkedAt: automatic?.checkedAt ?? 0, source: 'curated reference', reference, taxAssumption: known.taxAssumption };
   if (automatic?.treatment) return { ...automatic, source: 'Alpaca asset catalog' };
   return { treatment: 'other', name: automatic?.name ?? '', reason: `${automatic?.reason ?? 'No broker classification available.'} Included using the general securities assumption.`,
     checkedAt: automatic?.checkedAt ?? 0, source: 'best-effort assumption' };
