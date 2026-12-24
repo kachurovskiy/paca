@@ -5,9 +5,9 @@ import { VaultCipher } from '../src/core/vault';
 import type { Workspace } from '../src/charting/workspace';
 import { DRAWING_TOOLS, freehand, pointsNeeded, pathTool, textTool } from '../src/charting/tools';
 
-async function setup(page:Page, wideRange=false){
+async function setup(page:Page, wideRange=false, standalone=false){
   const broker=new BrokerFixture();
-  await broker.install(page);
+  await broker.install(page,standalone);
   await page.route('**/v2/stocks/*/bars?*',route=>route.fulfill({json:{
     bars:Array.from({length:200},(_,i)=>{
       const t=new Date(broker.now-(200-i)*300_000).toISOString();
@@ -161,6 +161,40 @@ test('drawing gestures create selectable, undoable objects and the eraser uses t
   await page.keyboard.press('Escape');
   await expect(price).toHaveText(initial);
   expect(broker.errors).toEqual([]);
+});
+
+for(const standalone of [false,true])test(`${standalone?'standalone':'development'} Delete and Backspace remove only selected drawings and support undo`,async({page})=>{
+  const {broker,x,y,tool}=await setup(page,false,standalone),items=page.locator('.object-list>div'),editor=page.locator('.drawing-edit');
+  await tool.selectOption('Horizontal');await page.mouse.click(x(.3),y(.7));
+  await tool.selectOption('Trend line');await page.mouse.click(x(.2),y(.3));await page.mouse.click(x(.55),y(.45));
+  await expect(items).toHaveCount(2);
+  // A line must be selected, not merely present on the chart.
+  await page.keyboard.press('Delete');await page.keyboard.press('Backspace');await expect(items).toHaveCount(2);
+  await page.mouse.click(x(.2),y(.3));await expect(editor).toBeVisible();
+  const ticker=page.getByLabel('Chart ticker',{exact:true});
+  await ticker.fill('AAPL');await ticker.press('Backspace');await expect(ticker).toHaveValue('AAP');
+  await ticker.press('Home');await ticker.press('Delete');await expect(ticker).toHaveValue('AP');
+  await expect(items).toHaveCount(2);await expect(editor).toBeVisible();
+  await page.mouse.click(x(.2),y(.3));
+  await page.getByRole('button',{name:'Indicators',exact:true}).click();
+  const dialog=page.getByRole('dialog');
+  await expect(dialog).toBeVisible();
+  // Also protect a dialog when focus is on one of its buttons rather than an input.
+  await dialog.getByRole('button',{name:'Close indicators',exact:true}).focus();
+  await page.keyboard.press('Delete');await page.keyboard.press('Backspace');await expect(items).toHaveCount(2);
+  await dialog.getByRole('button',{name:'Close indicators',exact:true}).click();
+  for(const key of ['Delete','Backspace']){
+    // Undo updates the object tree before the canvas repaints its hit regions.
+    await page.evaluate(()=>new Promise<void>(resolve=>requestAnimationFrame(()=>requestAnimationFrame(()=>resolve()))));
+    await page.mouse.click(x(.2),y(.3));await expect(editor).toBeVisible();
+    await page.keyboard.press(key);await expect(items).toHaveCount(1);await expect(editor).toHaveCount(0);
+    await expect(items.getByRole('button',{name:'Delete Horizontal drawing'})).toBeVisible();
+    await page.keyboard.press(key);await expect(items).toHaveCount(1);
+    await page.keyboard.press('Control+z');await expect(items).toHaveCount(2);
+    await page.keyboard.press('Control+Shift+z');await expect(items).toHaveCount(1);
+    await page.keyboard.press('Control+z');await expect(items).toHaveCount(2);
+  }
+  expect(broker.errors).toEqual([]);expect(broker.writes).toEqual([]);
 });
 
 test('Ctrl+Z immediately after deletion restores exactly one drawing before the next paint',async({page})=>{

@@ -427,7 +427,18 @@ export function ChartPane({ session, config, active, maximized, tool, magnet, li
     const offset=config.scale==='log'?logarithmicOffset(displayed.points[0].price,p=>r.main.priceToCoordinate(p),y=>r.main.coordinateToPrice(y)):0;
     trendlineAlert(snapshotTrendline(displayed,config,times.current.slice(observed.current.length),offset));
   };
-  const removeDrawing=()=>{change({drawings:config.drawings.filter(d=>d.id!==selected)});setSelected(undefined);};
+  const removeDrawing=()=>{input.current?.cancel();change({drawings:config.drawings.filter(d=>d.id!==selected)});setSelected(undefined);};
+  useLayoutEffect(()=>{
+    if(!active||!selectedDrawing||locked||hidden)return;
+    const remove=(event:KeyboardEvent)=>{
+      if(!['Delete','Backspace'].includes(event.key)||event.defaultPrevented||event.isComposing||event.ctrlKey||event.metaKey||event.altKey||event.shiftKey)return;
+      if(document.querySelector('[role=dialog],[role=alertdialog],[role=menu],dialog[open]'))return;
+      if(event.target instanceof HTMLElement&&event.target.closest('input,textarea,select,[contenteditable]'))return;
+      event.preventDefault();removeDrawing();
+    };
+    window.addEventListener('keydown',remove);
+    return()=>window.removeEventListener('keydown',remove);
+  },[active,selectedDrawing,locked,hidden,config.drawings,change]);
   const placeTrendlines=()=>{
     const r=runtime.current, range=r?.chart.timeScale().getVisibleRange();
     if(!r||!range||locked||hidden||loading)return;
@@ -519,7 +530,7 @@ export function ChartPane({ session, config, active, maximized, tool, magnet, li
     {anchor&&<form class="chart-note" onSubmit={e=>{e.preventDefault();change({drawings:[...config.drawings,{...anchor,text:note.slice(0,200)}]});setAnchor(undefined);done();}}><input autoFocus aria-label="Chart note" placeholder={anchor.tool==='Table'?'A,B | C,D':'Add text'} value={note} maxLength={200} onInput={e=>setNote(e.currentTarget.value)}/><button>Add note</button><button type="button" onClick={()=>setAnchor(undefined)}>Cancel</button></form>}
     {selectedDrawing&&(positionTool(selectedDrawing.tool)
       ? <PositionEditor drawing={selectedDrawing} above={editorAbove(selectedDrawing,runtime.current)} save={editDrawing} remove={removeDrawing} close={()=>setSelected(undefined)}/>
-      : <div class="drawing-edit"><span>Drawing selected</span><input type="color" aria-label="Drawing color" value={drawingColor(selectedDrawing)} onChange={e=>editDrawing({...selectedDrawing,color:e.currentTarget.value})}/><DrawingSession drawing={selectedDrawing} change={session=>editDrawing({...selectedDrawing,session})}/><DrawingScale drawing={selectedDrawing} change={scale=>editDrawing({...selectedDrawing,scale})}/>{canAlertOnDrawing(selectedDrawing)&&<button onClick={()=>addTrendlineAlert(selectedDrawing)}>Add trendline alert</button>}<button onClick={removeDrawing}>Delete</button></div>)}
+      : <div class="drawing-edit"><span>Drawing selected</span><input type="color" aria-label="Drawing color" value={drawingColor(selectedDrawing)} onChange={e=>editDrawing({...selectedDrawing,color:e.currentTarget.value})}/><DrawingSession drawing={selectedDrawing} change={session=>editDrawing({...selectedDrawing,session})}/><DrawingScale drawing={selectedDrawing} change={scale=>editDrawing({...selectedDrawing,scale})}/>{canAlertOnDrawing(selectedDrawing)&&<button onClick={()=>addTrendlineAlert(selectedDrawing)}>Add trendline alert</button>}<button title="Delete drawing (Del / Backspace)" aria-keyshortcuts="Delete Backspace" onClick={removeDrawing}>Delete</button></div>)}
     <div class="chart-bottom"><button aria-pressed={replay!==null} onClick={()=>{const next=replay===null?Math.max(1,Math.floor(replayLength*.7)):null;setReplay(next);setPlaying(false);replayChanged(next!==null);}} disabled={!replayLength||loading||loadingOlder}>{replay===null?'Replay':'Exit replay'}</button>
       {replay!==null?<><button onClick={()=>setPlaying(!playing)}>{playing?'Pause':'Play'}</button><button aria-label="Next candle" onClick={()=>setReplay(Math.min(replayLength,replay+1))}>Step</button><input aria-label="Replay position" type="range" min="1" max={replayLength} value={replay} onInput={e=>setReplay(Number(e.currentTarget.value))}/><select aria-label="Replay speed" value={speed} onChange={e=>setSpeed(Number(e.currentTarget.value))}>{[.5,1,2,5,10].map(s=><option value={s}>{s}×</option>)}</select><span>{replay}/{replayLength}</span></>
         :<><span class="chart-live-price">{config.type==='Heikin Ashi'?'Synthetic OHLC · ':''}{chartPrice(config.symbol,market.quotes[config.symbol]?.price)}{remaining>0&&remaining<=seconds&&seconds<86400?` · ${Math.floor(remaining/60)}:${String(remaining%60).padStart(2,'0')}`:''}</span><button onClick={()=>{link.views.lead(config.id);latest();}}>Latest</button></>}
