@@ -1,5 +1,6 @@
 import { describe, expect, it } from 'vitest';
-import { autoTrendlines, AUTO_TRENDLINE_BARS, preserveEditedTrendlines } from './auto-trendlines';
+import { autoTrendlines, autoTrendlineStart, AUTO_TRENDLINE_BARS, preserveEditedTrendlines } from './auto-trendlines';
+import { longTrendline } from '../../e2e/support/long-trendline';
 import type { Candle } from './types';
 import type { Drawing } from './workspace';
 
@@ -13,6 +14,29 @@ function channel(broken = false, count = 140): Candle[] {
 }
 
 describe('automatic trendlines',()=>{
+  it('finds broad resistance from months before the old 1,500-candle cutoff',()=>{
+    const bars=longTrendline(),lines=autoTrendlines(bars),cutoff=bars[bars.length-1500].time;
+    expect(lines).toContainEqual(expect.objectContaining({kind:'upside-break',touches:4,
+      points:[expect.objectContaining({time:expect.any(Number)}),expect.anything()]}));
+    const broad=lines.find(line=>line.kind==='upside-break'&&line.points[0].time<cutoff)!;
+    expect(broad).toBeDefined();expect(broad.brokenAt).toBe(bars[2596].time);
+    expect(broad.points[1].time-broad.points[0].time).toBeGreaterThan(90*86400);
+    expect(lines.length).toBeLessThanOrEqual(5);
+    for(const point of broad.points)expect(point.price).toBe(bars.find(bar=>bar.time===point.time)!.high);
+    const logged=bars.map(b=>({...b,open:Math.exp(b.open/30)-1,close:Math.exp(b.close/30)-1,high:Math.exp(b.high/30)-1,low:Math.exp(b.low/30)-1}));
+    expect(autoTrendlines(logged,{logarithmic:true,logOffset:1}).some(line=>line.kind==='upside-break'&&line.points[0].time<cutoff)).toBe(true);
+  });
+  it('uses calendar months for longer context and clamps month ends',()=>{
+    expect(new Date(autoTrendlineStart(Date.parse('2026-08-31T19:00:00Z')/1000,3600)*1000).toISOString()).toBe('2026-02-28T19:00:00.000Z');
+    expect(new Date(autoTrendlineStart(Date.parse('2024-02-29T05:00:00Z')/1000,86400)*1000).toISOString()).toBe('2023-02-28T05:00:00.000Z');
+  });
+  it('still finds recent small swings when several thousand older candles are loaded',()=>{
+    const recent=channel(true),prefix=Array.from({length:4000},(_,i)=>({time:recent[0].time-(4000-i)*3600,
+      open:100,close:100,high:100.2,low:99.8,volume:1000}));
+    const lines=autoTrendlines([...prefix,...recent]);
+    expect(lines).toContainEqual(expect.objectContaining({kind:'upside-break',touches:4,brokenAt:recent[113].time}));
+    expect(lines.length).toBeLessThanOrEqual(5);
+  });
   it('prioritizes an upside resistance break and collapses collinear anchor pairs',()=>{
     const bars=channel(true), lines=autoTrendlines(bars);
     expect(lines[0]).toMatchObject({kind:'upside-break',touches:4,brokenAt:bars[113].time});

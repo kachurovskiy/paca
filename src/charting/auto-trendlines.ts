@@ -3,8 +3,16 @@ import type { Candle, ChartPoint } from './types';
 import type { AutoTrendlineKind, Drawing } from './workspace';
 
 export const AUTO_TRENDLINE_LIMIT = 5;
-export const AUTO_TRENDLINE_BARS = 1500;
+export const AUTO_TRENDLINE_BARS = 6000;
 export const AUTO_TRENDLINE_MIN_BARS = 30;
+/** Hourly charts need six calendar months even when extended sessions add many bars. */
+export function autoTrendlineStart(time: number, interval: number): number {
+  if(interval<3600)return time-1500*interval;
+  const date=new Date(time*1000),day=date.getUTCDate();
+  date.setUTCDate(1);date.setUTCMonth(date.getUTCMonth()-(interval<86400?6:12));
+  date.setUTCDate(Math.min(day,new Date(Date.UTC(date.getUTCFullYear(),date.getUTCMonth()+1,0)).getUTCDate()));
+  return date.getTime()/1000;
+}
 export interface AutoTrendline {
   kind: AutoTrendlineKind;
   points: [ChartPoint, ChartPoint];
@@ -21,6 +29,7 @@ interface Pivot { index: number; strength: number }
 interface Candidate extends AutoTrendline {
   at(x: number): number;
   start: number;
+  span: number;
   score: number;
   resistance: boolean;
 }
@@ -46,14 +55,19 @@ export function autoTrendlines(input: readonly Candle[], options: Options = {}):
     return Math.max(sum / Math.min(i+1,14), options.logarithmic ? 1e-8 : bars[i].close * 1e-6);
   });
   const tolerance = volatility.map(value => value * .3);
-  const radius = Math.max(3, Math.min(8, Math.floor(n / 100)));
-  const minSpan = Math.max(radius * 3, Math.floor(n * .04));
   const candidates: Candidate[] = [];
-  for (const resistance of [true,false]) {
+  // Separate local swings from broader structures. Every candidate is still checked
+  // against all original candles through the end, never against a downsampled price path.
+  const windows=[...new Set([Math.min(n,300),Math.min(n,1500),n])];
+  for(const length of windows){
+    const from=n-length,local=Math.max(3,Math.min(8,Math.floor(length/100)));
+    const radii=[...new Set([local,...(length>=600?[Math.min(64,Math.floor(length/30))]:[])])];
+    for(const radius of radii)for (const resistance of [true,false]) {
+    const minSpan = Math.max(radius * 3, Math.floor(length * .04));
     const values = resistance ? high : low, sign = resistance ? 1 : -1;
     const detected = (resistance ? pivothigh : pivotlow)(values,radius,radius);
     const pivots: Pivot[] = [];
-    for (let i=radius; i<n-radius; i++) {
+    for (let i=from+radius; i<n-radius; i++) {
       if (!Number.isFinite(detected[i])) continue;
       let left = 0, right = 0;
       for (let j=1; j<=radius; j++) {
@@ -63,8 +77,12 @@ export function autoTrendlines(input: readonly Candle[], options: Options = {}):
       const strength = Math.min(left,right) / volatility[i];
       if (strength >= .4) pivots.push({index:i,strength});
     }
-    // Bound the pair search while retaining both major old swings and recent ones.
-    const anchors = [...new Set([...pivots.slice(-24), ...[...pivots].sort((a,b) => b.strength-a.strength || b.index-a.index).slice(0,24)])]
+    // Keep major pivots distributed through the whole window, not just recent peaks.
+    const buckets=new Map<number,Pivot>();
+    for(const pivot of pivots){const bucket=Math.min(7,Math.floor((pivot.index-from)/length*8)),prior=buckets.get(bucket);
+      if(!prior||pivot.strength>prior.strength)buckets.set(bucket,pivot);
+    }
+    const anchors = [...new Set([...pivots.slice(-12), ...[...pivots].sort((a,b) => b.strength-a.strength || b.index-a.index).slice(0,12),...buckets.values()])]
       .sort((a,b) => a.index-b.index);
     for (let a=0; a<anchors.length; a++) for (let b=a+1; b<anchors.length; b++) {
       const first=anchors[a], second=anchors[b], start=first.index, end=second.index, span=end-start;
@@ -91,7 +109,7 @@ export function autoTrendlines(input: readonly Candle[], options: Options = {}):
       }
       const distance = sign*(close[n-1]-at(positions[n-1])) / volatility[n-1];
       // Discard failed or stale breaks and distant levels. Wicks alone never count as a break.
-      if (firstBreak !== undefined && (broken === undefined || beyond < 2 || n-1-broken > Math.max(12,n*.3))) continue;
+      if (firstBreak !== undefined && (broken === undefined || beyond < 2 || n-1-broken > Math.max(12,Math.min(length,1500)*.3))) continue;
       if (Math.abs(distance) > (broken === undefined ? 6 : 12)) continue;
       const touchEnd = (firstBreak ?? n)-radius-1;
       const touches: number[] = [];
@@ -101,30 +119,41 @@ export function autoTrendlines(input: readonly Candle[], options: Options = {}):
         if (Math.abs(values[i]-at(positions[i])) <= tolerance[i]) touches.push(i);
       }
       // Two-point lines need a substantial span and prominent anchors; prefer extra touches.
-      if (touches.length < 2 || touches.length === 2 && (span < Math.max(20,n*.2) || Math.min(first.strength,second.strength) < .8)) continue;
+      if (touches.length < 2 || touches.length === 2 && (span < Math.max(20,length*.2) || Math.min(first.strength,second.strength) < .8)) continue;
       const kind = resistance ? broken === undefined ? 'resistance' : 'upside-break' : broken === undefined ? 'support' : 'downside-break';
       const lastTouch = touches.at(-1)!;
-      if (broken === undefined && n-1-lastTouch > n*.5) continue;
+      if (broken === undefined && n-1-lastTouch > length*.5) continue;
       const score = (resistance ? broken === undefined ? 100 : 200 : broken === undefined ? 50 : 40) +
-        Math.min(touches.length,6)*6 + span/n*15 + Math.min(first.strength+second.strength,6) +
-        (broken??lastTouch)/n*10 - wickCuts*.5 - Math.abs(distance);
-      candidates.push({kind,resistance,at,start,score,touches:touches.length,
+        Math.min(touches.length,6)*6 + span/length*15 + Math.log2(1+span)*3 + Math.min(first.strength+second.strength,6) +
+        ((broken??lastTouch)-from)/length*10 - wickCuts*.5 - Math.abs(distance);
+      candidates.push({kind,resistance,at,start,span,score,touches:touches.length,
         ...(broken === undefined ? {} : {brokenAt:bars[broken].time}),
         points:[start,end].map(i => ({time:bars[i].time,price:resistance?bars[i].high:bars[i].low,snap:resistance?'high':'low'})) as [ChartPoint,ChartPoint]});
     }
   }
+  }
   candidates.sort((a,b) => b.score-a.score || b.start-a.start);
   const selected: Candidate[] = [];
+  const duplicate=(candidate:Candidate,line:Candidate)=>{
+    const start=Math.max(line.start,candidate.start);
+    return Math.abs(line.at(positions[start])-candidate.at(positions[start]))<=volatility[start]&&
+      Math.abs(line.at(positions[n-1])-candidate.at(positions[n-1]))<=volatility[n-1];
+  };
   for (const candidate of candidates) {
     if (selected.filter(line => line.resistance === candidate.resistance).length >= (candidate.resistance ? 3 : 2)) continue;
     // Nearby parallel lines share one representative, even if they use different anchor pairs.
-    if (selected.some(line => {
-      const start = Math.max(line.start,candidate.start);
-      return Math.abs(line.at(positions[start])-candidate.at(positions[start])) <= volatility[start] &&
-        Math.abs(line.at(positions[n-1])-candidate.at(positions[n-1])) <= volatility[n-1];
-    })) continue;
+    if (selected.some(line => duplicate(candidate,line))) continue;
     selected.push(candidate);
     if (selected.length === AUTO_TRENDLINE_LIMIT) break;
+  }
+  // A clean, repeatedly tested long resistance can share the chart with shorter
+  // breaks instead of losing every slot to the most recent cluster of swings.
+  const resistance=selected.filter(line=>line.resistance),span=Math.max(0,...resistance.map(line=>line.span));
+  const broad=candidates.find(line=>line.resistance&&line.touches>=3&&line.span>=Math.max(n*.25,span*2)&&!selected.some(other=>duplicate(line,other)));
+  if(broad){
+    if(resistance.length>=3)selected.splice(selected.indexOf(resistance.at(-1)!),1);
+    if(selected.length<AUTO_TRENDLINE_LIMIT)selected.push(broad);
+    selected.sort((a,b)=>b.score-a.score||b.start-a.start);
   }
   return selected.map(({kind,points,touches,brokenAt}) => ({kind,points,touches,...(brokenAt === undefined ? {} : {brokenAt})}));
 }

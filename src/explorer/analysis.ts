@@ -1,5 +1,5 @@
 import { candles } from '../charting/data';
-import { autoTrendlines } from '../charting/auto-trendlines';
+import { autoTrendlines, AUTO_TRENDLINE_BARS } from '../charting/auto-trendlines';
 import { pivothigh } from '../charting/indicators';
 import { analyzeTrend, setupStop } from '../charting/trade-plan';
 import { trendlinePrice } from '../charting/trendline-alerts';
@@ -33,7 +33,7 @@ export function completedBars(raw:Bar[],timeframe:ExplorerTimeframe,context:Retu
 
 /** Levels are estimates from observed prices, never a manufactured target chosen to meet R/R. */
 export function analyzeBreakout(raw:Bar[],snapshot:ExplorerSnapshot,options:ExplorerOptions,sessions:ExplorerSession[],at:number,quoteNow=at):ExplorerAnalysis{
-  const context=scanContext(sessions,at),bars=completedBars(raw,options.timeframe,context,at,sessions).slice(-1500);
+  const context=scanContext(sessions,at),bars=completedBars(raw,options.timeframe,context,at,sessions).slice(-AUTO_TRENDLINE_BARS);
   const unavailable=(reason:string):ExplorerAnalysis=>({reason,qualifies:false});
   if(bars.length<30)return unavailable('Not enough completed candles');
   const last=bars.at(-1)!;

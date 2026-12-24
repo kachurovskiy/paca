@@ -1,4 +1,5 @@
 import { nextDate, tradingDate } from '../core/exchange-session';
+import { autoTrendlineStart } from '../charting/auto-trendlines';
 import { analyzeBreakout, scanContext, volumeRanking } from './analysis';
 import { DEFAULT_EXPLORER, type ExplorerOptions, type ExplorerReads, type ExplorerRow, type ExplorerSnapshot } from './types';
 
@@ -34,7 +35,8 @@ export class VolumeExplorer {
       }));
     };
     try{
-      const date=tradingDate(at),[assets,sessions]=await Promise.all([this.reads.assets(signal),this.reads.calendar(nextDate(date,options.timeframe==='1Day'?-600:-140),date,signal)]);
+      const start=new Date(options.timeframe==='1Day'?at-550*86400_000:autoTrendlineStart(at/1000,3600)*1000).toISOString(),end=new Date(at).toISOString();
+      const date=tradingDate(at),[assets,sessions]=await Promise.all([this.reads.assets(signal),this.reads.calendar(nextDate(start.slice(0,10),-14),date,signal)]);
       if(!current())return;
       const context=scanContext(sessions,at);
       if(!assets.length)throw new Error('No tradable US equities returned by the broker.');
@@ -47,7 +49,6 @@ export class VolumeExplorer {
       if(!current())return;
       const ranked=volumeRanking(assets,snapshots,context.volume.date,assets.length),rows=ranked.slice(0,options.count);
       this.publish({phase:'analyzing',rows,covered:ranked.length,progress:0,total:rows.length});
-      const start=new Date(at-(options.timeframe==='1Day'?550:120)*86400_000).toISOString(),end=new Date(at).toISOString();
       await parallel(batches(rows,options.timeframe==='1Day'?20:4),async group=>{
         let updated:ExplorerRow[];
         try{

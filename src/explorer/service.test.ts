@@ -68,4 +68,11 @@ describe('volume scan lifecycle',()=>{
     await new VolumeExplorer(reads,()=>at).scan(DEFAULT_EXPLORER);
     expect(reads.snapshots).toHaveBeenCalledTimes(2);
   });
+  it('requests six calendar months of hourly history and the calendar covering that whole period',async()=>{
+    const reads:ExplorerReads={assets:async()=>[{symbol:'AAA',name:'Alpha'}],calendar:vi.fn(async()=>fixture.sessions),
+      snapshots:async()=>({AAA:fixture.snapshot}),bars:vi.fn(async()=>({AAA:flat}))};
+    await new VolumeExplorer(reads,()=>EXPLORER_NOW).scan(DEFAULT_EXPLORER);
+    expect(reads.bars).toHaveBeenCalledWith(['AAA'],'1Hour','2026-03-17T20:01:00.000Z','2026-09-17T20:01:00.000Z',expect.any(AbortSignal));
+    expect(reads.calendar).toHaveBeenCalledWith('2026-03-03','2026-09-17',expect.any(AbortSignal));
+  });
 });

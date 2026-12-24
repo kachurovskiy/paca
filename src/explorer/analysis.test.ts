@@ -2,8 +2,17 @@ import { describe,expect,it } from 'vitest';
 import { analyzeBreakout,completedBars,scanContext,volumeRanking } from './analysis';
 import { DEFAULT_EXPLORER } from './types';
 import { EXPLORER_NOW,explorerBars } from '../../e2e/support/explorer-bars';
+import { longTrendline } from '../../e2e/support/long-trendline';
 
 describe('volume explorer analysis',()=>{
+  it('considers a months-long hourly resistance after regular-session filtering',()=>{
+    const {snapshot,sessions}=explorerBars(),history=longTrendline(undefined,true),price=history.at(-1)!.close;
+    const bars=history.map(b=>({t:new Date(b.time*1000).toISOString(),o:b.open,h:b.high,l:b.low,c:b.close,v:b.volume}));
+    const result=analyzeBreakout(bars,{...snapshot,price,bid:price-.01,ask:price+.01},
+      {...DEFAULT_EXPLORER,recentBars:5},sessions,EXPLORER_NOW);
+    expect(result.line?.kind,JSON.stringify(result)).toBe('upside-break');
+    expect(result.line!.points[0].time).toBeLessThan(EXPLORER_NOW/1000-90*86400);
+  });
   it('ranks hundreds by comparable session volume, with stable ties and no mixing of dates',()=>{
     const {snapshot}=explorerBars(),assets=Array.from({length:250},(_,i)=>({symbol:'S'+i,name:'Instrument '+i}));
     const snapshots=Object.fromEntries(assets.map((a,i)=>[a.symbol,{...snapshot,daily:{...snapshot.daily!,v:i+1}}]));
