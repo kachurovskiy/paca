@@ -26,8 +26,10 @@ export class TaxInstruments {
       for (const [symbol, record] of Object.entries(saved.records)) {
         if (/^[A-Z][A-Z0-9.-]*$/.test(symbol) && object(record) && (record.treatment === null || isInstrument(record.treatment))
           && typeof record.name === 'string' && typeof record.reason === 'string' && typeof record.checkedAt === 'number'
-          && Number.isFinite(record.checkedAt) && record.checkedAt >= 0 && record.checkedAt <= 8640000000000000) {
-          this.model.records[symbol] = { treatment: record.treatment as InstrumentClassification['treatment'], name: record.name, reason: record.reason, checkedAt: record.checkedAt };
+          && Number.isFinite(record.checkedAt) && record.checkedAt >= 0 && record.checkedAt <= 8640000000000000
+          && typeof record.referenceBlocked === 'boolean') {
+          this.model.records[symbol] = { treatment: record.treatment as InstrumentClassification['treatment'], name: record.name,
+            reason: record.reason, checkedAt: record.checkedAt, referenceBlocked: record.referenceBlocked };
         }
       }
     }

@@ -89,8 +89,8 @@ export function TaxesView({ session, vault }: { session: Session; vault: Vault }
       && Number(interestPaymentDate(item.date)?.slice(0, 4)) === year).map(dividendSymbol).filter(Boolean)))].sort(), [ledger, approach, year, cash.activities]);
   const symbolKey = symbols.join(',');
   useEffect(() => { if (model.activitiesComplete) void session.taxInstruments.load(symbols); }, [session, model.activitiesComplete, symbolKey]);
-  const classifications = useMemo(() => Object.fromEntries(symbols.map(symbol => [symbol, resolveInstrument(manualInstruments[symbol], classification.records[symbol])])),
-    [symbols, manualInstruments, classification.records]);
+  const classifications = useMemo(() => Object.fromEntries(symbols.map(symbol => [symbol, resolveInstrument(manualInstruments[symbol], classification.records[symbol], { symbol, year })])),
+    [symbols, year, manualInstruments, classification.records]);
   const instruments = useMemo(() => Object.fromEntries(Object.entries(classifications).flatMap(([symbol, item]) => item.treatment ? [[symbol, item.treatment]] : [])) as Record<string, Instrument>, [classifications]);
   const rows = useMemo(() => taxRows(ledger, year, approach, instruments, rates), [ledger, year, approach, instruments, rates]);
   const payments = useMemo(() => interestRows(interest.activities, year, approach, rates), [interest.activities, year, approach, rates]);

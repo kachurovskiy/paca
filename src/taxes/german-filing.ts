@@ -35,8 +35,11 @@ export function germanFilingGuide(report: TaxReport) {
   const rows: GermanFilingRow[] = [];
   const add = (id: string, label: string, form: 'KAP' | 'KAP-INV', line: number | string | undefined, value: number | null) =>
     rows.push({ id, label, field: lines && line !== undefined ? `Anlage ${form}\nZeile ${line}` : 'Formular prüfen', amount: ready ? value : null });
-  const lots = report.lots.filter(lot => lot.status === 'Included');
-  const dividends = report.cashActivities.rows.filter(row => row.treatment === 'Included dividend');
+  const needsReview = (symbol: string) => !!report.classifications?.[symbol]?.filingReview;
+  const includedLots = report.lots.filter(lot => lot.status === 'Included');
+  const includedDividends = report.cashActivities.rows.filter(row => row.treatment === 'Included dividend');
+  const lots = includedLots.filter(lot => !needsReview(lot.symbol));
+  const dividends = includedDividends.filter(row => !needsReview(row.symbol));
   const nonFund = lots.filter(lot => !isFund(lot.instrument));
   const sum = (values: (number | null)[]) => values.every(value => value !== null && Number.isFinite(value))
     ? values.reduce<number>((total, value) => total + value!, 0) : null;
@@ -57,10 +60,20 @@ export function germanFilingGuide(report: TaxReport) {
     if (sales.length) add(`${fund.instrument}-sales`, `Veräußerungssaldo: ${fund.name}`, 'KAP-INV', fund.sale, sum(sales.map(lot => lot.gain)));
   }
   if (hasFunds) add('advance', 'Vorabpauschalen (nicht ermittelt)', 'KAP-INV', '9–13', null);
-  add('credit', 'Anrechenbare ausländische Steuer\nvor jährlicher Anrechnungsgrenze', 'KAP', lines?.credit, report.cashActivities.totals?.foreignCredit ?? null);
+  const dividendSymbols = new Map(includedDividends.map(row => [row.id, row.symbol]));
+  const reviewCredit = report.cashActivities.rows.filter(row => needsReview(row.symbol)
+    || needsReview(dividendSymbols.get(row.matchedDividendId ?? '') ?? '')).reduce((total, row) => total + row.creditCandidate, 0);
+  add('credit', 'Anrechenbare ausländische Steuer\nvor jährlicher Anrechnungsgrenze', 'KAP', lines?.credit,
+    report.cashActivities.totals ? Math.max(0, report.cashActivities.totals.foreignCredit - reviewCredit) : null);
   add('allowance', 'Anderweitig genutzter Sparer-Pauschbetrag', 'KAP', lines?.allowance, amount(report.inputs.allowanceUsed, 0, report.inputs.joint ? 2000 : 1000));
   const fundShorts = lots.filter(lot => isFund(lot.instrument) && lot.direction === 'short');
-  if (fundShorts.length) rows.push({ id: 'fund-shorts', label: 'Fonds-Leerverkäufe (separat zuordnen)', field: 'Zuordnung prüfen', amount: ready ? sum(fundShorts.map(lot => lot.gain)) : null });
+  const shortSymbols = [...new Set(fundShorts.map(lot => lot.symbol))].sort();
+  if (fundShorts.length) rows.push({ id: 'fund-shorts', label: `Fonds-Leerverkäufe (separat zuordnen)\n${shortSymbols.join(', ')}`, field: 'Zuordnung prüfen', amount: ready ? sum(fundShorts.map(lot => lot.gain)) : null });
+  const reviewSymbols = [...new Set([...includedLots, ...includedDividends].map(row => row.symbol).filter(needsReview))].sort();
+  for (const symbol of reviewSymbols) rows.push({ id: `product-review-${symbol}`, label: `Sonderprodukt: ${symbol} (separat zuordnen)`, field: 'Zuordnung prüfen',
+    amount: ready ? sum([...includedLots.filter(lot => lot.symbol === symbol).map(lot => lot.gain),
+      ...includedDividends.filter(row => row.symbol === symbol).map(row => row.amount)]) : null });
+  if (reviewCredit) rows.push({ id: 'product-credit-review', label: 'Quellensteuer auf Sonderprodukte (separat prüfen)', field: 'Zuordnung prüfen', amount: ready ? reviewCredit : null });
 
   // The oldest imported source limits the report even when it is exported later.
   const timestamps = [Date.parse(report.generatedAt), report.historyCheckedAt, report.cashInterest.checkedAt, report.cashActivities.checkedAt]
@@ -77,7 +90,8 @@ export function germanFilingGuide(report: TaxReport) {
   ];
   if (hasFunds) notes.push('KAP-INV: Ausschüttungen einschließlich Quellensteuer und Verkaufssalden vor Teilfreistellung; das Finanzamt berücksichtigt die Teilfreistellung. Vorabpauschalen und deren Abzug bei Verkäufen sind nicht ermittelt. Frühere Vorabpauschalen, Alt-Anteile und Fondsart vor Übernahme ergänzen bzw. prüfen.');
   if (lots.some(lot => lot.instrument === 'fund') || dividends.some(row => row.instrument === 'fund')) notes.push('* Nicht näher klassifizierte Fonds werden vorläufig als sonstige Investmentfonds (0 % Teilfreistellung) zugeordnet. Dies ist eine Annahme aus der Instrumenteneinstufung, kein Nachweis der Fondsart.');
-  if (fundShorts.length) notes.push('Fonds-Leerverkäufe sind in der Steuerschätzung enthalten, aber weder in KAP noch KAP-INV automatisch zugeordnet. Den separat ausgewiesenen Saldo steuerlich zuordnen; die Ertragsfelder sind insoweit unvollständig.');
+  if (fundShorts.length) notes.push(`Fonds-Leerverkäufe (${shortSymbols.join(', ')}): Verkauf vor späterer Eindeckung im FIFO-Verlauf. Sie sind in der Steuerschätzung enthalten, aber weder in KAP noch KAP-INV automatisch zugeordnet. Eine geprüfte Fondsidentität löst diese Frage nicht. Den separat ausgewiesenen Saldo steuerlich zuordnen; die Ertragsfelder sind insoweit unvollständig.`);
+  if (reviewSymbols.length) notes.push(`Sonderprodukte (${reviewSymbols.join(', ')}): Identität anhand Emittentenunterlagen geprüft; die deutsche steuerliche Behandlung ist damit nicht geklärt. Die Beträge bleiben ohne Teilfreistellung in der allgemeinen Wertpapierschätzung enthalten, werden aber keinem Ertragsfeld automatisch zugeordnet. Auch die Steuerhöhe kann nach Prüfung abweichen. Manuelle Instrumenteneinstufungen ersetzen diese Annahme.`);
   if (lots.some(lot => lot.direction === 'short' && lot.instrument === 'stock')) notes.push('Geschlossene Aktien-Leerverkäufe folgen hier der Aktien-Einstufung der Schätzung. Eindeckungszeitpunkt, Leihkosten und Ausgleichszahlungen prüfen.');
   if (report.inputs.germanyAdjustment !== '0' || report.inputs.germanyOtherAdjustment !== '0') notes.push(`Manuelle Nettoanpassungen (Aktien: ${report.inputs.germanyAdjustment} EUR; sonstige: ${report.inputs.germanyOtherAdjustment} EUR) sind nicht automatisch einem Formularfeld zugeordnet. Belege auf Gewinne, Verluste und Fondsarten aufteilen und die betroffenen Felder ergänzen.`);
   if (report.excludedLots || report.unsupportedFills.length || report.salesWithoutPriorBuy.length || report.invalidFills

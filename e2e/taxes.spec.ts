@@ -41,6 +41,48 @@ const activities = () => [fill('a', 'buy', 10, 100, '2024-01-03'), fill('b', 'se
   fill('g', 'sell', 1, 100, '2026-03-05', 'MSFT'), fill('h', 'buy', 1, 80, '2026-03-06', 'MSFT'),
   fill('i', 'buy', 1, 2, '2026-03-06', 'AAPL260320C00200000'), fill('j', 'sell', 2, 90, '2026-03-07', 'OPEN')];
 
+for (const standalone of [false, true]) test(`${standalone ? 'standalone' : 'development'} applies sourced historical classifications and preserves manual overrides`, async ({ page }) => {
+  const broker = new BrokerFixture();
+  broker.activities = ['NINEQ', 'QQQ', 'SVC', 'IBIT'].flatMap(symbol => [
+    fill(`${symbol}-buy`, 'buy', 1, 100, '2026-03-02', symbol), fill(`${symbol}-sell`, 'sell', 1, 110, '2026-03-03', symbol),
+  ]);
+  broker.assetCatalog = [
+    { symbol: 'QQQ', name: 'Invesco QQQ Trust, Series 1', class: 'us_equity' },
+    { symbol: 'SVC', name: 'Service Properties Trust Common Shares of Beneficial Interest', class: 'us_equity' },
+    { symbol: 'IBIT', name: 'iShares Bitcoin Trust ETF Shares', class: 'us_equity' },
+  ];
+  await broker.install(page, standalone);
+  await page.route('https://api.frankfurter.dev/**', route => route.fulfill({ json: ['2026-03-02', '2026-03-03'].map(date => ({ date, rate: .8, base: 'USD', quote: 'EUR' })) }));
+  await broker.connected(page); await page.getByRole('link', { name: 'taxes', exact: true }).click();
+  await expect(page.locator('.tax-classification-counts')).toHaveText('2 shares · 1 funds · 1 other · 0 excluded manually · 0 overrides');
+  await page.getByLabel('Instrument filter').selectOption('all');
+  await expect(page.locator('.tax-instruments')).toContainText('Nine Energy Service');
+  await expect(page.getByRole('link', { name: 'Issuer / SEC reference' })).toHaveCount(4);
+  const initial = await report(page);
+  expect(initial.classifications.NINEQ).toMatchObject({ treatment: 'stock', source: 'curated reference', reference: { taxYear: 2026 } });
+  expect(initial.classifications.IBIT.filingReview).toContain('Spot bitcoin');
+  await page.getByRole('button', { name: 'Germany', exact: true }).click();
+  await expect(page.locator('.tax-summary h2')).toHaveText('€0.00');
+  const pdf = await pdfReport(page);
+  expect(pdf).toContain('Sonderprodukt: IBIT'); expect(pdf).toContain('(tax review)'); expect(pdf).toContain('(reference)');
+  await page.getByLabel('NINEQ tax treatment').selectOption('exclude');
+  await page.getByLabel('IBIT tax treatment').selectOption('fund');
+  await page.getByRole('button', { name: 'Refresh classifications', exact: true }).click();
+  await expect(page.getByRole('button', { name: 'Refresh classifications', exact: true })).toBeEnabled();
+  await page.reload(); await unlock(page); await broker.ready(page);
+  const overridden = await report(page);
+  expect(overridden.classifications.NINEQ).toMatchObject({ treatment: 'exclude', source: 'manual' });
+  expect(overridden.classifications.IBIT).toMatchObject({ treatment: 'fund', source: 'manual' });
+  expect(overridden.classifications.IBIT.filingReview).toBeUndefined();
+  await page.getByLabel('Instrument filter').selectOption('all');
+  await page.getByLabel('NINEQ tax treatment').selectOption('');
+  await page.getByLabel('IBIT tax treatment').selectOption('');
+  expect((await report(page)).classifications.NINEQ.source).toBe('curated reference');
+  await page.setViewportSize({ width: 390, height: 844 });
+  expect(await page.evaluate(() => document.documentElement.scrollWidth <= innerWidth)).toBe(true);
+  expect(broker.errors).toEqual([]); expect(broker.writes).toEqual([]);
+});
+
 const nameChange = () => [
   { id: 'rename-in', activity_type: 'NC', date: '2026-02-03', symbol: 'NINEQ', qty: '903', net_amount: '0', description: 'Name Change from NINE to NINEQ' },
   { id: 'rename-out', activity_type: 'NC', date: '2026-02-03', symbol: 'NINE', qty: '-903', net_amount: '0', description: 'Name Change from NINE to NINEQ' },
@@ -317,6 +359,7 @@ for (const standalone of [false, true]) test(`${standalone ? 'standalone' : 'dev
   await expect(page.getByRole('heading', { name: 'Taxes', exact: true })).toBeVisible();
   await expect(page.locator('.history-sync')).toContainText('10 fills saved');
   await expect(page.locator('.tax-summary h2')).toHaveText('$160.80');
+  await page.getByLabel('Instrument filter').selectOption('all');
   await page.getByLabel('AAPL tax treatment').selectOption('stock');
   await page.getByLabel('SPY tax treatment').selectOption('exclude');
   await expect(page.locator('.tax-summary h2')).toHaveText('$148.80');
@@ -550,6 +593,7 @@ test('a failed catalog lookup leaves bulk manual review available and retry pres
   await broker.connected(page); await page.getByRole('link', { name: 'taxes', exact: true }).click();
   await expect(page.getByRole('alert')).toContainText('Catalog unavailable');
   await expect(page.locator('.tax-summary h2')).toHaveText('$156.00');
+  await page.getByLabel('Instrument filter').selectOption('all');
   await page.getByLabel('Select all 2 matching instruments', { exact: true }).check();
   await page.getByLabel('Bulk tax category').selectOption('exclude');
   await page.getByRole('button', { name: 'Apply to selected', exact: true }).click();

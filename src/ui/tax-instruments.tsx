@@ -27,7 +27,7 @@ export function TaxInstrumentReview({ symbols, classifications, manual, loading,
   const bulk = (treatment: Instrument | undefined) => { apply(chosen, treatment); setSelected(new Set()); };
   return <section class="panel tax-instruments" aria-label="Instrument classification">
     <div class="tax-section-heading"><h2>Instrument assumptions</h2><button disabled={loading || !symbols.length} onClick={refresh}>{loading ? 'Checking instruments…' : 'Refresh classifications'}</button></div>
-    <p>Matched securities are included automatically. Unclear products use a general securities assumption; refining a category is optional.</p>
+    <p>Matched securities are included automatically. Reviewed issuer references supplement broker names for 2026. Unclear products use a general securities estimate; some need separate tax review.</p>
     <p class="tax-classification-counts" role="status">{included} shares · {funds} funds · {pending} other · {excluded} excluded manually · {overrides} overrides</p>
     {error && <p class="notice" role="alert">Instrument lookup: {error} Current results and manual choices remain available.</p>}
     <div class="tax-instrument-filters"><label>Show<select aria-label="Instrument filter" value={filter} onChange={event => { setFilter(event.currentTarget.value); reset(); }}>
@@ -48,7 +48,9 @@ export function TaxInstrumentReview({ symbols, classifications, manual, loading,
           <select aria-label={`${symbol} tax treatment`} value={manual[symbol] ?? ''} onChange={event => apply([symbol], (event.currentTarget.value || undefined) as Instrument | undefined)}>
             <option value="">Automatic{manual[symbol] ? '' : ` · ${instrumentLabels[item.treatment ?? 'other']}`}</option>
             {Object.entries(instrumentLabels).map(([value, label]) => <option key={value} value={value}>{label}</option>)}</select>
-          <div class="tax-instrument-meta"><span>{item.name || 'No broker name available'}</span><small>{item.reason}</small></div></div>;
+          <div class="tax-instrument-meta"><span>{item.name || 'No broker name available'}</span><small>{item.reason}</small>
+            {item.reference && <small><a href={item.reference.url} target="_blank" rel="noopener noreferrer">Issuer / SEC reference</a> · reviewed {item.reference.reviewedOn} for {item.reference.taxYear}</small>}
+            {item.filingReview && <small>German form assignment requires review.</small>}</div></div>;
       })}</div>
       {matches.length > visible && <button class="tax-more" onClick={() => setVisible(value => value + 50)}>Show more instruments ({matches.length - visible} remaining)</button>}
     </>}

@@ -247,11 +247,15 @@ ${report.unsupportedFills.length} unsupported fills; ${report.salesWithoutPriorB
       summary.fees.map(row => [`${row.month} / ${row.category}`, `${row.treatment} / ${row.status}`, String(row.count), decimal(row.usd), decimal(row.amount)]), false, true);
   }
   const included = summary.trades.filter(row => row.status === 'Included');
-  const instrument = (row: typeof summary.trades[number]) => `${row.symbol} / ${instrumentLabels[row.instrument]}${report.classifications?.[row.symbol]?.source === 'manual' ? ' (manual)' : ''}`;
+  const instrument = (row: typeof summary.trades[number]) => {
+    const classification = report.classifications?.[row.symbol];
+    const tag = classification?.source === 'manual' ? 'manual' : classification?.filingReview ? 'tax review' : classification?.source === 'curated reference' ? 'reference' : '';
+    return `${row.symbol} / ${instrumentLabels[row.instrument]}${tag ? ` (${tag})` : ''}`;
+  };
   if (included.length) {
     nextPage(true);
     paragraph('Annual realized trading totals', 15, bold, accent);
-    paragraph(`All ${report.includedLots} included matched lots contribute to these instrument totals. Cost and proceeds include trading fees. Long and short positions stay separate${report.approach === 'us' ? ', as do short-term and long-term gains' : ''}. Manual classifications are marked.`, 9);
+    paragraph(`All ${report.includedLots} included matched lots contribute to these instrument totals. Cost and proceeds include trading fees. Long and short positions stay separate${report.approach === 'us' ? ', as do short-term and long-term gains' : ''}. Manual choices, issuer references and products needing German tax review are marked. Reference URLs, dates and classification reasons are in the JSON report.`, 9);
     if (report.approach === 'germany') paragraph('Each purchase and sale is converted separately into EUR using its transaction-date rate. Totals sum those converted amounts; they do not use an average exchange rate.', 9);
     await table('Trading totals by instrument', ['Instrument / treatment', 'Position', 'Lots', `Cost ${report.currency}`, `Proceeds ${report.currency}`, `Gain ${report.currency}`, `After exemption ${report.currency}`],
       [200, 90, 45, 95, 95, 95, 110], included.map(row => [instrument(row),

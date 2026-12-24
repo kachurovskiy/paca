@@ -1,6 +1,7 @@
 import { expect, it, vi } from 'vitest';
 import type { AssetReference } from '../core/types';
 import { TaxInstruments } from './instruments';
+import { CLASSIFICATION_VERSION, resolveInstrument } from './classification';
 import { readTaxSettings, saveTaxSettings, taxSettingsKey } from './preferences';
 
 const assets: AssetReference[] = ['ONE', 'TWO'].map(symbol => ({ symbol, name: `${symbol} Common Stock`, assetClass: 'us_equity', status: 'active', attributes: [] }));
@@ -51,13 +52,21 @@ it('reports storage failure without discarding the active result and can retry s
 });
 it('ignores malformed and obsolete cache entries and refreshes future timestamps', async () => {
   const f = fixture(), key = JSON.stringify(['tax-instruments-v1', 'paper', 'one']);
-  const record = { treatment: 'stock', name: 'Example Common Stock', reason: 'Example', checkedAt: 100000000 };
-  await f.vault.set('taxes', { [key]: { version: 2, records: { ONE: record, TWO: { ...record, checkedAt: 200000000 },
+  const record = { treatment: 'stock', name: 'Example Common Stock', reason: 'Example', checkedAt: 100000000, referenceBlocked: false };
+  await f.vault.set('taxes', { [key]: { version: CLASSIFICATION_VERSION, records: { ONE: record, TWO: { ...record, checkedAt: 200000000 },
     BAD: { ...record, treatment: 'invalid' }, BROKEN: { ...record, checkedAt: NaN }, FAR: { ...record, checkedAt: 1e100 }, '../PATH': record } } });
   const service = f.create(); expect(Object.keys(service.model.records)).toEqual(['ONE', 'TWO']);
   await service.load(['ONE', 'TWO']); expect(f.reads.getAssetCatalog).toHaveBeenCalledTimes(1);
-  await f.vault.set('taxes', { [key]: { version: 1, records: { ONE: { ...record, treatment: 'exclude' } } } });
+  await f.vault.set('taxes', { [key]: { version: CLASSIFICATION_VERSION - 1, records: { ONE: { ...record, treatment: 'exclude' } } } });
   expect(f.create().model.records).toEqual({});
+});
+it('preserves reference identity blockers across cached reloads', async () => {
+  const f = fixture();
+  f.reads.getAssetCatalog.mockResolvedValue([{ symbol: 'QQQ', name: 'Invesco QQQ Trust', assetClass: 'crypto', status: 'active', attributes: [] }]);
+  await f.create().load(['QQQ']);
+  const restored = f.create();
+  expect(restored.model.records.QQQ.referenceBlocked).toBe(true);
+  expect(resolveInstrument(undefined, restored.model.records.QQQ, { symbol: 'QQQ', year: 2026 }).source).toBe('Alpaca asset catalog');
 });
 it('aborts on disconnect and never publishes or persists a late response', async () => {
   const f = fixture(), service = f.create(); let resolve!: (value: AssetReference[]) => void;
