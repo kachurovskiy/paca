@@ -198,6 +198,14 @@ ${report.unsupportedFills.length} unsupported fills; ${report.salesWithoutPriorB
   if (report.missingExchangeRateDates?.length) {
     heading('Missing EUR rates'); paragraph(report.missingExchangeRateDates.join(', '), 9);
   }
+  if (report.nameChanges) {
+    heading('Name changes');
+    const changes = report.nameChanges;
+    paragraph(`Name-change import: ${changes.complete ? 'complete' : 'incomplete'}; checked: ${changes.checkedAt ? new Date(changes.checkedAt).toISOString() : 'Not checked'}.`, 9);
+    if (changes.error) paragraph(changes.error, 9);
+    if (changes.rows.length) await table('Name changes affecting FIFO history', ['Date', 'Old ticker', 'New ticker', 'Quantity', 'Status / review'], [75, 65, 65, 70, 240],
+      changes.rows.map(row => [row.date, row.from || 'Unknown', row.to || 'Unknown', row.qty ? String(row.qty) : '-', row.reason ? `${row.status}: ${row.reason}` : row.status]));
+  }
   heading('Cash interest');
   const interest = report.cashInterest;
   paragraph(`Interest import: ${interest.complete ? 'complete' : 'incomplete'}; checked: ${interest.checkedAt ? new Date(interest.checkedAt).toISOString() : 'Not checked'}.`, 9);

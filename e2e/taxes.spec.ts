@@ -41,6 +41,70 @@ const activities = () => [fill('a', 'buy', 10, 100, '2024-01-03'), fill('b', 'se
   fill('g', 'sell', 1, 100, '2026-03-05', 'MSFT'), fill('h', 'buy', 1, 80, '2026-03-06', 'MSFT'),
   fill('i', 'buy', 1, 2, '2026-03-06', 'AAPL260320C00200000'), fill('j', 'sell', 2, 90, '2026-03-07', 'OPEN')];
 
+const nameChange = () => [
+  { id: 'rename-in', activity_type: 'NC', date: '2026-02-03', symbol: 'NINEQ', qty: '903', net_amount: '0', description: 'Name Change from NINE to NINEQ' },
+  { id: 'rename-out', activity_type: 'NC', date: '2026-02-03', symbol: 'NINE', qty: '-903', net_amount: '0', description: 'Name Change from NINE to NINEQ' },
+];
+for (const standalone of [false, true]) test(`${standalone ? 'standalone' : 'development'} taxes carry NINE purchases through the NINEQ name change`, async ({ page }) => {
+  const broker = new BrokerFixture();
+  broker.activities = [fill('buy-803', 'buy', 803, .62, '2026-01-30', 'NINE'), fill('buy-100', 'buy', 100, .6194, '2026-01-30', 'NINE'),
+    fill('sale', 'sell', 903, .5, '2026-02-03', 'NINEQ')];
+  broker.nameChangeActivities = nameChange();
+  broker.cashActivities = [cashRecord('buy-fee', 'FEE', -.1, 'CAT fee on 2026-01-30', '2026-01-30'),
+    cashRecord('sell-fee', 'FEE', -.9, 'TAF fee for proceed of 903 shares on 2026-02-03', '2026-02-03')];
+  broker.assetCatalog = [{ symbol: 'NINEQ', name: 'Example Common Stock', class: 'us_equity' }];
+  await broker.install(page, standalone);
+  await page.route('https://api.frankfurter.dev/**', route => route.fulfill({ json: [
+    { date: '2026-01-30', rate: .9, base: 'USD', quote: 'EUR' }, { date: '2026-02-03', rate: .8, base: 'USD', quote: 'EUR' },
+  ] }));
+  await broker.connected(page); await page.getByRole('link', { name: 'taxes', exact: true }).click();
+  await expect(page.locator('.tax-name-changes summary')).toContainText('1 applied · 0 need review');
+  await expect(page.locator('.tax-summary h2')).toHaveText('$0.00');
+  const us = await report(page);
+  expect(us.salesWithoutPriorBuy).toEqual([]); expect(us.lots).toHaveLength(2);
+  expect(us.lots.map((lot: { qty: number }) => lot.qty)).toEqual([100, 803]);
+  expect(us.lots.every((lot: { entrySymbol: string; exitSymbol: string; acquired: string }) => lot.entrySymbol === 'NINE' && lot.exitSymbol === 'NINEQ' && lot.acquired === '2026-01-30')).toBe(true);
+  expect(us.lots.reduce((sum: number, lot: { cost: number }) => sum + lot.cost, 0)).toBeCloseTo(559.9);
+  expect(us.grossGains.shortTerm).toBeCloseTo(-109.3);
+  expect(us.nameChanges).toMatchObject({ complete: true, rows: [{ from: 'NINE', to: 'NINEQ', qty: 903, status: 'Applied' }] });
+  await page.getByRole('button', { name: 'Germany', exact: true }).click();
+  await expect(page.locator('.tax-summary h2')).toHaveText('€0.00');
+  const germany = await report(page);
+  expect(germany.grossGains.shortTerm).toBeCloseTo(450.6 * .8 - 559.9 * .9);
+  expect(germany.lots[0].entryFx).toMatchObject({ date: '2026-01-30', rate: .9 });
+  const pdf = await pdfReport(page);
+  expect(pdf).toContain('Name-change import: complete'); expect(pdf).toContain('NINEQ'); expect(pdf).toContain('Applied');
+  expect(pdf).not.toContain('Unmatched sales / open shorts');
+  await page.reload(); await unlock(page); await broker.ready(page);
+  await expect(page.locator('.tax-name-changes summary')).toContainText('1 applied · 0 need review');
+  expect((await report(page)).salesWithoutPriorBuy).toEqual([]);
+  expect(broker.requests.filter(url => url.searchParams.get('activity_types') === 'NC,SC')).toHaveLength(1);
+  expect(broker.errors).toEqual([]); expect(broker.writes).toEqual([]);
+});
+
+test('name-change failures and incomplete pairs block estimates until a successful refresh', async ({ page }) => {
+  const broker = new BrokerFixture(); broker.activities = [fill('a', 'buy', 903, .62, '2026-01-30', 'NINE'), fill('s', 'sell', 903, .5, '2026-02-03', 'NINEQ')];
+  broker.nameChangeActivities = nameChange().slice(0, 1);
+  await broker.install(page); let fail = true;
+  await page.route('**/v2/account/activities?*', route => new URL(route.request().url()).searchParams.get('activity_types') === 'NC,SC' && fail
+    ? route.fulfill({ status: 403, json: { message: 'Name changes unavailable' } }) : route.fallback());
+  await broker.connected(page); await page.getByRole('link', { name: 'taxes', exact: true }).click();
+  await expect(page.locator('.tax-name-changes summary')).toContainText('Import incomplete');
+  expect((await report(page)).estimate).toBeNull();
+  await page.locator('.tax-name-changes summary').click();
+  await expect(page.locator('.tax-name-changes')).toContainText('coverage is unknown');
+  fail = false; await page.getByRole('button', { name: 'Refresh name changes', exact: true }).click();
+  await expect(page.locator('.tax-name-changes summary')).toContainText('0 applied · 1 need review');
+  const incomplete = await report(page);
+  expect(incomplete.estimate).toBeNull(); expect(incomplete.nameChanges.rows[0].status).toBe('Needs review');
+  expect(incomplete.salesWithoutPriorBuy[0].qty).toBe(903);
+  broker.nameChangeActivities = nameChange();
+  await page.getByRole('button', { name: 'Refresh name changes', exact: true }).click();
+  await expect(page.locator('.tax-name-changes summary')).toContainText('1 applied · 0 need review');
+  await expect(page.locator('.tax-summary h2')).toHaveText('$0.00');
+  expect((await report(page)).salesWithoutPriorBuy).toEqual([]);
+});
+
 for (const standalone of [false, true]) test(`${standalone ? 'standalone' : 'development'} includes dividends, paid tax and trade/transfer fees with a concise German PDF`, async ({ page }, info) => {
   const broker = new BrokerFixture();
   broker.activities = [fill('old-buy', 'buy', 10, 100, '2025-01-03', 'EXM'), fill('sale', 'sell', 5, 110, '2026-03-31', 'EXM')];

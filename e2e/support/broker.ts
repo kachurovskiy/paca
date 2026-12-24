@@ -43,6 +43,7 @@ export class BrokerFixture {
   activities: Record<string, unknown>[] = [];
   interestActivities: Record<string, unknown>[] = [];
   cashActivities: Record<string, unknown>[] = [];
+  nameChangeActivities: Record<string, unknown>[] = [];
   assetCatalog: Record<string, unknown>[] = [];
   requests: URL[] = [];
   socketUrls: string[] = [];
@@ -140,6 +141,10 @@ export class BrokerFixture {
         return order ? json(order) : json({ message: 'Order not found' }, 404);
       }
       if (path.startsWith('/v2/account/activities')) {
+        if (query.get('activity_types') === 'NC,SC') {
+          const cursor = query.get('page_token'), start = cursor ? this.nameChangeActivities.findIndex(item => item.id === cursor) + 1 : 0;
+          return json(this.nameChangeActivities.slice(start, start + Number(query.get('page_size') ?? 100)));
+        }
         if (query.get('activity_types') === 'INT,INTNRA,INTTW') {
           const cursor = query.get('page_token'), start = cursor ? this.interestActivities.findIndex(item => item.id === cursor) + 1 : 0;
           if (cursor && !start) return json({ message: 'Unknown interest cursor' }, 400);

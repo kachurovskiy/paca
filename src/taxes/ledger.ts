@@ -2,16 +2,19 @@ import type { TradeActivity } from '../core/types';
 import { compareTimes, isTimestamp } from '../core/time';
 import { tradingDate } from '../core/exchange-session';
 import type { Instrument } from './instrument';
+import type { NameChangeActivity } from '../core/name-change';
+import { nameChangeEvidence, type NameChangeEvidence } from './name-changes';
 export type { Instrument } from './instrument';
 
 export type TaxApproach = 'us' | 'germany';
 export interface TaxLot {
   id: string; symbol: string; openedAt: string; closedAt: string;
   entryId: string; exitId: string; direction: 'long' | 'short';
+  entrySymbol?: string; exitSymbol?: string;
   qty: number; costUsd: number; proceedsUsd: number;
   buyFeeUsd?: number; sellFeeUsd?: number;
 }
-export interface TaxLedger { lots: TaxLot[]; unsupported: TradeActivity[]; unmatchedSales: { fill: TradeActivity; qty: number }[]; invalid: number }
+export interface TaxLedger { lots: TaxLot[]; unsupported: TradeActivity[]; unmatchedSales: { fill: TradeActivity; qty: number }[]; invalid: number; nameChanges: NameChangeEvidence[] }
 const quantity = (value: number) => Number(value.toFixed(9));
 const optionSymbol = /^[A-Z][A-Z0-9.]* *\d{6}[CP]\d{8}$/i;
 const calendars = {
@@ -30,9 +33,9 @@ export function longTerm(opened: string, closed: string): boolean {
   return closed > anniversary;
 }
 /** Preserve each acquisition fill's basis and date, including partial sales and reversals. */
-export function taxLedger(activities: readonly TradeActivity[], feesByFill: Readonly<Record<string, number>> = {}): TaxLedger {
+export function taxLedger(activities: readonly TradeActivity[], feesByFill: Readonly<Record<string, number>> = {}, changes: readonly NameChangeActivity[] = []): TaxLedger {
   const fee = (id: string) => Object.hasOwn(feesByFill, id) ? feesByFill[id] : 0;
-  const result: TaxLedger = { lots: [], unsupported: [], unmatchedSales: [], invalid: 0 };
+  const result: TaxLedger = { lots: [], unsupported: [], unmatchedSales: [], invalid: 0, nameChanges: nameChangeEvidence(changes) };
   const seen = new Map<string, TradeActivity>(), fills: TradeActivity[] = [];
   for (const fill of activities) {
     const prior = seen.get(fill.id);
@@ -48,9 +51,33 @@ export function taxLedger(activities: readonly TradeActivity[], feesByFill: Read
     if (optionSymbol.test(fill.symbol) || !/^[A-Z][A-Z0-9.-]*$/.test(fill.symbol)) result.unsupported.push(fill);
     else fills.push(fill);
   }
-  fills.sort((a, b) => compareTimes(a.transactionTime, b.transactionTime) || (a.id < b.id ? -1 : a.id > b.id ? 1 : 0));
+  const compareFills = (a: TradeActivity, b: TradeActivity) => compareTimes(a.transactionTime, b.transactionTime) || (a.id < b.id ? -1 : a.id > b.id ? 1 : 0);
+  fills.sort(compareFills);
   const inventories = new Map<string, { first: number; entries: { fill: TradeActivity; qty: number }[] }>();
+  const tradedDates = new Set(changes.length ? fills.map(fill => JSON.stringify([taxDate(fill.transactionTime, 'us'), fill.symbol])) : []);
+  const applyChange = (change: NameChangeEvidence) => {
+    if (change.status !== 'Pending') return;
+    const source = inventories.get(change.from), destination = inventories.get(change.to);
+    const entries = source?.entries.slice(source.first) ?? [], existing = destination?.entries.slice(destination.first) ?? [];
+    const side = change.qty > 0 ? 'buy' : 'sell';
+    if (tradedDates.has(JSON.stringify([change.date, change.from]))) change.reason = 'Old-ticker fills on the change date make the event order ambiguous.';
+    else if (!entries.length || entries.some(entry => entry.fill.side !== side)
+      || quantity(entries.reduce((sum, entry) => sum + entry.qty, 0)) !== quantity(Math.abs(change.qty))) {
+      change.reason = 'The name-change quantity does not match the open FIFO position; reconcile acquisition history.';
+    } else if (existing.some(entry => entry.fill.side !== side)) change.reason = 'The new ticker already has an opposing position; reconcile the holdings.';
+    if (change.reason) { change.status = 'Needs review'; return; }
+    // Move the existing entries, preserving original fills, fees and acquisition
+    // dates. Never rewrite historical symbols or alias future ticker reuse.
+    inventories.delete(change.from);
+    inventories.set(change.to, { first: 0, entries: [...existing, ...entries].sort((a, b) => compareFills(a.fill, b.fill)) });
+    change.status = 'Applied';
+  };
+  let nextChange = 0;
   for (const fill of fills) {
+    if (nextChange < result.nameChanges.length) {
+      const date = taxDate(fill.transactionTime, 'us');
+      while (nextChange < result.nameChanges.length && result.nameChanges[nextChange].date <= date) applyChange(result.nameChanges[nextChange++]);
+    }
     let inventory = inventories.get(fill.symbol);
     if (!inventory) { inventory = { first: 0, entries: [] }; inventories.set(fill.symbol, inventory); }
     let remaining = quantity(fill.qty);
@@ -60,6 +87,7 @@ export function taxLedger(activities: readonly TradeActivity[], feesByFill: Read
       const qty = Math.min(remaining, entry.qty), long = entry.fill.side === 'buy';
       result.lots.push({ id: JSON.stringify([entry.fill.id, fill.id]), symbol: fill.symbol,
         openedAt: entry.fill.transactionTime, closedAt: fill.transactionTime, entryId: entry.fill.id, exitId: fill.id,
+        entrySymbol: entry.fill.symbol, exitSymbol: fill.symbol,
         direction: long ? 'long' : 'short', qty, costUsd: qty * (long ? entry.fill.price : fill.price),
         proceedsUsd: qty * (long ? fill.price : entry.fill.price),
         buyFeeUsd: qty * fee(long ? entry.fill.id : fill.id) / (long ? entry.fill.qty : fill.qty),
@@ -72,6 +100,7 @@ export function taxLedger(activities: readonly TradeActivity[], feesByFill: Read
       if (fill.side === 'sell') result.unmatchedSales.push({ fill, qty: remaining });
     }
   }
+  while (nextChange < result.nameChanges.length) applyChange(result.nameChanges[nextChange++]);
   // Covered sell-first quantities are included as estimated short trades. Only
   // quantities with no later matching purchase remain unresolved/open.
   const covered = new Map<string, number>();

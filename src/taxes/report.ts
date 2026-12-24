@@ -5,6 +5,7 @@ import type { ResolvedInstrument } from './classification';
 import type { InterestRow } from './interest';
 import type { CashTaxRow, cashIncome, cashFeeTotals } from './cash-income';
 import type { FeeEvidence } from './fees';
+import type { NameChangeEvidence } from './name-changes';
 
 export interface TaxReport {
   version: 1; title: string; generatedAt: string;
@@ -14,6 +15,7 @@ export interface TaxReport {
   status: 'Planning estimate' | 'Incomplete estimate'; blockers: string[];
   inputs: TaxInputs; instruments: Record<string, Instrument>; includedLots: number; excludedLots: number;
   classifications?: Record<string, ResolvedInstrument>;
+  nameChanges?: { complete: boolean; checkedAt?: number; error: string; rows: NameChangeEvidence[] };
   missingExchangeRateDates?: string[];
   germanBuckets?: { stockGain: number; otherGain: number; exemptionReduction: number };
   cashInterest: { complete: boolean; checkedAt?: number; error: string; total: number | null; totalUsd: number | null; rows: InterestRow[] };
@@ -59,6 +61,7 @@ export function taxAssumptions(approach: TaxApproach): string[] {
   return [
     'Best-effort estimate for matched shares, funds, other listed securities, closed shorts, dividends and paid cash interest, including allocated trading fees and applicable withholding credits. Not a tax return or total account tax liability.',
     'FIFO across all imported fills in this account. Confirm cost basis against broker statements, including transfers, splits and other corporate actions.',
+    'Paired NC/SC name changes move the matching open position to the new ticker before fills on the broker effective date, preserving original acquisition dates, prices and fees. Both executed legs must have equal and opposite quantities and no cash movement. Ambiguous changes require review; splits and mergers are not inferred.',
     'Posted positive Alpaca INT payments use the broker payment date, without the overnight trade-date shift. SWEEPFDIC INT entries with zero net_amount use credited qty; otherwise net_amount is used once. Negative INT entries and unposted entries need review. Interest withholding is reported separately from gross income. No income is inferred from balances or unpaid accruals.',
     'REG, TAF, CAT and identifiable commission charges are allocated across matching fills on the date stated in the description, otherwise the broker activity date. REG/commissions use trade notional, TAF share quantity and CAT executed equivalent shares on buys and sells. Allocations are estimates; per-order caps and rounding can differ from broker confirmations. Buy fees enter basis; sell fees reduce proceeds. Open/unmatched and excluded positions retain their portion. Unmatched fees, transfer/conversion charges and other account expenses are cash costs without automatic tax deductions. Deposits/withdrawals are not income or losses.',
     'DIV and ordinary cash distributions are counted gross before withholding. DIVCGL/CGD are long-term capital distributions for the US estimate. DIVROC requires cost-basis reconciliation; return-of-capital basis changes are not automated. US tax-exempt distributions are not assumed exempt in Germany. Final statement reclassifications can change treatment.',

@@ -1,6 +1,11 @@
 import type { Account, Asset, AssetReference, MarketClock, Order, OrderRequest, Position, TradeActivitiesPage } from '../core/types';
 import type { InterestActivity } from '../core/cash-interest';
 import type { CashActivity } from '../core/cash-activity';
+import type { NameChangeActivity } from '../core/name-change';
+
+export interface NameChangeReads {
+  getNameChangeActivities(options?: { pageToken?: string; signal?: AbortSignal }): Promise<{ activities: NameChangeActivity[]; nextPageToken: string | null }>;
+}
 
 export interface TaxCashReads {
   getTaxCashActivities(options?: { pageToken?: string; signal?: AbortSignal }): Promise<{ activities: CashActivity[]; nextPageToken: string | null }>;

@@ -14,6 +14,7 @@ import type { Vault } from '../core/vault';
 import { TaxInstruments } from '../taxes/instruments';
 import { TaxInterest } from '../taxes/interest';
 import { TaxCashActivities } from '../taxes/cash-activities';
+import { TaxNameChanges } from '../taxes/name-change-import';
 
 /** Composition and lifetime only. Services own their state, policy and subscriptions. */
 export class Session {
@@ -25,7 +26,7 @@ export class Session {
   private watched: string[] = [];
   private constructor(readonly environment: 'paper' | 'live', readonly accountId: string,
     readonly market: Market, readonly portfolio: Portfolio, readonly trading: Trading, readonly taxInstruments: TaxInstruments, readonly taxInterest: TaxInterest, readonly taxCash: TaxCashActivities,
-    private readonly broker: ReturnType<typeof createBroker>, private readonly db: Database) {
+    readonly taxNameChanges: TaxNameChanges, private readonly broker: ReturnType<typeof createBroker>, private readonly db: Database) {
     this.timer = setInterval(() => { void trading.tick().catch(() => {}); }, 5000);
     this.unwatchPositions = portfolio.subscribe(() => this.watch(this.watched));
   }
@@ -47,7 +48,8 @@ export class Session {
       const taxInstruments = new TaxInstruments(broker.assets, vault, credentials.environment, account.id);
       const taxInterest = new TaxInterest(broker.interest, vault, credentials.environment, account.id);
       const taxCash = new TaxCashActivities(broker.taxCash, vault, credentials.environment, account.id);
-      session = new Session(credentials.environment, account.id, market, portfolio, trading, taxInstruments, taxInterest, taxCash, broker, db);
+      const taxNameChanges = new TaxNameChanges(broker.nameChanges, vault, credentials.environment, account.id);
+      session = new Session(credentials.environment, account.id, market, portfolio, trading, taxInstruments, taxInterest, taxCash, taxNameChanges, broker, db);
       await trading.initialize(); active();
       session.watch(symbols.length ? symbols : ['SPY']);
       await broker.connect(); active();
@@ -67,7 +69,7 @@ export class Session {
     if (this.disposed) return; this.disposed = true;
     const settled = this.trading.dispose();
     clearInterval(this.timer); this.unwatchPositions(); this.portfolio.dispose(); this.market.dispose(); this.taxInstruments.dispose(); this.taxInterest.dispose(); this.taxCash.dispose();
-    this.broker.stopReads();
+    this.taxNameChanges.dispose(); this.broker.stopReads();
     await settled; this.broker.dispose(); this.db.close();
   }
 }

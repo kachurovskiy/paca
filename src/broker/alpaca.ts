@@ -2,6 +2,7 @@ import { isIndex, isObservation, reference } from '../core/reference';
 import { isTimestamp } from '../core/time';
 import { INTEREST_TYPES, isInterestActivity, type InterestActivity } from '../core/cash-interest';
 import { TAX_CASH_TYPES, isCashActivity, type CashActivity } from '../core/cash-activity';
+import { NAME_CHANGE_TYPES, isNameChangeActivity, type NameChangeActivity } from '../core/name-change';
 import { optionSnapshot, type OptionSnapshot } from '../core/option-snapshot';
 import { nextDate } from '../core/exchange-session';
 import { isCryptoPair, chartSymbol, type ChartFeed } from '../core/chart-symbol';
@@ -312,6 +313,26 @@ export class AlpacaApi {
     });
     const ids = new Set(activities.map(item => item.id));
     if (ids.size !== activities.length || options.pageToken && ids.has(options.pageToken)) throw new Error('Alpaca returned a repeated cash activity cursor. Import is incomplete.');
+    return { activities, nextPageToken: activities.length === ACTIVITY_PAGE_SIZE ? activities.at(-1)!.id : null };
+  }
+
+  async getNameChangeActivities(options: { pageToken?: string; signal?: AbortSignal } = {}) {
+    const query = new URLSearchParams({ activity_types: NAME_CHANGE_TYPES.join(','), page_size: String(ACTIVITY_PAGE_SIZE), direction: 'asc' });
+    if (options.pageToken !== undefined) {
+      if (!identifier(options.pageToken)) throw new Error('The name change page token is invalid.');
+      query.set('page_token', options.pageToken);
+    }
+    const data = await this.request(`/v2/account/activities?${query}`, { signal: options.signal });
+    if (!Array.isArray(data) || data.length > ACTIVITY_PAGE_SIZE) throw new Error('Alpaca returned an invalid name change page. Import is incomplete.');
+    const activities = data.map((value): NameChangeActivity => {
+      const item = object(value), activity = { id: item.id, type: item.activity_type ?? item.entry_type,
+        date: item.date ?? item.settle_date, qty: nullableNumeric(item.qty), amountUsd: nullableNumeric(item.net_amount),
+        symbol: string(item.symbol), description: string(item.description), status: item.status == null ? 'executed' : string(item.status) };
+      if (!isNameChangeActivity(activity) || item.currency != null && item.currency !== 'USD') throw new Error('Alpaca returned an invalid name change activity. Import is incomplete.');
+      return activity;
+    });
+    const ids = new Set(activities.map(item => item.id));
+    if (ids.size !== activities.length || options.pageToken && ids.has(options.pageToken)) throw new Error('Alpaca returned a repeated name change cursor. Import is incomplete.');
     return { activities, nextPageToken: activities.length === ACTIVITY_PAGE_SIZE ? activities.at(-1)!.id : null };
   }
 

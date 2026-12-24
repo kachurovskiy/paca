@@ -30,6 +30,18 @@ async function readPdf(bytes: Uint8Array) {
 }
 
 describe('downloadable tax PDFs read by an independent PDF engine', () => {
+  it('exports applied name changes and unresolved basis evidence without layout overflow', async () => {
+    const report = sampleTaxReport('germany');
+    report.nameChanges = { complete: true, checkedAt: Date.parse('2026-09-17T14:30:00Z'), error: '', rows: [
+      { date: '2026-02-03', from: 'NINE', to: 'NINEQ', qty: 903, status: 'Applied', reason: '', activities: [] },
+      { date: '2026-02-04', from: 'OLD', to: 'NEW', qty: 10, status: 'Needs review', reason: 'The name-change quantity does not match the open FIFO position; reconcile acquisition history.', activities: [] },
+    ] };
+    report.blockers = ['1 name changes need review before cost basis can be confirmed.']; report.estimate = null;
+    const result = await readPdf(await taxReportPdf(report));
+    expect(result.text).toContain('Name-change import: complete'); expect(result.text).toContain('NINEQ');
+    expect(result.text).toContain('903'); expect(result.text).toContain('Applied'); expect(result.text).toContain('Needs review');
+    expect(result.text).toContain('reconcile acquisition history');
+  });
   it('shows dividends and tax already withheld on the German cover, with cash summaries', async () => {
     const report = sampleTaxReport('germany');
     const activities = [cashActivity('div-paid', 'DIV', 10.64, { symbol: 'AAPL' }), cashActivity('div-tax', 'DIVNRA', -1.59, { description: 'DIV tax withholding on $10.64 at 15% for tax country DEU' }),

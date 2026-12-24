@@ -34,6 +34,7 @@ export function TaxesView({ session, vault }: { session: Session; vault: Vault }
   const classification = useFeature(session.taxInstruments);
   const interest = useFeature(session.taxInterest);
   const cash = useFeature(session.taxCash);
+  const nameChanges = useFeature(session.taxNameChanges);
   const key = taxSettingsKey(session.environment, session.accountId);
   const [settings, setSettings] = useState(() => readTaxSettings(vault, key, new Date().getFullYear()));
   const current = useRef(settings), saveVersion = useRef(0);
@@ -71,6 +72,7 @@ export function TaxesView({ session, vault }: { session: Session; vault: Vault }
     if (session.portfolio.model.historyProgress?.phase !== 'paused') void session.portfolio.history();
     void session.taxInterest.load();
     void session.taxCash.load();
+    void session.taxNameChanges.load();
     return () => { fxRequest.current?.abort(); pdfRequest.current?.abort(); };
   }, [session]);
   useEffect(() => {
@@ -79,7 +81,9 @@ export function TaxesView({ session, vault }: { session: Session; vault: Vault }
     setFxLoading(false); setFxError(''); setVisible(100); setLotFilter('all');
   }, [year, approach]);
   const fees = useMemo(() => allocateTradeFees(cash.activities, model.activities), [cash.activities, model.activities]);
-  const ledger = useMemo(() => taxLedger(model.activities, fees.byFill), [model.activities, fees]);
+  const ledger = useMemo(() => taxLedger(model.activities, fees.byFill, nameChanges.activities), [model.activities, fees, nameChanges.activities]);
+  const nameChangeRows = ledger.nameChanges.filter(row => row.date <= `${year}-12-31`);
+  const unresolvedChanges = nameChangeRows.filter(row => row.status === 'Needs review');
   const symbols = useMemo(() => [...new Set(ledger.lots.filter(lot => Number(taxDate(lot.closedAt, approach).slice(0, 4)) === year)
     .map(lot => lot.symbol).concat(cash.activities.filter(item => dividendTypes.has(item.type)
       && Number(interestPaymentDate(item.date)?.slice(0, 4)) === year).map(dividendSymbol).filter(Boolean)))].sort(), [ledger, approach, year, cash.activities]);
@@ -100,7 +104,8 @@ export function TaxesView({ session, vault }: { session: Session; vault: Vault }
   const lotFillIds = new Set(rows.flatMap(row => [row.entryId, row.exitId]));
   const feeEvidence = fees.rows.filter(fee => Number(interestPaymentDate(fee.date)?.slice(0, 4)) === year || fee.allocations.some(item => lotFillIds.has(item.fillId)));
   useEffect(() => { clearPdf(); }, [model.activities, classification.records, model.activitiesComplete, model.activitiesCheckedAt, model.historyProgress,
-    interest.activities, interest.complete, interest.checkedAt, interest.loading, interest.error, cash.activities, cash.complete, cash.loading, cash.checkedAt, cash.error]);
+    interest.activities, interest.complete, interest.checkedAt, interest.loading, interest.error, cash.activities, cash.complete, cash.loading, cash.checkedAt, cash.error,
+    nameChanges.activities, nameChanges.complete, nameChanges.loading, nameChanges.checkedAt, nameChanges.error]);
   const dates = [...new Set(rows.filter(row => row.status === 'Included' || row.status === 'Missing EUR rate')
     .flatMap(row => [row.acquired, row.disposed]).concat(payments.filter(row => row.amountUsd !== 0).map(row => row.paymentDate),
       cashRows.filter(row => row.amountUsd !== 0 && row.status === 'executed' && row.treatment !== 'Excluded manually').map(row => row.paymentDate)))].sort();
@@ -122,6 +127,8 @@ export function TaxesView({ session, vault }: { session: Session; vault: Vault }
   const remainingTax = approach === 'us' ? us?.remainingTax : germany?.tax;
   const blockers: string[] = [];
   if (!model.activitiesComplete) blockers.push('Finish importing history to establish FIFO cost basis.');
+  if (!nameChanges.complete || nameChanges.loading) blockers.push(nameChanges.loading ? 'Importing name changes from Alpaca.' : 'Import name changes to establish FIFO continuity.');
+  if (unresolvedChanges.length) blockers.push(`${unresolvedChanges.length} name changes need review before cost basis can be confirmed.`);
   if (!interest.complete || interest.loading) blockers.push(interest.loading ? 'Importing cash interest from Alpaca.' : 'Import cash interest to establish income coverage.');
   if (!cash.complete || cash.loading) blockers.push(cash.loading ? 'Importing dividends, fees and withholding from Alpaca.' : 'Import dividends, fees and withholding to establish coverage.');
   if (ledger.invalid) blockers.push(`${ledger.invalid} invalid or conflicting fills need review.`);
@@ -166,6 +173,7 @@ export function TaxesView({ session, vault }: { session: Session; vault: Vault }
     account: { broker: 'alpaca', id: session.accountId, environment: session.environment },
     approach, year, currency, basisMethod: 'FIFO', completeHistory: model.activitiesComplete,
     historyCheckedAt: model.activitiesCheckedAt, historyStatus: model.historyProgress?.phase, historyError: model.historyProgress?.error,
+    nameChanges: { complete: nameChanges.complete && !nameChanges.loading, checkedAt: nameChanges.checkedAt, error: nameChanges.error, rows: nameChangeRows },
     status: ready ? 'Planning estimate' : 'Incomplete estimate',
     blockers, inputs, instruments, classifications, includedLots: included.length, excludedLots: excluded.length,
     estimate: ready ? estimate : null, grossGains: ready ? { shortTerm: shortGain, longTerm: longGain } : null,
@@ -206,7 +214,7 @@ export function TaxesView({ session, vault }: { session: Session; vault: Vault }
   const supportMessage = taxSupportMessage(reportSnapshot());
   return <div class="feature-page taxes-page">
     <div class="page-heading"><div><span class="eyebrow">YOUR PORTFOLIO</span><h1>Taxes</h1><p>Best-effort estimates for trading gains, dividends and cash interest, with fees and withholding.</p></div>
-      <div class="toolbar"><button disabled={!model.historyProgress} onClick={() => { clearPdf(); if (importing) session.portfolio.pauseHistory(); else { void session.portfolio.history(); void session.taxInterest.load(true); void session.taxCash.load(true); } }}>
+      <div class="toolbar"><button disabled={!model.historyProgress} onClick={() => { clearPdf(); if (importing) session.portfolio.pauseHistory(); else { void session.portfolio.history(); void session.taxInterest.load(true); void session.taxCash.load(true); void session.taxNameChanges.load(true); } }}>
         {importing ? 'Pause import' : model.activitiesComplete ? 'Refresh history' : 'Resume import'}</button>
         <button onClick={() => void exportReport('json')} disabled={!model.activities.length && !model.activitiesComplete}>Download JSON</button>
         <button onClick={() => void exportReport('pdf')} disabled={pdfLoading || (!model.activities.length && !model.activitiesComplete)}>{pdfLoading ? 'Creating PDF…' : 'Download PDF'}</button></div></div>
@@ -226,6 +234,13 @@ export function TaxesView({ session, vault }: { session: Session; vault: Vault }
       <span class="tax-saved" role="status">{saving ? 'Saving settings…' : saveError ? 'Settings not saved' : 'Settings encrypted on this device'}</span></div>
     {saveError && <p class="notice" role="alert">{saveError} <button onClick={() => update(previous => previous)}>Retry save</button></p>}
     <HistoryStatus model={model} />
+    <details class="tax-review tax-name-changes"><summary>Name changes · {nameChanges.loading ? 'Importing' : nameChanges.complete ? `${nameChangeRows.filter(row => row.status === 'Applied').length} applied · ${unresolvedChanges.length} need review` : 'Import incomplete'}</summary>
+      <p>Matched name changes preserve the original purchase dates, costs and trading fees. Records through {year} are shown because earlier changes can affect this year's sales.</p>
+      {nameChanges.error && <p class="notice" role="alert">{nameChanges.error}</p>}
+      <button disabled={nameChanges.loading} onClick={() => { clearPdf(); void session.taxNameChanges.load(true); }}>Refresh name changes</button>
+      {!!nameChangeRows.length && <div class="table-scroll" tabIndex={0} role="region" aria-label="Name changes"><table><thead><tr><th>Date</th><th>Old ticker</th><th>New ticker</th><th>Quantity</th><th>Status</th></tr></thead>
+        <tbody>{nameChangeRows.map(row => <tr key={JSON.stringify(row.activities.map(item => item.id))}><td>{row.date}</td><td>{row.from || 'Unknown'}</td><td>{row.to || 'Unknown'}</td><td>{row.qty || '—'}</td><td>{row.status}{row.reason && `: ${row.reason}`}</td></tr>)}</tbody></table></div>}
+    </details>
     {session.environment === 'paper' && <p class="tax-context">Paper account · Simulated trades. These estimates do not represent taxable activity.</p>}
     <div class="tax-summary panel"><div><span class="eyebrow">{approach === 'us' ? 'FEDERAL' : 'GERMAN'} ESTIMATE · {year} · BEST EFFORT</span>
       <h2>{ready ? money(remainingTax) : '—'}</h2><p>Estimated tax remaining after applicable withholding / credits</p></div>
