@@ -92,7 +92,8 @@ export type ChartType = typeof CHART_TYPES[number];
 export type { ChartPoint } from './types';
 export type DrawingSession = 'both' | 'extended' | 'regular';
 export type DrawingScale = 'both' | 'linear' | 'log';
-export interface Drawing { id: string; symbol: string; tool: DrawingTool; points: ChartPoint[]; color: string; text?: string; hidden?: boolean; session?: DrawingSession; scale?: DrawingScale }
+export type AutoTrendlineKind = 'resistance' | 'upside-break' | 'support' | 'downside-break';
+export interface Drawing { id: string; symbol: string; tool: DrawingTool; points: ChartPoint[]; color: string; text?: string; hidden?: boolean; session?: DrawingSession; scale?: DrawingScale; autoTrendline?: AutoTrendlineKind }
 interface AlertBase { id: string; symbol: string; direction: 'crossing' | 'up' | 'down'; triggeredAt?: string; createdAt: string }
 export interface PriceAlert extends AlertBase { kind?: 'price'; price: number }
 export interface TrendlineCondition { points: [ChartPoint, ChartPoint]; timeframe: Timeframe; scale: 'linear' | 'log'; logOffset?: number; extended: boolean; compare: string; future: number[] }
@@ -152,6 +153,7 @@ export function readWorkspace(vault: Pick<Vault, 'get'>, symbols: string[]): Wor
       && (!positionTool(d.tool) || d.points.length===2 || (d.points[1].time===d.points[2].time && validPosition(d.tool,positionLevels(d.tool,d.points))))
       && (d.text === undefined || typeof d.text === 'string' && d.text.length <= 200))
       .map(d => ({...d, symbol:chartSymbol(d.symbol), ...(d.hidden === undefined || typeof d.hidden === 'boolean' ? {} : {hidden:false}),
+        ...(d.autoTrendline === undefined || ['resistance','upside-break','support','downside-break'].includes(d.autoTrendline) ? {} : {autoTrendline:undefined}),
         ...(d.session === undefined || ['both','extended','regular'].includes(d.session) ? {} : {session:'both' as const}),
         ...(d.scale === undefined || ['both','linear','log'].includes(d.scale) ? {} : {scale:'both' as const})})) : [];
     return { ...chart, symbol: validChartSymbol(s.symbol) ? chartSymbol(s.symbol) : chart.symbol,

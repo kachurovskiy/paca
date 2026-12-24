@@ -5,6 +5,7 @@ import { volumeProfile } from './volume-profile';
 import type { Candle } from './types';
 import type { Drawing } from './workspace';
 import { drawingColor } from './drawing-colors';
+import { autoTrendlineStyle } from './auto-trendlines';
 import { drawPosition } from './draw-position';
 import { freehand, patterns, pitchfork, positionTool, stamps } from './tools';
 
@@ -100,7 +101,10 @@ export function drawObject(ctx:CanvasRenderingContext2D, d:Drawing, p:XY[], spac
       text(formatPrice(start.price),tool==='Horizontal ray'?x+6:8,y-5);
       break;
     case 'Vertical': line(x,0,x,h);break;
-    case 'Ray': case 'Extended line':ray(a,b,tool==='Extended line');break;
+    case 'Ray': case 'Extended line':
+      ray(a,b,tool==='Extended line');
+      if(d.autoTrendline&&x2>=0&&x2<=w&&y2>=0&&y2<=h)text(autoTrendlineStyle[d.autoTrendline].short,Math.max(3,Math.min(w-32,x2+5)),Math.max(14,y2-6));
+      break;
     case 'Measure': {
       if(right<0||left>w||Math.max(y,y2)<0||top>h)break;
       const {price,span}=measurement(start,end,space.times,space.interval,d.symbol);

@@ -10,6 +10,7 @@ import { isWorkingOrder } from '../core/orders';
 import { CHART_TYPES, DRAWING_TOOLS, INTERVALS, crossed, readWorkspace, shareDrawings, workspaceForStorage, type ChartConfig, type DrawingTool, type TrendlineAlert } from '../charting/workspace';
 import { toolHint } from '../charting/tools';
 import { DrawingHistory } from '../charting/drawing-history';
+import { preserveEditedTrendlines } from '../charting/auto-trendlines';
 import { ChartLink, ChartPane } from './chart-pane';
 import { ProjectionControl } from './chart-projection';
 import { ImpliedMoveControl } from './implied-moves';
@@ -106,7 +107,11 @@ export function TerminalView({session,vault,symbols,changeWatchlist}:{session:Se
     ...(w.syncDrawings&&patch.drawings?{drawings:patch.drawings}:{}),
     ...(w.syncSymbol&&patch.symbol?{symbol:patch.symbol}:{}),...(w.syncTimeframe&&patch.timeframe?{timeframe:patch.timeframe}:{})})}));
   const update=(id:string,patch:Partial<ChartConfig>)=>{
-    if(patch.drawings)history.record(owner(workspace.charts.find(c=>c.id===id)!),patch.drawings);
+    if(patch.drawings){
+      const chart=workspace.charts.find(c=>c.id===id)!;
+      patch={...patch,drawings:preserveEditedTrendlines(chart.drawings,patch.drawings)};
+      history.record(owner(chart),patch.drawings!);
+    }
     apply(id,patch);
   };
   const step=(direction:'undo'|'redo')=>{

@@ -24,6 +24,7 @@ import { BandFill, DrawingLayer } from '../charting/primitives';
 import { INTERVALS, type ChartConfig, type Drawing, type DrawingTool, type TrendlineCondition } from '../charting/workspace';
 import { ViewRangeLink, candleAt, candleIndex, defaultViewRange, indexAtTime, timeAtIndex } from '../charting/view-range';
 import { SeriesData } from '../charting/series-data';
+import { autoTrendlines, autoTrendlineStyle, AUTO_TRENDLINE_BARS, AUTO_TRENDLINE_MIN_BARS } from '../charting/auto-trendlines';
 import { chartPrice, useFeature } from './hooks';
 import { positionLevels } from '../charting/position-drawing';
 import { positionTool } from '../charting/tools';
@@ -427,6 +428,26 @@ export function ChartPane({ session, config, active, maximized, tool, magnet, li
     trendlineAlert(snapshotTrendline(displayed,config,times.current.slice(observed.current.length),offset));
   };
   const removeDrawing=()=>{change({drawings:config.drawings.filter(d=>d.id!==selected)});setSelected(undefined);};
+  const placeTrendlines=()=>{
+    const r=runtime.current, range=r?.chart.timeScale().getVisibleRange();
+    if(!r||!range||locked||hidden||loading)return;
+    // Exclude the newest candle, which can still be forming. Replay only supplies its revealed prefix.
+    const window=bars.slice(0,-1).filter(b=>b.time>=Number(range.from)&&b.time<=Number(range.to)).slice(-AUTO_TRENDLINE_BARS);
+    if(window.length<AUTO_TRENDLINE_MIN_BARS){notice('Show at least 30 completed candles to find automatic trendlines.');return;}
+    input.current?.cancel();setSelected(undefined);setAnchor(undefined);done();
+    const logOffset=config.scale==='log'?logarithmicOffset(window.at(-1)!.close,p=>r.main.priceToCoordinate(p),y=>r.main.coordinateToPrice(y)):0;
+    const found=autoTrendlines(window,{logarithmic:config.scale==='log',logOffset,
+      positions:window.map(b=>indexAtTime(b.time,times.current,seconds))});
+    const automatic:Drawing[]=found.map(line=>({id:crypto.randomUUID(),symbol:config.symbol,tool:'Ray',
+      points:line.points.map(p=>({...p,interval:seconds})),color:autoTrendlineStyle[line.kind].color,
+      text:`${autoTrendlineStyle[line.kind].label} · ${line.touches} touches`,autoTrendline:line.kind,
+      scale:config.scale==='log'?'log':'linear',session:seconds>=86400||cryptoPair||ref?'both':config.extended?'extended':'regular'}));
+    const kept=config.drawings.filter(d=>d.symbol!==config.symbol||!d.autoTrendline);
+    if(automatic.length||kept.length!==config.drawings.length)change({drawings:[...kept,...automatic]});
+    const upside=found.filter(line=>line.kind==='upside-break').length;
+    notice(found.length?`${config.symbol}: ${found.length} automatic ${found.length===1?'trendline':'trendlines'}${upside?` · ${upside} upside resistance ${upside===1?'break':'breaks'} (R ↑)`:''}. Undo is available.`
+      :`No strong trendlines in view.${kept.length!==config.drawings.length?' Previous automatic lines cleared.':''}`);
+  };
   const startIndex = projectionStart === undefined || !canProject ? -1 : candleIndex(bars, projectionStart);
   const hoveredPath = hoverTime && projection && (hoverTime > projection.anchor ? projection :
     past?.find(path => hoverTime > path.anchor && hoverTime <= path.points.at(-1)!.time));
@@ -449,7 +470,10 @@ export function ChartPane({ session, config, active, maximized, tool, magnet, li
     }}>
     <div class="chart-heading"><button class="chart-symbol" onClick={activate}>{config.symbol}</button><span>{INTERVALS.find(t=>t.value===config.timeframe)?.label}</span><span class="chart-source">{ref?(config.symbol==='DXY'?'ESTIMATE · ECB':isIndex(config.symbol)?'INDEX':ref.source):cryptoPair?'CRYPTO':(config.symbol==='BTC'?'ETF · ':'')+market.feed.toUpperCase()}</span>
       {(config.symbol==='BTC'||market.cryptoPairs?.includes(config.symbol+'/USD'))&&<button class="spot-link" title={`Open spot ${config.symbol}/USD`} onClick={()=>change({symbol:config.symbol+'/USD'})}>View {config.symbol}/USD</button>}
-      <div class="chart-actions"><button class="icon-button" title="Indicators" aria-label={`Indicators for ${config.symbol}`} onClick={indicators}><Icon name="indicators" size={16}/></button><button class="icon-button" title="Save chart as PNG" aria-label={`Save ${config.symbol} chart`} onClick={saveImage}><Icon name="camera" size={16}/></button><button class="icon-button" title="Maximize chart" aria-label={maximized?'Restore charts':`Maximize ${config.symbol}`} onClick={maximize}><Icon name={maximized?'collapse':'expand'} size={16}/></button></div></div>
+      <div class="chart-actions"><button class="auto-trendlines" aria-label={`Auto trendlines for ${config.symbol}`}
+        title={locked?'Unlock drawings to add automatic trendlines':hidden?'Show drawings to add automatic trendlines':'Find up to 3 resistance and 2 support lines in view (last 1,500 completed candles). R ↑ marks an upside break. Replaces previous automatic lines; manual drawings stay.'}
+        disabled={locked||hidden||loading||loadingOlder||observation||bars.length<=AUTO_TRENDLINE_MIN_BARS} onClick={placeTrendlines}><Icon name="trend" size={15}/>Auto lines</button>
+        <button class="icon-button" title="Indicators" aria-label={`Indicators for ${config.symbol}`} onClick={indicators}><Icon name="indicators" size={16}/></button><button class="icon-button" title="Save chart as PNG" aria-label={`Save ${config.symbol} chart`} onClick={saveImage}><Icon name="camera" size={16}/></button><button class="icon-button" title="Maximize chart" aria-label={maximized?'Restore charts':`Maximize ${config.symbol}`} onClick={maximize}><Icon name={maximized?'collapse':'expand'} size={16}/></button></div></div>
     {forecast && hoveredPath ? <div class="chart-ohlc projected"><strong>Projection · {chartLabels(cryptoPair).crosshairDate.format(forecast.time*1000)} · {projectedPrice(config.symbol, hoveredPath, forecast.median)}</strong> {hover?.time === forecast.time ? <>· Actual {projectedPrice(config.symbol, hoveredPath, hover.close)}</> : <>· Middle 50% {chartPrice(config.symbol,forecast.low)} – {chartPrice(config.symbol,forecast.high)}</>}</div> :
     <div class="chart-ohlc">{last?observation?<span>{chartPrice(config.symbol,last.close)} · {new Date(last.time*1000).toISOString().slice(0,ref?.monthly?7:10)}</span>:<><span>O <b>{last.open.toFixed(precision)}</b></span><span>H <b>{last.high.toFixed(precision)}</b></span><span>L <b>{last.low.toFixed(precision)}</b></span><span>C <b class={last.close>=last.open?'positive':'negative'}>{last.close.toFixed(precision)}</b></span></>:<span>{loading?'Loading candles…':cryptoPair?`No candles for ${config.symbol} · Check the pair and timeframe`:'No candles'}</span>}</div>}
     <ProjectionLegend state={projected} remove={()=>change({projection:undefined})} anchor={projectionStart}

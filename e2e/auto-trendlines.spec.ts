@@ -1,0 +1,85 @@
+import { expect, test, type Page } from '@playwright/test';
+import { BrokerFixture, PASSWORD, unlock } from './support/broker';
+import { VaultCipher } from '../src/core/vault';
+import type { Workspace } from '../src/charting/workspace';
+import { chartLabels } from './support/chart-labels';
+
+async function setup(page:Page,standalone=false){
+  const broker=new BrokerFixture();await broker.install(page,standalone);
+  const end=Math.floor(broker.now/3600_000)*3600_000;
+  const bars=Array.from({length:140},(_,i)=>{
+    const ceiling=120-i*.04,high=ceiling-3*(1-Math.cos((i-12)*Math.PI*2/30));
+    const close=i>=112?ceiling+1+(i-112)*.04:high-.4;
+    return {t:new Date(end-(139-i)*3600_000).toISOString(),o:close-.1,c:close,h:i>=112?close+.4:high,l:close-.6,v:1000};
+  });
+  broker.tradePrice=bars.at(-1)!.c;broker.bid=broker.tradePrice-.01;broker.ask=broker.tradePrice+.01;
+  await page.route('**/v2/stocks/SPY/bars?*',route=>route.fulfill({json:{bars,next_page_token:null}}));
+  await broker.connected(page);
+  await page.getByRole('button',{name:'1 chart',exact:true}).click();
+  await page.getByRole('button',{name:'1h',exact:true}).click();
+  const pane=page.locator('.chart-pane.active');
+  await expect(pane.locator('.bar-count')).toHaveText('140 bars');
+  await pane.getByLabel('Fit loaded history for SPY').click();
+  await page.getByRole('button',{name:'Object tree',exact:true}).click();
+  const salt=await page.evaluate(()=>JSON.parse(localStorage.getItem('paca.vault.1')!).salt);
+  const cipher=await VaultCipher.derive(PASSWORD,Uint8Array.from(Buffer.from(salt,'base64')));
+  const saved=async()=>{
+    const value=await page.evaluate(()=>localStorage.getItem('paca.vault.1.workspace'));
+    return await cipher.open(JSON.parse(value!),'paca.vault.1.workspace') as Workspace;
+  };
+  return {broker,bars,pane,saved,button:pane.getByRole('button',{name:'Auto trendlines for SPY'})};
+}
+
+for(const standalone of [false,true])test(`${standalone?'standalone':'development'} automatic lines prioritize upside breaks, replace cleanly and undo without removing manual drawings`,async({page},info)=>{
+  const {broker,pane,button,saved}=await setup(page,standalone);
+  await page.getByLabel('Drawing tool',{exact:true}).selectOption('Horizontal');
+  const box=(await pane.locator('.chart-canvas').boundingBox())!;
+  await page.mouse.click(box.x+box.width*.4,box.y+box.height*.65);
+  await expect(page.locator('.object-list>div')).toHaveCount(1);
+  const labels=await chartLabels(page);
+  await button.click();
+  await expect(page.locator('.object-list')).toContainText('Resistance · upside break');
+  await expect.poll(()=>labels.evaluate(values=>values.has('R ↑'))).toBe(true);
+  await expect.poll(async()=>(await saved()).charts[0].drawings.filter(d=>d.autoTrendline).length).toBeGreaterThan(0);
+  const first=(await saved()).charts[0].drawings,automatic=first.filter(d=>d.autoTrendline),manual=first.filter(d=>!d.autoTrendline);
+  expect(automatic.length).toBeLessThanOrEqual(5);expect(manual).toHaveLength(1);
+  await page.screenshot({path:info.outputPath('automatic-trendlines.png'),fullPage:true});
+  await button.click();
+  await expect.poll(async()=>(await saved()).charts[0].drawings.filter(d=>d.autoTrendline).map(d=>d.id)).not.toEqual(automatic.map(d=>d.id));
+  expect((await saved()).charts[0].drawings).toHaveLength(first.length);
+  expect((await saved()).charts[0].drawings.filter(d=>!d.autoTrendline)).toEqual(manual);
+  await page.getByRole('button',{name:'Undo drawing',exact:true}).click();
+  await expect.poll(async()=>(await saved()).charts[0].drawings).toEqual(first);
+  await page.getByRole('button',{name:'Undo drawing',exact:true}).click();
+  await expect.poll(async()=>(await saved()).charts[0].drawings).toEqual(manual);
+  await page.getByRole('button',{name:'Redo drawing',exact:true}).click();
+  await expect.poll(async()=>(await saved()).charts[0].drawings).toEqual(first);
+  await page.reload();await unlock(page);await broker.ready(page);
+  await page.getByRole('button',{name:'Object tree',exact:true}).click();
+  await expect(page.locator('.object-list>div')).toHaveCount(first.length);
+  await page.getByRole('button',{name:'Auto trendlines for SPY'}).click();
+  await expect(page.locator('.object-list>div')).toHaveCount(first.length);
+  await page.getByRole('button',{name:'Lock all drawings',exact:true}).click();
+  await expect(page.getByRole('button',{name:'Auto trendlines for SPY'})).toBeDisabled();
+  expect(broker.errors).toEqual([]);expect(broker.writes).toEqual([]);
+});
+
+test('replay only analyzes revealed candles and a new scan honors the selected scale',async({page})=>{
+  const {broker,pane,button,saved,bars}=await setup(page);
+  await pane.getByRole('button',{name:'Replay',exact:true}).click();
+  await page.getByLabel('Replay position').fill('105');
+  await pane.locator('.chart-canvas').click({button:'right',position:{x:200,y:100}});
+  await page.getByRole('menu').getByText('Fit loaded history',{exact:true}).click();
+  await button.click();
+  await expect.poll(async()=>(await saved()).charts[0].drawings.filter(d=>d.autoTrendline).length).toBeGreaterThan(0);
+  const initial=(await saved()).charts[0].drawings;
+  expect(initial.every(d=>!['upside-break','downside-break'].includes(d.autoTrendline!))).toBe(true);
+  expect(initial.every(d=>d.points.every(p=>p.time<Date.parse(bars[104].t)/1000))).toBe(true);
+  await pane.getByRole('button',{name:'Exit replay',exact:true}).click();
+  await pane.getByLabel('Fit loaded history for SPY').click();
+  await page.getByLabel('Price scale',{exact:true}).selectOption('log');
+  await button.click();
+  await expect.poll(async()=>(await saved()).charts[0].drawings.some(d=>d.autoTrendline==='upside-break')).toBe(true);
+  expect((await saved()).charts[0].drawings.every(d=>d.scale==='log')).toBe(true);
+  expect(broker.errors).toEqual([]);
+});

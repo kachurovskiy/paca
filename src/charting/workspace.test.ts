@@ -4,6 +4,15 @@ import { candles, liveCandle, exchangeCalendarBars, regularCandle } from './data
 import type { Quote } from '../core/types';
 
 describe('chart workspace',()=>{
+  it('retains automatic trendline identity across saves without treating invalid metadata as automatic',()=>{
+    const saved=initialWorkspace(['SPY']);
+    const drawing={id:'auto',symbol:'SPY',tool:'Ray' as const,color:'#00897b',autoTrendline:'upside-break' as const,
+      points:[{time:1000,price:110,interval:3600,snap:'high' as const},{time:2000,price:105,interval:3600,snap:'high' as const}]};
+    saved.charts[0].drawings=[drawing];
+    expect(readWorkspace({get:()=>saved},[]).charts[0].drawings).toEqual([drawing]);
+    const invalid={...saved,charts:[{...saved.charts[0],drawings:[{...drawing,autoTrendline:'unknown'}]}]};
+    expect(readWorkspace({get:()=>invalid},[]).charts[0].drawings[0].autoTrendline).toBeUndefined();
+  });
   it('keeps implied moves off by default and restores only supported unique periods per chart', () => {
     const saved = initialWorkspace(['SPY']);
     expect(saved.charts.every(chart => chart.impliedMoves === undefined)).toBe(true);

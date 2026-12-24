@@ -1,0 +1,90 @@
+import { describe, expect, it } from 'vitest';
+import { autoTrendlines, AUTO_TRENDLINE_BARS, preserveEditedTrendlines } from './auto-trendlines';
+import type { Candle } from './types';
+import type { Drawing } from './workspace';
+
+/** Four descending resistance touches, with an optional sustained upside break. */
+function channel(broken = false, count = 140): Candle[] {
+  return Array.from({length:count},(_,i) => {
+    const ceiling=120-i*.04, high=ceiling-3*(1-Math.cos((i-12)*Math.PI*2/30));
+    const close=broken&&i>=112?ceiling+1+(i-112)*.04:high-.4;
+    return {time:1700000000+i*3600,open:close-.1,close,high:broken&&i>=112?close+.4:high,low:close-.6,volume:1000};
+  });
+}
+
+describe('automatic trendlines',()=>{
+  it('prioritizes an upside resistance break and collapses collinear anchor pairs',()=>{
+    const bars=channel(true), lines=autoTrendlines(bars);
+    expect(lines[0]).toMatchObject({kind:'upside-break',touches:4,brokenAt:bars[113].time});
+    expect(lines.filter(line=>line.kind==='upside-break')).toHaveLength(1);
+    for(const point of lines[0].points)expect(point.price).toBe(bars.find(bar=>bar.time===point.time)!.high);
+  });
+  it('also finds unbroken resistance and support, including rising lines',()=>{
+    const bars=channel(), lines=autoTrendlines(bars);
+    expect(lines.map(line=>line.kind)).toEqual(['resistance','support']);
+    const rising=bars.map(bar=>({...bar,open:240-bar.open,close:240-bar.close,high:240-bar.low,low:240-bar.high}));
+    expect(autoTrendlines(rising).map(line=>line.kind)).toEqual(['resistance','support']);
+    expect(autoTrendlines(rising).every(line=>line.points[1].price>line.points[0].price)).toBe(true);
+  });
+  it('requires two closes, rather than a wick or one close, to call a break',()=>{
+    const bars=channel(false,114), ceiling=(i:number)=>120-i*.04;
+    bars[112]={...bars[112],high:ceiling(112)+2};
+    bars[113]={...bars[113],open:ceiling(113)+1,close:ceiling(113)+1,high:ceiling(113)+1.4};
+    expect(autoTrendlines(bars).some(line=>line.kind==='upside-break')).toBe(false);
+    bars.push({...bars[113],time:bars[113].time+3600});
+    expect(autoTrendlines(bars)[0].kind).toBe('upside-break');
+  });
+  it('rejects failed breaks and lines that cut through prices during formation',()=>{
+    const failed=channel(true);
+    for(let i=135;i<failed.length;i++)failed[i]={...channel()[i]};
+    expect(autoTrendlines(failed).some(line=>line.kind==='upside-break')).toBe(false);
+    const crossed=channel(true);
+    for(const i of [25,55,85])crossed[i]={...crossed[i],open:123,close:123,high:124};
+    expect(autoTrendlines(crossed).some(line=>line.touches===4&&line.kind==='upside-break')).toBe(false);
+  });
+  it('detects downside support breaks symmetrically',()=>{
+    const bars=channel(true).map(bar=>({...bar,open:240-bar.open,close:240-bar.close,high:240-bar.low,low:240-bar.high}));
+    expect(autoTrendlines(bars)).toContainEqual(expect.objectContaining({kind:'downside-break',touches:4,brokenAt:bars[113].time}));
+  });
+  it('fits log charts in their price transform and respects compressed gaps',()=>{
+    const bars=channel(true), positions=bars.map((_,i)=>i*2);
+    const nonlinear=bars.map((bar,i)=>({...bar,time:bar.time+(i>60?3*86400:0),
+      open:Math.exp(bar.open/20)-1,close:Math.exp(bar.close/20)-1,high:Math.exp(bar.high/20)-1,low:Math.exp(bar.low/20)-1}));
+    const lines=autoTrendlines(nonlinear,{logarithmic:true,logOffset:1,positions});
+    expect(lines[0]).toMatchObject({kind:'upside-break',touches:4,brokenAt:nonlinear[113].time});
+    const indices=lines[0].points.map(point=>nonlinear.findIndex(bar=>bar.time===point.time));
+    expect(indices).toEqual(autoTrendlines(bars)[0].points.map(point=>bars.findIndex(bar=>bar.time===point.time)));
+  });
+  it('returns no forced lines for flat, insufficient, or invalid data',()=>{
+    expect(autoTrendlines(channel().slice(0,29))).toEqual([]);
+    expect(autoTrendlines(channel().map(bar=>({...bar,open:100,high:100,low:100,close:100})))).toEqual([]);
+    expect(autoTrendlines(channel().map(bar=>({...bar,close:NaN})))).toEqual([]);
+    expect(autoTrendlines(channel(),{positions:[1,2]})).toEqual([]);
+  });
+  it('bounds both output clutter and the history scanned',()=>{
+    const long=channel(false,10_000);
+    // Keep this long synthetic series positive and vary the trend between cycles.
+    for(let i=0;i<long.length;i++){
+      const shift=400+Math.sin(i/90)*4;
+      for(const field of ['open','high','low','close'] as const)long[i][field]+=shift;
+    }
+    const found=autoTrendlines(long);
+    expect(found.length).toBeGreaterThan(0);
+    expect(found).toEqual(autoTrendlines(long.slice(-AUTO_TRENDLINE_BARS)));
+    expect(found.length).toBeLessThanOrEqual(5);
+    expect(found.filter(line=>['resistance','upside-break'].includes(line.kind)).length).toBeLessThanOrEqual(3);
+    expect(found.filter(line=>['support','downside-break'].includes(line.kind)).length).toBeLessThanOrEqual(2);
+  });
+  it('keeps moved generated lines as manual drawings and clears their stale break labels',()=>{
+    const line:Drawing={id:'auto',symbol:'SPY',tool:'Ray',points:[{time:1,price:120},{time:2,price:118}],
+      color:'#00897b',autoTrendline:'upside-break',scale:'linear',text:'Resistance · upside break'};
+    const recolored={...line,color:'#123456'};
+    expect(preserveEditedTrendlines([line],[recolored])[0]).toBe(recolored);
+    for(const changed of [{...line,points:[line.points[0],{time:3,price:117}]},{...line,scale:'log' as const}]){
+      const [manual]=preserveEditedTrendlines([line],[changed]);
+      expect(manual.autoTrendline).toBeUndefined();expect(manual.text).toBeUndefined();
+      expect(manual.points).toEqual(changed.points);
+    }
+    expect(preserveEditedTrendlines([line],[{...line,id:'new'}])[0].autoTrendline).toBe('upside-break');
+  });
+});
