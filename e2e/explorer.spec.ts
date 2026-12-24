@@ -8,7 +8,7 @@ async function setup(page:Page,standalone=false,filterPrices=false){
     name:i===104?'Breakout example':'Volume instrument '+i,class:'us_equity',status:'active',tradable:true,exchange:'NASDAQ'}));
   const hourly=explorerBars(),daily=explorerBars('1Day'),flat=explorerBars('1Hour',true),flatDaily=explorerBars('1Day',true);
   await broker.install(page,standalone);
-  let historyRequests=0;
+  let historyRequests=0,rankingRequests=0;
   await page.route('**/v2/calendar?*',route=>{
     const query=new URL(route.request().url()).searchParams;
     return route.fulfill({json:hourly.sessions.filter(s=>s.date>=(query.get('start')??'')&&s.date<=(query.get('end')??'9999'))
@@ -16,6 +16,7 @@ async function setup(page:Page,standalone=false,filterPrices=false){
   });
   await page.route('**/v2/stocks/snapshots?*',route=>{
     const query=new URL(route.request().url()).searchParams;
+    if(query.get('symbols')?.split(',').includes('V000'))rankingRequests++;
     return route.fulfill({json:Object.fromEntries(query.get('symbols')!.split(',').map(symbol=>{
       const snapshot=(symbol==='BRKX'?hourly:flat).snapshot,index=broker.assetCatalog.findIndex(a=>a.symbol===symbol);
       const price=filterPrices&&index<5?[.99,1000.01,null,1,1000][index]:snapshot.price;
@@ -36,12 +37,12 @@ async function setup(page:Page,standalone=false,filterPrices=false){
   });
   await page.route('**/v2/stocks/BRKX/bars?*',route=>route.fulfill({json:{bars:hourly.bars,next_page_token:null}}));
   await broker.connected(page);
-  return {broker,requests:()=>historyRequests};
+  return {broker,requests:()=>historyRequests,rankings:()=>rankingRequests};
 }
 
 for(const standalone of [false,true])test(`${standalone?'standalone':'development'} explorer ranks beyond 100, highlights hourly setups and opens their charts`,async({page},info)=>{
   test.setTimeout(60_000);
-  const {broker,requests}=await setup(page,standalone);
+  const {broker,requests,rankings}=await setup(page,standalone);
   await page.getByRole('link',{name:'explore',exact:true}).click();
   const explorer=page.getByRole('region',{name:'Volume explorer'});
   await expect(explorer.getByLabel('Explorer timeframe')).toHaveValue('1Hour');
@@ -78,6 +79,11 @@ for(const standalone of [false,true])test(`${standalone?'standalone':'developmen
   await expect(explorer.getByLabel('Explorer timeframe')).toBeVisible();
   expect(await page.evaluate(()=>document.documentElement.scrollWidth)).toBeLessThanOrEqual(390);
   await page.screenshot({path:info.outputPath('volume-explorer-mobile.png'),fullPage:true});
+  const catalogReads=broker.requests.filter(request=>request.pathname==='/v2/assets').length,rankingReads=rankings();
+  await explorer.getByRole('button',{name:'Refresh scan',exact:true}).click();
+  await expect(explorer.getByRole('status')).toHaveText('110 ranked · 1 match',{timeout:10_000});
+  expect(requests()).toBe(completedRequests);expect(rankings()).toBe(rankingReads+1);
+  expect(broker.requests.filter(request=>request.pathname==='/v2/assets').length).toBe(catalogReads);
   expect(broker.errors).toEqual([]);expect(broker.writes).toEqual([]);
 });
 

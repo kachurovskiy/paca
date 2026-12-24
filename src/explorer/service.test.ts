@@ -111,4 +111,15 @@ describe('volume scan lifecycle',()=>{
     expect(reads.bars).toHaveBeenCalledWith(['AAA'],'1Hour','2026-03-17T20:01:00.000Z','2026-09-17T20:01:00.000Z',expect.any(AbortSignal));
     expect(reads.calendar).toHaveBeenCalledWith('2026-03-03','2026-09-17',expect.any(AbortSignal));
   });
+  it('refreshes USD rankings and analysis while reusing the catalog, calendar and completed history',async()=>{
+    const {explorer,reads,snapshots}=setup(110);
+    await explorer.scan(DEFAULT_EXPLORER);
+    const historyReads=reads.bars.mock.calls.length,snapshotReads=reads.snapshots.mock.calls.length;
+    snapshots.S109={...snapshots.S109,daily:{...snapshots.S109.daily!,v:1000}};
+    await explorer.scan({...DEFAULT_EXPLORER,minRewardRisk:3});
+    expect(reads.assets).toHaveBeenCalledOnce();expect(reads.calendar).toHaveBeenCalledOnce();
+    expect(reads.bars).toHaveBeenCalledTimes(historyReads);expect(reads.snapshots).toHaveBeenCalledTimes(snapshotReads+1);
+    expect(explorer.model.rows[0]).toMatchObject({symbol:'S109',rank:1});
+    expect(explorer.model.rows.find(row=>row.symbol==='S104')?.analysis).toMatchObject({qualifies:false});
+  });
 });
