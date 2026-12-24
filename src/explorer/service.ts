@@ -1,7 +1,7 @@
 import { nextDate, tradingDate } from '../core/exchange-session';
-import { autoTrendlineStart } from '../charting/auto-trendlines';
-import { analyzeBreakout, scanContext, volumeRanking } from './analysis';
-import { DEFAULT_EXPLORER, type ExplorerOptions, type ExplorerReads, type ExplorerRow, type ExplorerSnapshot } from './types';
+import { autoTrendlineStart, AUTO_TRENDLINE_BARS } from '../charting/auto-trendlines';
+import { analyzeBreakout, completedBars, scanContext, volumeRanking } from './analysis';
+import { DEFAULT_EXPLORER, eligibleExplorerPrice, type ExplorerOptions, type ExplorerReads, type ExplorerRow, type ExplorerSnapshot } from './types';
 
 export interface ExplorerModel {
   options:ExplorerOptions; phase:'idle'|'ranking'|'analyzing'|'done'|'stopped'|'error';
@@ -57,11 +57,17 @@ export class VolumeExplorer {
           const quotes=context.open&&group.some(row=>this.now()-(row.snapshot.priceAt??0)>60_000)
             ?await this.reads.snapshots(group.map(row=>row.symbol),signal):{};
           if(!current())return;
-          updated=group.map(row=>{const snapshot=quotes[row.symbol]??row.snapshot;return {...row,snapshot,state:'ready',analysis:analyzeBreakout(history[row.symbol]??[],snapshot,options,sessions,at,this.now())};});
+          updated=group.map(row=>{
+            const snapshot=quotes[row.symbol]??row.snapshot,raw=history[row.symbol]??[];
+            return {...row,snapshot,state:'ready',bars:completedBars(raw,options.timeframe,context,at,sessions).slice(-AUTO_TRENDLINE_BARS),
+              analysis:analyzeBreakout(raw,snapshot,options,sessions,at,this.now())};
+          });
         }catch(error){if(!current())return;updated=group.map(row=>({...row,state:'error',error:message(error)}));}
         if(!current())return;
         const changes=new Map(updated.map(row=>[row.symbol,row]));
-        this.publish({rows:this.model.rows.map(row=>changes.get(row.symbol)??row),progress:this.model.progress+group.length});
+        const rows=this.model.rows.map(row=>changes.get(row.symbol)??row).filter(row=>eligibleExplorerPrice(row.snapshot.price))
+          .map((row,i)=>row.rank===i+1?row:{...row,rank:i+1});
+        this.publish({rows,progress:this.model.progress+group.length});
       });
       if(current()){this.publish({phase:'done',finishedAt:this.now()});this.controller=undefined;}
     }catch(error){

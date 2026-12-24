@@ -33,6 +33,34 @@ describe('volume scan lifecycle',()=>{
     await explorer.scan(DEFAULT_EXPLORER);
     expect(explorer.model).toMatchObject({phase:'error',error:'Rate limited',rows:[]});
   });
+  it('fills top N from eligible prices and shares the downloaded candles with chart cards',async()=>{
+    const {explorer,reads,snapshots}=setup(110);
+    snapshots.S0.price=.5;snapshots.S1.price=1001;snapshots.S2.price=null;
+    await explorer.scan({...DEFAULT_EXPLORER,count:100});
+    expect(explorer.model).toMatchObject({covered:107,total:100,progress:100});
+    expect(reads.bars.mock.calls.flatMap(call=>call[0])).toEqual(Array.from({length:100},(_,i)=>'S'+(i+3)));
+    expect(explorer.model.rows[0]).toMatchObject({symbol:'S3',rank:1});
+    const raw=flat[0];
+    expect(explorer.model.rows[0].bars![0]).toEqual({time:Date.parse(raw.t)/1000,open:raw.o,high:raw.h,low:raw.l,close:raw.c,volume:raw.v});
+    expect(explorer.model.rows[0].bars).toHaveLength(flat.length);
+  });
+  it.each(['1Hour','1Day'] as const)('keeps incomplete %s candles out of the card data',async timeframe=>{
+    const at=Date.parse('2026-09-17T19:50:00Z'),history=explorerBars(timeframe).bars;
+    const reads:ExplorerReads={assets:async()=>[{symbol:'AAA',name:'Alpha'}],calendar:async()=>fixture.sessions,
+      snapshots:async()=>({AAA:{...fixture.snapshot,priceAt:at}}),bars:async()=>({AAA:history})};
+    const explorer=new VolumeExplorer(reads,()=>at);await explorer.scan({...DEFAULT_EXPLORER,timeframe});
+    const last=explorer.model.rows[0].bars!.at(-1)!;
+    expect(last.time).toBe(Date.parse(timeframe==='1Hour'?'2026-09-17T18:00:00Z':'2026-09-16T04:00:00Z')/1000);
+  });
+  it('removes stocks that leave the price range on refreshed quotes without leaving rank gaps',async()=>{
+    const at=Date.parse('2026-09-17T19:50:00Z'),snapshot={...fixture.snapshot,priceAt:at-90_000};
+    const reads:ExplorerReads={assets:async()=>[{symbol:'AAA',name:'Alpha'},{symbol:'BBB',name:'Beta'}],calendar:async()=>fixture.sessions,
+      snapshots:vi.fn().mockResolvedValueOnce({AAA:snapshot,BBB:snapshot}).mockResolvedValue({AAA:{...snapshot,price:.99},BBB:{...snapshot,price:100}}),
+      bars:async()=>({AAA:fixture.bars,BBB:fixture.bars})};
+    const explorer=new VolumeExplorer(reads,()=>at);await explorer.scan(DEFAULT_EXPLORER);
+    expect(explorer.model).toMatchObject({phase:'done',progress:2,total:2});
+    expect(explorer.model.rows).toHaveLength(1);expect(explorer.model.rows[0]).toMatchObject({symbol:'BBB',rank:1});
+  });
   it('does not let stopped or superseded responses overwrite a new scan',async()=>{
     const {explorer,reads}=setup(110);
     let release!:(value:Record<string,ExplorerSnapshot>)=>void;

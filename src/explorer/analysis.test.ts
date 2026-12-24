@@ -24,6 +24,15 @@ describe('volume explorer analysis',()=>{
     expect(previous[0]).toMatchObject({symbol:'S249',volume:500000});
     expect(previous[1].volume).toBe(400000);
   });
+  it('filters unknown and out-of-range prices before choosing the volume leaders, including both boundaries',()=>{
+    const {snapshot}=explorerBars(),prices=[.9999,1000.0001,null,NaN,Infinity,-5,1,1000,25];
+    const assets=prices.map((_,i)=>({symbol:'P'+i,name:'Price '+i}));
+    const snapshots=Object.fromEntries(assets.map((asset,i)=>[asset.symbol,{...snapshot,price:prices[i],daily:{...snapshot.daily!,v:100-i}}]));
+    const rows=volumeRanking(assets,snapshots,'2026-09-17',2);
+    expect(rows.map(row=>({symbol:row.symbol,rank:row.rank,price:row.snapshot.price}))).toEqual([
+      {symbol:'P6',rank:1,price:1},{symbol:'P7',rank:2,price:1000},
+    ]);
+  });
   it.each(['1Hour','1Day'] as const)('finds a fresh %s break with an independently observed target',timeframe=>{
     const {bars,sessions,snapshot}=explorerBars(timeframe),result=analyzeBreakout(bars,snapshot,{...DEFAULT_EXPLORER,timeframe},sessions,EXPLORER_NOW);
     expect(result).toMatchObject({qualifies:true,barsAgo:3,line:{kind:'upside-break'},plan:{entryBasis:'ask'}});

@@ -5,7 +5,7 @@ import { forgetCredentials, savedCredentials, saveCredentials, saveWatchlist, wa
 import { TerminalView } from './terminal';
 import { PortfolioView } from './portfolio';
 import { TaxesView } from './taxes';
-import { ExplorerView } from './explorer';
+import { ExplorerView, initialExplorerView } from './explorer';
 import type { ExplorerSelection } from '../explorer/types';
 import { money, useFeature } from './hooks';
 import { marketStatus } from '../core/market-status';
@@ -73,6 +73,7 @@ export function App({ vault }: { vault: Vault }) {
   const [session, setSession] = useState<Session | null>(null), [page, setPage] = useState<Page>(currentPage);
   const [symbols, setSymbols] = useState(() => watchlist(vault));
   const [explorerSelection,setExplorerSelection]=useState<ExplorerSelection>();
+  const [explorerView,setExplorerView]=useState(initialExplorerView);
   const [dialog, setDialog] = useState(false), [connecting, setConnecting] = useState(!!initialCredentials), [error, setError] = useState('');
   const [storageNotice, setStorageNotice] = useState('');
   const [locking, setLocking] = useState(false);
@@ -148,7 +149,7 @@ export function App({ vault }: { vault: Vault }) {
     <main aria-label="Trading terminal">{!session ? connecting && !dialog ? <section class="panel welcome" aria-busy="true"><span class="eyebrow">ALPACA CONNECTION</span><h1>Connecting to your account</h1><p role="status">Reconnecting to your saved {initialCredentials?.environment} account…</p><button onClick={cancelConnection}>Cancel connection</button></section>
       : <section class="panel welcome"><span class="eyebrow">YOUR MARKETS. ONE WORKSPACE.</span><h1>Your trading workspace</h1><p>Six charts. One trading workspace. Connect Alpaca for live market data and fast long and short execution.</p><div class="welcome-features"><span>Live market data</span><span>Portfolio insights</span><span>100 indicators</span></div><button class="primary" disabled={connecting} onClick={() => setDialog(true)}>Connect account</button><p>Account values and market evidence remain unavailable until connected.</p><small>Watchlist: {symbols.join(', ') || 'Empty'}</small></section>
       : page === 'terminal' ? <TerminalView session={session} vault={vault} symbols={symbols} changeWatchlist={changeWatchlist} openChart={explorerSelection} chartOpened={()=>setExplorerSelection(undefined)} />
-          : page === 'explore' ? <ExplorerView session={session} symbols={symbols} changeWatchlist={changeWatchlist} openChart={selection=>{setExplorerSelection(selection);location.hash='#terminal';}} />
+          : page === 'explore' ? <ExplorerView session={session} symbols={symbols} changeWatchlist={changeWatchlist} view={explorerView} changeView={setExplorerView} openChart={selection=>{setExplorerSelection(selection);location.hash='#terminal';}} />
           : page === 'taxes' ? <TaxesView key={session.id} session={session} vault={vault} />
           : <PortfolioView session={session} history={page === 'history'} />}</main>
     {session && <SessionFooter session={session} />}

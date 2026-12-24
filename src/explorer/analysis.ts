@@ -5,6 +5,7 @@ import { analyzeTrend, setupStop } from '../charting/trade-plan';
 import { trendlinePrice } from '../charting/trendline-alerts';
 import type { Bar } from '../core/types';
 import type { ExplorerAnalysis, ExplorerAsset, ExplorerOptions, ExplorerRow, ExplorerSession, ExplorerSnapshot, ExplorerTimeframe } from './types';
+import { eligibleExplorerPrice } from './types';
 
 export const barDate=(bar:Bar)=>bar.t.slice(0,10);
 export function scanContext(sessions:ExplorerSession[],at:number){
@@ -22,7 +23,7 @@ export function volumeRanking(assets:ExplorerAsset[],snapshots:Record<string,Exp
   return assets.flatMap(asset=>{
     const snapshot=snapshots[asset.symbol];
     const day=snapshot&&[snapshot.daily,snapshot.previous].find(b=>b&&barDate(b)===date);
-    return day&&day.v>0?[{...asset,volume:day.v,snapshot,state:'pending' as const,rank:0}]:[];
+    return day&&day.v>0&&eligibleExplorerPrice(snapshot.price)?[{...asset,volume:day.v,snapshot,state:'pending' as const,rank:0}]:[];
   }).sort((a,b)=>b.volume-a.volume||a.symbol.localeCompare(b.symbol)).slice(0,count).map((row,i)=>({...row,rank:i+1}));
 }
 export function completedBars(raw:Bar[],timeframe:ExplorerTimeframe,context:ReturnType<typeof scanContext>,at:number,sessions:ExplorerSession[]){

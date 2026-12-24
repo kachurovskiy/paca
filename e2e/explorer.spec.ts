@@ -2,7 +2,7 @@ import { expect,test,type Page } from '@playwright/test';
 import { BrokerFixture } from './support/broker';
 import { EXPLORER_NOW,explorerBars } from './support/explorer-bars';
 
-async function setup(page:Page,standalone=false){
+async function setup(page:Page,standalone=false,filterPrices=false){
   const broker=new BrokerFixture();broker.now=EXPLORER_NOW;
   broker.assetCatalog=Array.from({length:110},(_,i)=>({symbol:i===104?'BRKX':'V'+String(i).padStart(3,'0'),
     name:i===104?'Breakout example':'Volume instrument '+i,class:'us_equity',status:'active',tradable:true,exchange:'NASDAQ'}));
@@ -18,7 +18,8 @@ async function setup(page:Page,standalone=false){
     const query=new URL(route.request().url()).searchParams;
     return route.fulfill({json:Object.fromEntries(query.get('symbols')!.split(',').map(symbol=>{
       const snapshot=(symbol==='BRKX'?hourly:flat).snapshot,index=broker.assetCatalog.findIndex(a=>a.symbol===symbol);
-      return [symbol,{latestTrade:{p:snapshot.price,t:new Date(snapshot.priceAt!).toISOString()},
+      const price=filterPrices&&index<5?[.99,1000.01,null,1,1000][index]:snapshot.price;
+      return [symbol,{latestTrade:price===null?null:{p:price,t:new Date(snapshot.priceAt!).toISOString()},
         latestQuote:{bp:snapshot.bid,ap:snapshot.ask,bs:100,as:100,t:new Date(snapshot.quoteAt!).toISOString()},
         dailyBar:{...snapshot.daily,v:(110-Math.max(index,0))*10000},prevDailyBar:snapshot.previous}];
     }))});
@@ -26,8 +27,11 @@ async function setup(page:Page,standalone=false){
   await page.route('**/v2/stocks/bars?*',route=>{
     historyRequests++;
     const query=new URL(route.request().url()).searchParams,isDaily=query.get('timeframe')==='1Day';
-    return route.fulfill({json:{bars:Object.fromEntries(query.get('symbols')!.split(',').map(symbol=>[symbol,
-      (symbol==='BRKX'?(isDaily?daily:hourly):(isDaily?flatDaily:flat)).bars])),next_page_token:null}});
+    return route.fulfill({json:{bars:Object.fromEntries(query.get('symbols')!.split(',').map(symbol=>{
+      const bars=(symbol==='BRKX'?(isDaily?daily:hourly):(isDaily?flatDaily:flat)).bars;
+      const factor=filterPrices?(symbol==='V003'?.01:symbol==='V004'?10:1):1;
+      return [symbol,factor===1?bars:bars.map(bar=>({...bar,o:bar.o*factor,h:bar.h*factor,l:bar.l*factor,c:bar.c*factor}))];
+    })),next_page_token:null}});
   });
   await page.route('**/v2/stocks/BRKX/bars?*',route=>route.fulfill({json:{bars:hourly.bars,next_page_token:null}}));
   await broker.connected(page);
@@ -43,6 +47,7 @@ for(const standalone of [false,true])test(`${standalone?'standalone':'developmen
   await expect(explorer.getByLabel('Top instruments by volume')).toHaveValue('300');
   await expect(explorer.getByLabel('Minimum reward to risk')).toHaveValue('2');
   await expect(explorer.getByRole('status')).toHaveText('110 ranked · 1 match',{timeout:30_000});
+  await explorer.getByRole('button',{name:'Table',exact:true}).click();
   await expect(explorer.locator('tbody tr')).toHaveCount(50);
   await explorer.getByRole('button',{name:'Next',exact:true}).click();
   await explorer.getByRole('button',{name:'Next',exact:true}).click();
@@ -73,6 +78,48 @@ for(const standalone of [false,true])test(`${standalone?'standalone':'developmen
   expect(broker.errors).toEqual([]);expect(broker.writes).toEqual([]);
 });
 
+for(const standalone of [false,true])test(`${standalone?'standalone':'development'} volume chart grid filters prices, pages without new requests and remembers the view`,async({page},info)=>{
+  test.setTimeout(60_000);
+  const {broker,requests}=await setup(page,standalone,true);
+  await page.getByRole('link',{name:'explore',exact:true}).click();
+  const explorer=page.getByRole('region',{name:'Volume explorer'}),cards=explorer.locator('.explorer-card');
+  await expect(explorer.getByRole('status')).toHaveText('107 ranked · 1 match',{timeout:30_000});
+  await expect(explorer.getByRole('button',{name:'Chart grid',exact:true})).toHaveAttribute('aria-pressed','true');
+  await expect(cards).toHaveCount(24);
+  await expect(cards.first()).toHaveAttribute('aria-label','V003 volume rank 1');
+  await expect(cards.first().locator('.explorer-card-price strong')).toHaveText('$1.00');
+  await expect(cards.nth(1).locator('.explorer-card-price strong')).toHaveText('$1,000.00');
+  await expect(cards.first().locator('.tv-lightweight-charts')).toBeVisible();
+  expect(await explorer.locator('.tv-lightweight-charts').count()).toBeLessThan(24);
+  const completedRequests=requests();
+  await page.screenshot({path:info.outputPath('volume-chart-grid.png')});
+  await explorer.getByLabel('Charts per page').selectOption('12');await expect(cards).toHaveCount(12);
+  await explorer.getByLabel('Charts per page').selectOption('48');await expect(cards).toHaveCount(48);
+  const pages=explorer.getByRole('navigation',{name:'Explorer chart pages',exact:true});
+  await pages.getByRole('button',{name:'Next',exact:true}).click();
+  await explorer.getByRole('navigation',{name:'Explorer pages',exact:true}).getByRole('button',{name:'Next',exact:true}).click();
+  await expect(cards.first()).toBeInViewport();
+  await expect(cards).toHaveCount(11);await expect(pages).toContainText('97–107 of 107');
+  const match=explorer.getByRole('article',{name:'BRKX volume rank 102',exact:true});
+  await expect(match).toHaveClass(/explorer-match/);await expect(match).toContainText('2.07:1 R/R');
+  await match.getByRole('button',{name:'Add BRKX to watchlist'}).click();
+  await expect(match.getByRole('button',{name:'Remove BRKX from watchlist'})).toHaveAttribute('aria-pressed','true');
+  await match.getByRole('button',{name:'Open BRKX chart'}).click();
+  await expect(page.getByLabel('Chart ticker',{exact:true})).toHaveValue('BRKX');
+  await page.getByRole('link',{name:'explore',exact:true}).click();
+  await expect(pages).toContainText('Page 3 / 3');await expect(explorer.getByLabel('Charts per page')).toHaveValue('48');
+  expect(requests()).toBe(completedRequests);
+  await explorer.getByLabel('Find explorer instrument').fill('Breakout example');
+  await expect(cards).toHaveCount(1);await expect(match.locator('.tv-lightweight-charts')).toBeVisible();
+  await page.setViewportSize({width:390,height:844});
+  await match.scrollIntoViewIfNeeded();
+  await expect(match.locator('.tv-lightweight-charts')).toBeVisible();
+  expect(await page.evaluate(()=>document.documentElement.scrollWidth)).toBeLessThanOrEqual(390);
+  await page.screenshot({path:info.outputPath('volume-chart-grid-mobile.png'),fullPage:true});
+  await explorer.getByRole('button',{name:'Table',exact:true}).click();await expect(explorer.locator('tbody tr')).toHaveCount(1);
+  expect(broker.errors).toEqual([]);expect(broker.writes).toEqual([]);
+});
+
 test('leaving a running explorer stops it and a daily refresh uses the new controls',async({page})=>{
   test.setTimeout(60_000);
   const {broker}=await setup(page);
@@ -87,6 +134,8 @@ test('leaving a running explorer stops it and a daily refresh uses the new contr
   await explorer.getByLabel('Top instruments by volume').fill('100');
   await explorer.getByRole('button',{name:'Refresh scan',exact:true}).click();
   await expect(explorer.getByRole('status')).toHaveText('100 ranked · 0 matches',{timeout:20_000});
-  await expect(explorer.locator('.explorer-caption')).toContainText('1D');
+  await expect(explorer.locator('.explorer-caption').first()).toContainText('1D');
+  await expect(explorer.locator('.explorer-card').first().locator('.explorer-mini-chart')).toHaveAttribute('aria-label',/daily candlestick/);
+  await expect(explorer.locator('.explorer-card').first().locator('.tv-lightweight-charts')).toBeVisible();
   expect(broker.errors).toEqual([]);expect(broker.writes).toEqual([]);
 });

@@ -1,5 +1,6 @@
 import type { Bar } from '../core/types';
 import type { AutoTrendline } from '../charting/auto-trendlines';
+import type { Candle } from '../charting/types';
 
 export type ExplorerTimeframe = '1Hour' | '1Day';
 export interface ExplorerAsset { symbol: string; name: string }
@@ -11,6 +12,7 @@ export interface ExplorerSnapshot {
 export interface ExplorerSession { date: string; open: number; close: number }
 export interface ExplorerOptions { count: number; timeframe: ExplorerTimeframe; minRewardRisk: number; recentBars: number }
 export const DEFAULT_EXPLORER: ExplorerOptions = {count:300,timeframe:'1Hour',minRewardRisk:2,recentBars:3};
+export const eligibleExplorerPrice=(price:number|null|undefined):price is number=>price!=null&&Number.isFinite(price)&&price>=1&&price<=1000;
 export interface ExplorerReads {
   assets(signal: AbortSignal): Promise<ExplorerAsset[]>;
   snapshots(symbols: string[], signal: AbortSignal): Promise<Record<string,ExplorerSnapshot>>;
@@ -25,5 +27,7 @@ export interface ExplorerAnalysis {
 export interface ExplorerRow extends ExplorerAsset {
   rank: number; volume: number; snapshot: ExplorerSnapshot;
   state: 'pending' | 'ready' | 'error'; analysis?: ExplorerAnalysis; error?: string;
+  /** Completed candles from this scan, shared by chart cards without additional requests. */
+  bars?: Candle[];
 }
 export interface ExplorerSelection { symbol: string; timeframe: ExplorerTimeframe; line?: AutoTrendline; plan?: BreakoutPlan }
