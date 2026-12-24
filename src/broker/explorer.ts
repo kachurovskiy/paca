@@ -10,6 +10,8 @@ const positive=(value:unknown)=>typeof value==='number'&&Number.isFinite(value)&
 const time=(value:unknown)=>typeof value==='string'&&Number.isFinite(Date.parse(value))?Date.parse(value):null;
 function bar(value:unknown):Bar|undefined{
   const b=object(value),result={t:b.t,o:b.o,h:b.h,l:b.l,c:b.c,v:b.v} as Bar;
+  const vwap=positive(b.vw);
+  if(vwap!==null)result.vw=vwap;
   return validatedBarTime(result)===null?undefined:result;
 }
 

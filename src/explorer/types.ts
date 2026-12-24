@@ -25,7 +25,9 @@ export interface ExplorerAnalysis {
   line?: AutoTrendline; barsAgo?: number; plan?: BreakoutPlan;
 }
 export interface ExplorerRow extends ExplorerAsset {
-  rank: number; volume: number; snapshot: ExplorerSnapshot;
+  /** Estimated session turnover in USD, frozen at ranking time. */
+  dollarVolume: number;
+  rank: number; snapshot: ExplorerSnapshot;
   state: 'pending' | 'ready' | 'error'; analysis?: ExplorerAnalysis; error?: string;
   /** Completed candles from this scan, shared by chart cards without additional requests. */
   bars?: Candle[];

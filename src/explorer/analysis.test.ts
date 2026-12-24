@@ -22,16 +22,37 @@ describe('volume explorer analysis',()=>{
     expect(result.line?.kind,JSON.stringify(result)).toBe('upside-break');
     expect(result.line!.points[0].time).toBeLessThan(EXPLORER_NOW/1000-90*86400);
   });
-  it('ranks hundreds by comparable session volume, with stable ties and no mixing of dates',()=>{
+  it('ranks hundreds by comparable session USD volume, with stable ties and no mixing of dates',()=>{
     const {snapshot}=explorerBars(),assets=Array.from({length:250},(_,i)=>({symbol:'S'+i,name:'Instrument '+i}));
     const snapshots=Object.fromEntries(assets.map((a,i)=>[a.symbol,{...snapshot,daily:{...snapshot.daily!,v:i+1}}]));
     snapshots.S249={...snapshot,daily:{...snapshot.daily!,t:'2026-09-16T04:00:00Z'}};
     const rows=volumeRanking(assets,snapshots,'2026-09-17',200);
-    expect(rows).toHaveLength(200);expect(rows[0]).toMatchObject({symbol:'S248',rank:1,volume:249});
+    expect(rows).toHaveLength(200);expect(rows[0]).toMatchObject({symbol:'S248',rank:1,dollarVolume:249*snapshot.daily!.c});
     expect(rows.some(row=>row.symbol==='S249')).toBe(false);
     const previous=volumeRanking(assets,snapshots,'2026-09-16',200);
-    expect(previous[0]).toMatchObject({symbol:'S249',volume:500000});
-    expect(previous[1].volume).toBe(400000);
+    expect(previous[0]).toMatchObject({symbol:'S249',dollarVolume:500000*snapshot.daily!.c});
+    expect(previous[1]).toMatchObject({symbol:'S0',dollarVolume:400000*snapshot.previous!.c});
+  });
+  it('chooses USD leaders using the matching session VWAP, not share count, closing price or latest trade',()=>{
+    const {snapshot}=explorerBars(),assets=['CHEAP','COSTLY'].map(symbol=>({symbol,name:symbol}));
+    const snapshots={
+      CHEAP:{...snapshot,price:900,daily:{...snapshot.daily!,v:1000,vw:2,c:100},previous:{...snapshot.previous!,v:1000,vw:10}},
+      COSTLY:{...snapshot,price:1,daily:{...snapshot.daily!,v:100,vw:50,c:1},previous:{...snapshot.previous!,v:100,vw:5}},
+    };
+    expect(volumeRanking(assets,snapshots,'2026-09-17',1)).toMatchObject([{symbol:'COSTLY',rank:1,dollarVolume:5000}]);
+    expect(volumeRanking(assets,snapshots,'2026-09-16',1)).toMatchObject([{symbol:'CHEAP',rank:1,dollarVolume:10000}]);
+  });
+  it.each([undefined,null,0,-1,NaN,Infinity])('uses the same session close when VWAP is invalid or missing (%s)',vw=>{
+    const {snapshot}=explorerBars();
+    const snapshots={AAA:{...snapshot,price:1000,daily:{...snapshot.daily!,v:200,c:25,vw}}};
+    expect(volumeRanking([{symbol:'AAA',name:'Alpha'}],snapshots,'2026-09-17',1)).toMatchObject([{dollarVolume:5000}]);
+  });
+  it('excludes missing, nonpositive and nonfinite session turnover',()=>{
+    const {snapshot}=explorerBars();
+    const values=[{v:0},{v:-1},{v:NaN},{v:Infinity},{c:0},{c:-1},{c:NaN},{c:Infinity},{v:Number.MAX_VALUE,c:Number.MAX_VALUE}];
+    const assets=values.map((_,i)=>({symbol:'S'+i,name:'Invalid '+i}));
+    const snapshots=Object.fromEntries(assets.map((asset,i)=>[asset.symbol,{...snapshot,daily:{...snapshot.daily!,...values[i]}}]));
+    expect(volumeRanking([...assets,{symbol:'MISSING',name:'Missing'}],snapshots,'2026-09-17',100)).toEqual([]);
   });
   it('filters unknown and out-of-range prices before choosing the volume leaders, including both boundaries',()=>{
     const {snapshot}=explorerBars(),prices=[.9999,1000.0001,null,NaN,Infinity,-5,1,1000,25];

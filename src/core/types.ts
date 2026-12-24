@@ -8,7 +8,7 @@ export interface Position { symbol: string; assetClass?: string; qty: number; av
 export interface Order { id: string; symbol: string; qty: number | null; filledQty: number | null; side: 'buy' | 'sell'; type: string; status: string; submittedAt: string; filledAvgPrice?: number; limitPrice?: number; stopPrice?: number; timeInForce?: string; orderClass?: string; extendedHours?: boolean; parentOrderId?: string; legs?: Order[]; clientOrderId?: string; filledAt?: string | null; updatedAt?: string | null; }
 export interface TradeActivity { id: string; orderId: string; symbol: string; side: 'buy' | 'sell'; qty: number; price: number; transactionTime: string; type: string; feeUsd?: string | null; }
 export interface TradeActivitiesPage { activities: TradeActivity[]; nextPageToken: string | null; }
-export interface Bar { t: string; o: number; h: number; l: number; c: number; v: number; }
+export interface Bar { t: string; o: number; h: number; l: number; c: number; v: number; vw?: number | null; }
 export interface Quote { symbol: string; price: number; previousClose: number | null; change: number | null; changePercent: number | null; bid: number | null; ask: number | null; volume: number | null; high: number | null; low: number | null; timestamp: string; }
 export interface PortfolioHistory { timestamp: number[]; equity: number[]; profitLoss: number[]; profitLossPct: (number | null)[]; baseValue: number | null; }
 export interface MarketClock { isOpen: boolean; timestamp: string; nextOpen: string; nextClose: string; }

@@ -23,6 +23,14 @@ describe('volume scan lifecycle',()=>{
     expect(explorer.model.rows[104]).toMatchObject({symbol:'S104',rank:105,analysis:{qualifies:true}});
     expect(explorer.model.rows.filter(r=>r.analysis?.qualifies)).toHaveLength(1);
   });
+  it('selects and downloads the top N by USD turnover instead of number of shares',async()=>{
+    const {explorer,reads,snapshots}=setup(110);
+    snapshots.S0.daily={...snapshots.S0.daily!,o:1,h:1,l:1,c:1,vw:1};
+    snapshots.S109.daily={...snapshots.S109.daily!,o:1000,h:1000,l:1000,c:1000,v:50,vw:1000};
+    await explorer.scan({...DEFAULT_EXPLORER,count:100});
+    expect(reads.bars.mock.calls.flatMap(call=>call[0])).toEqual(['S109',...Array.from({length:99},(_,i)=>'S'+(i+1))]);
+    expect(explorer.model.rows[0]).toMatchObject({symbol:'S109',rank:1,dollarVolume:50000});
+  });
   it('leaves failed history batches visible and stops on a failed volume ranking batch',async()=>{
     const {explorer,reads}=setup(110);
     reads.bars.mockRejectedValueOnce(new Error('History unavailable'));

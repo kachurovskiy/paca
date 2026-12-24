@@ -21,6 +21,12 @@ describe('explorer market data adapter',()=>{
     expect(result.BAD).toMatchObject({price:null,priceAt:null,bid:null,ask:null,daily:undefined});
     expect(new URL(request.mock.calls[0][0],'https://test').searchParams.get('feed')).toBe('sip');
   });
+  it.each([100.5,undefined,null,0,-1,NaN,Infinity,'100.5'])('retains only valid session VWAP (%s)',async vw=>{
+    const request=vi.fn().mockResolvedValue({AAA:{dailyBar:{...bar,vw},prevDailyBar:{...bar,t:'2026-09-16T04:00:00Z',vw:99.5}}});
+    const result=await new ExplorerApi(request,0).snapshots(['AAA'],signal());
+    expect(result.AAA.daily).toEqual(vw===100.5?{...bar,vw}:bar);
+    expect(result.AAA.previous?.vw).toBe(99.5);
+  });
   it('follows short multi-symbol pages, merges corrections and sorts complete split-adjusted history',async()=>{
     const later={...bar,t:'2026-09-17T15:00:00Z'},corrected={...bar,c:100.5};
     const request=vi.fn().mockResolvedValueOnce({bars:{AAA:[later,bar]},next_page_token:'next'})

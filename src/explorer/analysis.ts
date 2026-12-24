@@ -23,8 +23,12 @@ export function volumeRanking(assets:ExplorerAsset[],snapshots:Record<string,Exp
   return assets.flatMap(asset=>{
     const snapshot=snapshots[asset.symbol];
     const day=snapshot&&[snapshot.daily,snapshot.previous].find(b=>b&&barDate(b)===date);
-    return day&&day.v>0&&eligibleExplorerPrice(snapshot.price)?[{...asset,volume:day.v,snapshot,state:'pending' as const,rank:0}]:[];
-  }).sort((a,b)=>b.volume-a.volume||a.symbol.localeCompare(b.symbol)).slice(0,count).map((row,i)=>({...row,rank:i+1}));
+    if(!day||!Number.isFinite(day.v)||day.v<=0||!eligibleExplorerPrice(snapshot.price))return [];
+    // Keep shares and price in the same session, including before the market opens.
+    const price=day.vw!=null&&Number.isFinite(day.vw)&&day.vw>0?day.vw:day.c;
+    const dollarVolume=day.v*price;
+    return Number.isFinite(dollarVolume)&&dollarVolume>0?[{...asset,dollarVolume,snapshot,state:'pending' as const,rank:0}]:[];
+  }).sort((a,b)=>b.dollarVolume-a.dollarVolume||a.symbol.localeCompare(b.symbol)).slice(0,count).map((row,i)=>({...row,rank:i+1}));
 }
 export function completedBars(raw:Bar[],timeframe:ExplorerTimeframe,context:ReturnType<typeof scanContext>,at:number,sessions:ExplorerSession[]){
   const calendar=new Map(sessions.map(s=>[s.date,s]));
