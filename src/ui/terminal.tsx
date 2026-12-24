@@ -11,6 +11,9 @@ import { CHART_TYPES, DRAWING_TOOLS, INTERVALS, crossed, readWorkspace, shareDra
 import { toolHint } from '../charting/tools';
 import { DrawingHistory } from '../charting/drawing-history';
 import { preserveEditedTrendlines } from '../charting/auto-trendlines';
+import type { ExplorerSelection } from '../explorer/types';
+import { openExplorerChart } from '../explorer/chart';
+import { explorerPrice } from '../explorer/format';
 import { ChartLink, ChartPane } from './chart-pane';
 import { ProjectionControl } from './chart-projection';
 import { ImpliedMoveControl } from './implied-moves';
@@ -30,7 +33,7 @@ import { Icon } from './icons';
 import { Watchlist } from './watchlist';
 
 
-export function TerminalView({session,vault,symbols,changeWatchlist}:{session:Session;vault:Vault;symbols:string[];changeWatchlist:(symbols:string[])=>void}){
+export function TerminalView({session,vault,symbols,changeWatchlist,openChart,chartOpened}:{session:Session;vault:Vault;symbols:string[];changeWatchlist:(symbols:string[])=>void;openChart?:ExplorerSelection;chartOpened?:()=>void}){
   const market=useFeature(session.market),portfolio=useFeature(session.portfolio),trading=useFeature(session.trading);
   const [workspace,setWorkspace]=useState(()=>readWorkspace(vault,symbols)),[maximized,setMaximized]=useState<string>(),[tool,setTool]=useState<DrawingTool>('Cursor'),[controls,setControls]=useState(initialControls);
   const [dialog,setDialog]=useState<string>(),[alertTarget,setAlertTarget]=useState<AlertTarget>();
@@ -60,6 +63,14 @@ export function TerminalView({session,vault,symbols,changeWatchlist}:{session:Se
     return timeframe===chart.timeframe?chart:{...chart,timeframe};
   }),[workspace.charts,workspace.count]);
   const active=visible.find(c=>c.id===workspace.active)??visible[0];
+  useLayoutEffect(()=>{
+    if(!openChart)return;
+    const selection=openChart;
+    setWorkspace(w=>openExplorerChart(w,active.id,selection));
+    setMaximized(active.id);
+    if(selection.plan)setNotice(`${selection.symbol} scan estimate · Entry ${explorerPrice(selection.plan.entry)} · Stop ${explorerPrice(selection.plan.stop)} · Target ${explorerPrice(selection.plan.target)} · ${selection.plan.rewardRisk.toFixed(2)}:1 reward/risk`);
+    chartOpened?.();
+  },[openChart]);
   const [ticker,setTicker]=useState(active.symbol),[compare,setCompare]=useState(active.compare);
   // Sync each field before paint so a pending update cannot overwrite the next edit.
   useLayoutEffect(()=>setTicker(active.symbol),[active.id,active.symbol]);

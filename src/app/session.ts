@@ -15,9 +15,11 @@ import { TaxInstruments } from '../taxes/instruments';
 import { TaxInterest } from '../taxes/interest';
 import { TaxCashActivities } from '../taxes/cash-activities';
 import { TaxNameChanges } from '../taxes/name-change-import';
+import { VolumeExplorer } from '../explorer/service';
 
 /** Composition and lifetime only. Services own their state, policy and subscriptions. */
 export class Session {
+  readonly explorer:VolumeExplorer;
   get apiActivity() { return this.broker.activity; }
   readonly id = crypto.randomUUID();
   private disposed = false;
@@ -27,6 +29,7 @@ export class Session {
   private constructor(readonly environment: 'paper' | 'live', readonly accountId: string,
     readonly market: Market, readonly portfolio: Portfolio, readonly trading: Trading, readonly taxInstruments: TaxInstruments, readonly taxInterest: TaxInterest, readonly taxCash: TaxCashActivities,
     readonly taxNameChanges: TaxNameChanges, private readonly broker: ReturnType<typeof createBroker>, private readonly db: Database) {
+    this.explorer=new VolumeExplorer(broker.explorer);
     this.timer = setInterval(() => { void trading.tick().catch(() => {}); }, 5000);
     this.unwatchPositions = portfolio.subscribe(() => this.watch(this.watched));
   }
@@ -69,7 +72,7 @@ export class Session {
     if (this.disposed) return; this.disposed = true;
     const settled = this.trading.dispose();
     clearInterval(this.timer); this.unwatchPositions(); this.portfolio.dispose(); this.market.dispose(); this.taxInstruments.dispose(); this.taxInterest.dispose(); this.taxCash.dispose();
-    this.taxNameChanges.dispose(); this.broker.stopReads();
+    this.taxNameChanges.dispose(); this.explorer.dispose(); this.broker.stopReads();
     await settled; this.broker.dispose(); this.db.close();
   }
 }

@@ -1,0 +1,29 @@
+import type { Bar } from '../core/types';
+import type { AutoTrendline } from '../charting/auto-trendlines';
+
+export type ExplorerTimeframe = '1Hour' | '1Day';
+export interface ExplorerAsset { symbol: string; name: string }
+export interface ExplorerSnapshot {
+  price: number | null; priceAt: number | null;
+  bid: number | null; ask: number | null; quoteAt: number | null;
+  daily?: Bar; previous?: Bar;
+}
+export interface ExplorerSession { date: string; open: number; close: number }
+export interface ExplorerOptions { count: number; timeframe: ExplorerTimeframe; minRewardRisk: number; recentBars: number }
+export const DEFAULT_EXPLORER: ExplorerOptions = {count:300,timeframe:'1Hour',minRewardRisk:2,recentBars:3};
+export interface ExplorerReads {
+  assets(signal: AbortSignal): Promise<ExplorerAsset[]>;
+  snapshots(symbols: string[], signal: AbortSignal): Promise<Record<string,ExplorerSnapshot>>;
+  calendar(start: string, end: string, signal: AbortSignal): Promise<ExplorerSession[]>;
+  bars(symbols: string[], timeframe: ExplorerTimeframe, start: string, end: string, signal: AbortSignal): Promise<Record<string,Bar[]>>;
+}
+export interface BreakoutPlan { entry: number; stop: number; target: number; rewardRisk: number; riskPercent: number; entryBasis: 'ask' | 'last trade' }
+export interface ExplorerAnalysis {
+  reason: string; qualifies: boolean;
+  line?: AutoTrendline; barsAgo?: number; plan?: BreakoutPlan;
+}
+export interface ExplorerRow extends ExplorerAsset {
+  rank: number; volume: number; snapshot: ExplorerSnapshot;
+  state: 'pending' | 'ready' | 'error'; analysis?: ExplorerAnalysis; error?: string;
+}
+export interface ExplorerSelection { symbol: string; timeframe: ExplorerTimeframe; line?: AutoTrendline; plan?: BreakoutPlan }

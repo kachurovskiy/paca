@@ -1,0 +1,71 @@
+import { describe,expect,it,vi } from 'vitest';
+import { VolumeExplorer } from './service';
+import { DEFAULT_EXPLORER,type ExplorerReads,type ExplorerSnapshot } from './types';
+import { EXPLORER_NOW,explorerBars } from '../../e2e/support/explorer-bars';
+
+const fixture=explorerBars(),flat=explorerBars('1Hour',true).bars;
+function setup(count=250){
+  const assets=Array.from({length:count},(_,i)=>({symbol:'S'+i,name:'Instrument '+i}));
+  const snapshots:Record<string,ExplorerSnapshot>=Object.fromEntries(assets.map((a,i)=>[a.symbol,{...fixture.snapshot,daily:{...fixture.snapshot.daily!,v:count-i}}]));
+  const reads={assets:vi.fn(async()=>assets),calendar:vi.fn(async()=>fixture.sessions),
+    snapshots:vi.fn(async(symbols:string[])=>Object.fromEntries(symbols.map(s=>[s,snapshots[s]]))),
+    bars:vi.fn(async(symbols:string[])=>Object.fromEntries(symbols.map(s=>[s,s==='S104'?fixture.bars:flat])))};
+  const explorer=new VolumeExplorer(reads,()=>EXPLORER_NOW);
+  return {explorer,reads,snapshots};
+}
+describe('volume scan lifecycle',()=>{
+  it('ranks the whole universe beyond the top 100, then only downloads the requested top N',async()=>{
+    const {explorer,reads}=setup();
+    await explorer.scan({...DEFAULT_EXPLORER,count:200});
+    expect(explorer.model).toMatchObject({phase:'done',universe:250,covered:250,total:200,progress:200,volumeDate:'2026-09-17'});
+    expect(reads.snapshots.mock.calls.map(c=>c[0].length)).toEqual([200,50]);
+    expect(reads.bars.mock.calls.flatMap(c=>c[0])).toEqual(Array.from({length:200},(_,i)=>'S'+i));
+    expect(explorer.model.rows[104]).toMatchObject({symbol:'S104',rank:105,analysis:{qualifies:true}});
+    expect(explorer.model.rows.filter(r=>r.analysis?.qualifies)).toHaveLength(1);
+  });
+  it('leaves failed history batches visible and stops on a failed volume ranking batch',async()=>{
+    const {explorer,reads}=setup(110);
+    reads.bars.mockRejectedValueOnce(new Error('History unavailable'));
+    await explorer.scan(DEFAULT_EXPLORER);
+    expect(explorer.model.phase).toBe('done');expect(explorer.model.rows.filter(r=>r.state==='error')).toHaveLength(4);
+    expect(explorer.model.rows[0].analysis).toBeUndefined();
+    reads.snapshots.mockRejectedValueOnce(new Error('Rate limited'));
+    await explorer.scan(DEFAULT_EXPLORER);
+    expect(explorer.model).toMatchObject({phase:'error',error:'Rate limited',rows:[]});
+  });
+  it('does not let stopped or superseded responses overwrite a new scan',async()=>{
+    const {explorer,reads}=setup(110);
+    let release!:(value:Record<string,ExplorerSnapshot>)=>void;
+    reads.snapshots.mockImplementationOnce(()=>new Promise(resolve=>{release=resolve;}));
+    const old=explorer.scan(DEFAULT_EXPLORER);
+    await vi.waitFor(()=>expect(release).toBeTypeOf('function'));
+    explorer.stop();expect(explorer.model.phase).toBe('stopped');
+    await explorer.scan({...DEFAULT_EXPLORER,count:100});
+    const completed=explorer.model;release({});await old;
+    expect(explorer.model).toBe(completed);expect(completed.rows).toHaveLength(100);
+    explorer.dispose();await explorer.scan(DEFAULT_EXPLORER);expect(explorer.model).toBe(completed);
+  });
+  it('limits concurrent history work and preserves unscanned rows when stopped',async()=>{
+    const {explorer,reads}=setup(110),releases:Array<()=>void>=[];
+    reads.bars.mockImplementation(()=>new Promise(resolve=>releases.push(()=>resolve({}))));
+    const pending=explorer.scan(DEFAULT_EXPLORER);
+    await vi.waitFor(()=>expect(releases).toHaveLength(2));
+    expect(explorer.model.rows.every(r=>r.state==='pending')).toBe(true);
+    explorer.stop();releases.forEach(release=>release());await pending;
+    expect(reads.bars).toHaveBeenCalledTimes(2);expect(explorer.model.phase).toBe('stopped');
+    expect(explorer.model.rows.every(r=>!r.analysis)).toBe(true);
+  });
+  it('validates controls before starting any request and exposes missing volume coverage',async()=>{
+    const {explorer,reads,snapshots}=setup(110);
+    await expect(explorer.scan({...DEFAULT_EXPLORER,count:150})).rejects.toThrow('100');expect(reads.assets).not.toHaveBeenCalled();
+    delete snapshots.S0;delete snapshots.S1;
+    await explorer.scan(DEFAULT_EXPLORER);
+    expect(explorer.model).toMatchObject({covered:108,universe:110,total:108});
+  });
+  it('refreshes aging snapshots during an open session before estimating levels',async()=>{
+    const at=Date.parse('2026-09-17T19:50:00Z'),reads:ExplorerReads={assets:async()=>[{symbol:'AAA',name:'Alpha'}],calendar:async()=>fixture.sessions,
+      snapshots:vi.fn(async()=>({AAA:{...fixture.snapshot,priceAt:at-90_000}})),bars:async()=>({AAA:fixture.bars})};
+    await new VolumeExplorer(reads,()=>at).scan(DEFAULT_EXPLORER);
+    expect(reads.snapshots).toHaveBeenCalledTimes(2);
+  });
+});

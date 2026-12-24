@@ -5,6 +5,8 @@ import { forgetCredentials, savedCredentials, saveCredentials, saveWatchlist, wa
 import { TerminalView } from './terminal';
 import { PortfolioView } from './portfolio';
 import { TaxesView } from './taxes';
+import { ExplorerView } from './explorer';
+import type { ExplorerSelection } from '../explorer/types';
 import { money, useFeature } from './hooks';
 import { marketStatus } from '../core/market-status';
 import { Segmented, Pnl } from './controls';
@@ -63,13 +65,14 @@ function SessionFooter({ session }: { session: Session }) {
     <span class="chart-attribution"><a href="https://github.com/keptaduona/wickline" target="_blank" rel="noreferrer">Wickline indicators</a> · <a href="https://www.tradingview.com/" target="_blank" rel="noreferrer">TradingView Lightweight Charts™</a> · <button onClick={() => setLicenses(true)}>Licenses</button></span>{licenses && <div class="modal-backdrop"><section class="panel license-dialog" role="dialog" aria-modal="true" aria-label="Third-party licenses"><div class="dialog-heading"><h2>Third-party licenses</h2><button onClick={() => setLicenses(false)}>Close</button></div><pre>{THIRD_PARTY_NOTICES}</pre></section></div>}</footer>;
 }
 
-const pages = ['terminal', 'performance', 'history', 'taxes'] as const;
+const pages = ['terminal', 'explore', 'performance', 'history', 'taxes'] as const;
 type Page = typeof pages[number];
 const currentPage = (): Page => pages.find(page => location.hash === `#${page}`) ?? 'terminal';
 export function App({ vault }: { vault: Vault }) {
   const [initialCredentials] = useState(() => savedCredentials(vault));
   const [session, setSession] = useState<Session | null>(null), [page, setPage] = useState<Page>(currentPage);
   const [symbols, setSymbols] = useState(() => watchlist(vault));
+  const [explorerSelection,setExplorerSelection]=useState<ExplorerSelection>();
   const [dialog, setDialog] = useState(false), [connecting, setConnecting] = useState(!!initialCredentials), [error, setError] = useState('');
   const [storageNotice, setStorageNotice] = useState('');
   const [locking, setLocking] = useState(false);
@@ -144,7 +147,8 @@ export function App({ vault }: { vault: Vault }) {
     </div></header>
     <main aria-label="Trading terminal">{!session ? connecting && !dialog ? <section class="panel welcome" aria-busy="true"><span class="eyebrow">ALPACA CONNECTION</span><h1>Connecting to your account</h1><p role="status">Reconnecting to your saved {initialCredentials?.environment} account…</p><button onClick={cancelConnection}>Cancel connection</button></section>
       : <section class="panel welcome"><span class="eyebrow">YOUR MARKETS. ONE WORKSPACE.</span><h1>Your trading workspace</h1><p>Six charts. One trading workspace. Connect Alpaca for live market data and fast long and short execution.</p><div class="welcome-features"><span>Live market data</span><span>Portfolio insights</span><span>100 indicators</span></div><button class="primary" disabled={connecting} onClick={() => setDialog(true)}>Connect account</button><p>Account values and market evidence remain unavailable until connected.</p><small>Watchlist: {symbols.join(', ') || 'Empty'}</small></section>
-      : page === 'terminal' ? <TerminalView session={session} vault={vault} symbols={symbols} changeWatchlist={changeWatchlist} />
+      : page === 'terminal' ? <TerminalView session={session} vault={vault} symbols={symbols} changeWatchlist={changeWatchlist} openChart={explorerSelection} chartOpened={()=>setExplorerSelection(undefined)} />
+          : page === 'explore' ? <ExplorerView session={session} symbols={symbols} changeWatchlist={changeWatchlist} openChart={selection=>{setExplorerSelection(selection);location.hash='#terminal';}} />
           : page === 'taxes' ? <TaxesView key={session.id} session={session} vault={vault} />
           : <PortfolioView session={session} history={page === 'history'} />}</main>
     {session && <SessionFooter session={session} />}

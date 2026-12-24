@@ -37,6 +37,14 @@ Alpaca SIP access is required for real-time daytime stock data. Overnight stock 
 
 When several bars share a pixel, Paca groups them for drawing. Zoom in to see individual bars again. Indicators, hover values and drawings still use the full history. Available depth depends on Alpaca data access and browser capacity. Streamed trades update intraday prices between history refreshes; volume comes from reported bars. Missing bars remain missing. Duplicate history requests from multiple panes are shared, and a canceled pane cannot cancel another pane's history request. See the [Alpaca bar API](https://docs.alpaca.markets/us/reference/stockbars).
 
+### Volume explorer
+
+Open **Explore** to rank 100–1,000 tradable listed US equities by SIP share volume. The default scans the top 300 on **1H**, with a daily option, a three-candle breakout window and minimum estimated reward/risk of 2:1. Ranking uses one common market session: the current session after the open, or the previous session before the open. Coverage and scan progress remain visible; **Stop scan** cancels outstanding reads, and **Refresh scan** applies changed settings.
+
+Green highlights require two completed closes above a resistance trendline, a recent break, and price still near and above that line. The stop clears the five-candle low, 1.5 ATR and the broken line; the target is the nearest earlier confirmed swing high above entry. Setups without a target, with stale prices, or with a fresh spread above 1% are not highlighted. Levels use a fresh ask when available or an eligible last trade and show estimated reward/risk before fees and slippage. These are scan snapshots, not continuously updated trade signals.
+
+Search by symbol or name, sort by volume, reward/risk or breakout age, or select **Matches only**. **Chart** opens the instrument on the scanned timeframe with its resistance line, while **+ Watch** adds it to the watchlist. Opening charts preserves manual drawings and respects drawing sync. Scanning starts when first visiting Explore, stops when leaving it, and retains results until refreshed or disconnected.
+
 ### Index, forex and economic charts
 
 Use symbol search, Add ticker or Compare. These chart-only symbols have no stock order ticket or trading hotkeys. For a daily or monthly comparison, Paca automatically uses a common interval and matches values by calendar period. Removing the comparison restores your original interval unless you changed it.
