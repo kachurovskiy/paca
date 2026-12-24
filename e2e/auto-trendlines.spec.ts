@@ -5,14 +5,15 @@ import type { Workspace } from '../src/charting/workspace';
 import { chartLabels } from './support/chart-labels';
 import { longTrendline } from './support/long-trendline';
 import { recentTrendline } from './support/recent-trendline';
+import { decliningTrend } from './support/declining-trend';
 
-async function setup(page:Page,standalone=false,long=false,recent=false){
+async function setup(page:Page,standalone=false,long=false,recent=false,declining=false){
   const broker=new BrokerFixture();await broker.install(page,standalone);
   const end=Math.floor(broker.now/3600_000)*3600_000;
   const day=Math.floor(broker.now/86400_000)*86400+4*3600,monthly=recent?recentTrendline(day-86400):[];
   // The last daily candle is still forming; confirmation must use the previous close.
   if(recent)monthly.push({...monthly.at(-1)!,time:day});
-  const history=recent?monthly:long?longTrendline(end/1000):undefined;
+  const history=declining?decliningTrend(end/1000):recent?monthly:long?longTrendline(end/1000):undefined;
   const bars=history?history.map(b=>({t:new Date(b.time*1000).toISOString(),o:b.open,h:b.high,l:b.low,c:b.close,v:b.volume})):Array.from({length:140},(_,i)=>{
     const ceiling=120-i*.04,high=ceiling-3*(1-Math.cos((i-12)*Math.PI*2/30));
     const close=i>=112?ceiling+1+(i-112)*.04:high-.4;
@@ -36,6 +37,42 @@ async function setup(page:Page,standalone=false,long=false,recent=false){
   return {broker,bars,pane,saved,button:pane.getByRole('button',{name:'Auto trendlines for SPY'})};
 }
 
+for(const standalone of [false,true])test(`${standalone?'standalone':'development'} a small rebound retains the broad falling resistance without rays across future whitespace`,async({page},info)=>{
+  const {broker,bars,pane,saved,button}=await setup(page,standalone,false,false,true);
+  await page.getByLabel('Price scale',{exact:true}).selectOption('log');
+  await button.click();
+  await expect.poll(async()=>(await saved()).charts[0].drawings.some(d=>d.autoTrendline==='resistance'&&
+    d.points[0].time<=Date.parse(bars[1100].t)/1000&&d.points[1].time>=Date.parse(bars[1800].t)/1000)).toBe(true);
+  const drawings=(await saved()).charts[0].drawings.filter(d=>d.autoTrendline);
+  expect(drawings.length).toBeLessThanOrEqual(3);
+  expect(drawings.filter(d=>['support','downside-break'].includes(d.autoTrendline!)).length).toBeLessThanOrEqual(1);
+  const canvas=pane.locator('.chart-canvas'),box=(await canvas.boundingBox())!;
+  const lineInk=(from=0)=>canvas.locator('canvas').evaluateAll((elements,from)=>{
+    let pixels=0;
+    for(const canvas of elements as HTMLCanvasElement[]){
+      if(!canvas.width||!canvas.height)continue;
+      const {data}=canvas.getContext('2d')!.getImageData(0,0,canvas.width,canvas.height);
+      for(let y=0;y<canvas.height*.8;y++)for(let x=Math.floor(canvas.width*from);x<canvas.width*.95;x++){
+        const p=(Math.floor(y)*canvas.width+x)*4;
+        if(data[p+3]&&((data[p]===41&&data[p+1]===98&&data[p+2]===255)||(data[p]===217&&data[p+1]===119&&data[p+2]===6)))pixels++;
+      }
+    }
+    return pixels;
+  },from);
+  await expect.poll(()=>lineInk()).toBeGreaterThan(0);
+  // Leave substantial future space, as in the reported chart, and inspect actual rendered ink.
+  await page.mouse.move(box.x+box.width*.72,box.y+box.height*.45);
+  await page.mouse.down();await page.mouse.move(box.x+box.width*.45,box.y+box.height*.45,{steps:10});await page.mouse.up();
+  await expect.poll(()=>lineInk(.8)).toBe(0);
+  await pane.screenshot({path:info.outputPath('broad-decline-with-rebound.png')});
+  // A manually placed ray still extends through the same future space.
+  await page.getByLabel('Drawing tool',{exact:true}).selectOption('Ray');
+  await page.mouse.click(box.x+box.width*.2,box.y+box.height*.4);
+  await page.mouse.click(box.x+box.width*.3,box.y+box.height*.42);
+  await expect.poll(()=>lineInk(.8)).toBeGreaterThan(0);
+  expect(broker.errors).toEqual([]);expect(broker.writes).toEqual([]);
+});
+
 for(const standalone of [false,true])test(`${standalone?'standalone':'development'} auto lines retain the past month of daily rebound highs on a log chart`,async({page},info)=>{
   const {broker,bars,pane,saved,button}=await setup(page,standalone,false,true);
   await page.getByLabel('Price scale',{exact:true}).selectOption('log');
@@ -46,7 +83,7 @@ for(const standalone of [false,true])test(`${standalone?'standalone':'developmen
   const recent=drawings.find(d=>d.autoTrendline==='upside-break'&&d.points[0].time>=cutoff)!;
   expect(recent.scale).toBe('log');expect(recent.points[1].price).toBeLessThan(recent.points[0].price);
   expect(recent.points.every(p=>p.time<Date.parse(bars.at(-1)!.t)/1000)).toBe(true);
-  expect(drawings.length).toBeLessThanOrEqual(5);
+  expect(drawings.length).toBeLessThanOrEqual(3);
   await page.screenshot({path:info.outputPath('monthly-daily-resistance.png'),fullPage:true});
   await expect(pane.locator('.drawing-edit')).toHaveCount(0);
   expect(broker.errors).toEqual([]);expect(broker.writes).toEqual([]);
@@ -60,14 +97,14 @@ for(const standalone of [false,true])test(`${standalone?'standalone':'developmen
   const older=Date.parse(bars.at(-1)!.t)/1000-100*86400;
   await expect.poll(async()=>(await saved()).charts[0].drawings.some(d=>d.autoTrendline==='upside-break'&&d.points[0].time<older)).toBe(true);
   const first=(await saved()).charts[0].drawings;
-  expect(first.length).toBeLessThanOrEqual(5);
+  expect(first.length).toBeLessThanOrEqual(3);
   const broad=first.find(d=>d.autoTrendline==='upside-break'&&d.points[0].time<older)!;
   expect(broad.scale).toBe('log');
   await pane.getByLabel('Fit loaded history for SPY').click();
   await page.screenshot({path:info.outputPath('six-month-trendlines.png'),fullPage:true});
   await button.click();
   await expect.poll(async()=>(await saved()).charts[0].drawings.map(d=>d.id)).not.toEqual(first.map(d=>d.id));
-  expect((await saved()).charts[0].drawings.length).toBeLessThanOrEqual(5);
+  expect((await saved()).charts[0].drawings.length).toBeLessThanOrEqual(3);
   await page.getByRole('button',{name:'Undo drawing',exact:true}).click();
   await expect.poll(async()=>(await saved()).charts[0].drawings).toEqual(first);
   expect(broker.errors).toEqual([]);expect(broker.writes).toEqual([]);
@@ -85,7 +122,7 @@ for(const standalone of [false,true])test(`${standalone?'standalone':'developmen
   await expect.poll(()=>labels.evaluate(values=>values.has('R ↑'))).toBe(true);
   await expect.poll(async()=>(await saved()).charts[0].drawings.filter(d=>d.autoTrendline).length).toBeGreaterThan(0);
   const first=(await saved()).charts[0].drawings,automatic=first.filter(d=>d.autoTrendline),manual=first.filter(d=>!d.autoTrendline);
-  expect(automatic.length).toBeLessThanOrEqual(5);expect(manual).toHaveLength(1);
+  expect(automatic.length).toBeLessThanOrEqual(3);expect(manual).toHaveLength(1);
   await page.screenshot({path:info.outputPath('automatic-trendlines.png'),fullPage:true});
   await button.click();
   await expect.poll(async()=>(await saved()).charts[0].drawings.filter(d=>d.autoTrendline).map(d=>d.id)).not.toEqual(automatic.map(d=>d.id));

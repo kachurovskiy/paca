@@ -102,7 +102,16 @@ export function drawObject(ctx:CanvasRenderingContext2D, d:Drawing, p:XY[], spac
       break;
     case 'Vertical': line(x,0,x,h);break;
     case 'Ray': case 'Extended line':
-      ray(a,b,tool==='Extended line');
+      if(d.autoTrendline){
+        // Automatic lines show the observed structure and a modest forward guide,
+        // not an unlimited price projection across empty future space.
+        const last=bars.at(-1),latest=last?timeX(last.time):null;
+        const forward=Math.max(4,Math.min(40,elapsed*.25));
+        if(dx>0&&elapsed>0){
+          const until=Math.max(x2,latest??x2)+dx/elapsed*forward;
+          line(x,y,until,y+dy*(until-x)/dx);
+        }else line(x,y,x2,y2);
+      }else ray(a,b,tool==='Extended line');
       if(d.autoTrendline&&x2>=0&&x2<=w&&y2>=0&&y2<=h)text(autoTrendlineStyle[d.autoTrendline].short,Math.max(3,Math.min(w-32,x2+5)),Math.max(14,y2-6));
       break;
     case 'Measure': {

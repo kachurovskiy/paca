@@ -2,6 +2,7 @@ import { describe, expect, it } from 'vitest';
 import { autoTrendlines, autoTrendlineStart, AUTO_TRENDLINE_BARS, preserveEditedTrendlines } from './auto-trendlines';
 import { longTrendline } from '../../e2e/support/long-trendline';
 import { recentTrendline } from '../../e2e/support/recent-trendline';
+import { decliningTrend } from '../../e2e/support/declining-trend';
 import type { Candle } from './types';
 import type { Drawing } from './workspace';
 
@@ -15,6 +16,27 @@ function channel(broken = false, count = 140): Candle[] {
 }
 
 describe('automatic trendlines',()=>{
+  it('retains the broad descending ceiling when the latest candles form a small rising rebound',()=>{
+    const bars=decliningTrend(),lines=autoTrendlines(bars,{logarithmic:true});
+    const broad=lines.find(line=>line.kind==='resistance'&&line.points[0].time<=bars[1100].time&&line.points[1].time>=bars[1800].time);
+    expect(broad).toBeDefined();
+    expect(broad!.points[1].price).toBeLessThan(broad!.points[0].price);
+    expect(lines[0]).toBe(broad);
+    expect(lines.filter(line=>['support','downside-break'].includes(line.kind)).length).toBeLessThanOrEqual(1);
+    expect(lines.length).toBeLessThanOrEqual(3);
+  });
+  it('keeps a fresh local upside break alongside the broader unbroken ceiling',()=>{
+    const bars=decliningTrend(),recent=channel(true,116);
+    for(let i=0;i<recent.length;i++){
+      const source=recent[i],index=bars.length-recent.length+i;
+      const price=(value:number)=>10.5*Math.exp((value-116)/100);
+      bars[index]={...bars[index],open:price(source.open),high:price(source.high),low:price(source.low),close:price(source.close)};
+    }
+    const lines=autoTrendlines(bars,{logarithmic:true});
+    expect(lines.some(line=>line.kind==='resistance'&&line.points[0].time<=bars[1100].time)).toBe(true);
+    expect(lines.some(line=>line.kind==='upside-break'&&line.points[0].time>=bars.at(-recent.length)!.time)).toBe(true);
+    expect(lines.length).toBeLessThanOrEqual(3);
+  });
   it.each([false,true])('finds a month of daily lower highs within a long history (broken: %s)',broken=>{
     const bars=recentTrendline(undefined,broken),kind=broken?'upside-break':'resistance';
     for(const logarithmic of [false,true]){
@@ -45,7 +67,7 @@ describe('automatic trendlines',()=>{
     const broad=lines.find(line=>line.kind==='upside-break'&&line.points[0].time<cutoff)!;
     expect(broad).toBeDefined();expect(broad.brokenAt).toBe(bars[2596].time);
     expect(broad.points[1].time-broad.points[0].time).toBeGreaterThan(90*86400);
-    expect(lines.length).toBeLessThanOrEqual(5);
+    expect(lines.length).toBeLessThanOrEqual(3);
     for(const point of broad.points)expect(point.price).toBe(bars.find(bar=>bar.time===point.time)!.high);
     const logged=bars.map(b=>({...b,open:Math.exp(b.open/30)-1,close:Math.exp(b.close/30)-1,high:Math.exp(b.high/30)-1,low:Math.exp(b.low/30)-1}));
     expect(autoTrendlines(logged,{logarithmic:true,logOffset:1}).some(line=>line.kind==='upside-break'&&line.points[0].time<cutoff)).toBe(true);
@@ -59,7 +81,7 @@ describe('automatic trendlines',()=>{
       open:100,close:100,high:100.2,low:99.8,volume:1000}));
     const lines=autoTrendlines([...prefix,...recent]);
     expect(lines).toContainEqual(expect.objectContaining({kind:'upside-break',touches:4,brokenAt:recent[113].time}));
-    expect(lines.length).toBeLessThanOrEqual(5);
+    expect(lines.length).toBeLessThanOrEqual(3);
   });
   it('prioritizes an upside resistance break and collapses collinear anchor pairs',()=>{
     const bars=channel(true), lines=autoTrendlines(bars);
@@ -119,9 +141,9 @@ describe('automatic trendlines',()=>{
     const found=autoTrendlines(long);
     expect(found.length).toBeGreaterThan(0);
     expect(found).toEqual(autoTrendlines(long.slice(-AUTO_TRENDLINE_BARS)));
-    expect(found.length).toBeLessThanOrEqual(5);
-    expect(found.filter(line=>['resistance','upside-break'].includes(line.kind)).length).toBeLessThanOrEqual(3);
-    expect(found.filter(line=>['support','downside-break'].includes(line.kind)).length).toBeLessThanOrEqual(2);
+    expect(found.length).toBeLessThanOrEqual(3);
+    expect(found.filter(line=>['resistance','upside-break'].includes(line.kind)).length).toBeLessThanOrEqual(2);
+    expect(found.filter(line=>['support','downside-break'].includes(line.kind)).length).toBeLessThanOrEqual(1);
   });
   it('keeps moved generated lines as manual drawings and clears their stale break labels',()=>{
     const line:Drawing={id:'auto',symbol:'SPY',tool:'Ray',points:[{time:1,price:120},{time:2,price:118}],
