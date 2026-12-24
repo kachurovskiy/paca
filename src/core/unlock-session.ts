@@ -1,6 +1,6 @@
 import { openDB } from 'idb';
 
-export const UNLOCK_DURATION = 14 * 60 * 60 * 1000;
+export const UNLOCK_DURATION = 3 * 24 * 60 * 60 * 1000;
 export const UNLOCK_MARKER = 'paca.vault.1.unlock';
 
 export interface RememberedUnlock {

@@ -122,7 +122,9 @@ export class Vault {
         if (!raw || !id) { await deleteUnlock(); return null; }
         const saved = await readUnlock(), now = Date.now();
         if (!saved || saved.id !== id || saved.header !== raw || !Number.isFinite(saved.createdAt)
-          || !Number.isFinite(saved.expiresAt) || saved.createdAt > now || saved.expiresAt - saved.createdAt !== UNLOCK_DURATION
+          || !Number.isFinite(saved.expiresAt) || saved.createdAt > now
+          // Existing 14-hour sessions retain their original deadline after upgrading.
+          || ![UNLOCK_DURATION, 14 * 60 * 60 * 1000].includes(saved.expiresAt - saved.createdAt)
           || now >= saved.expiresAt) {
           localStorage.removeItem(UNLOCK_MARKER); await deleteUnlock(); return null;
         }

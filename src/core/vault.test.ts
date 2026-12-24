@@ -54,12 +54,12 @@ describe('password vault', () => {
     raw.set('paca.vault.1', '{');
     await expect(Vault.unlock(password)).rejects.toThrow('damaged'); expect(raw.get('paca.vault.1')).toBe('{');
   });
-  it('restores non-extractable keys across instances without deriving a password or extending the 14-hour deadline', async () => {
+  it('restores non-extractable keys across instances without deriving a password or extending the three-day deadline', async () => {
     storage(); const start = Date.now(), clock = vi.spyOn(Date, 'now').mockReturnValue(start);
     const created = await Vault.unlock('synthetic long password', true);
     await created.set('credentials', { keyId: 'private-key', secretKey: 'private-secret' });
     const saved = (await readUnlock())!;
-    expect(saved.expiresAt - saved.createdAt).toBe(UNLOCK_DURATION);
+    expect(saved.expiresAt - saved.createdAt).toBe(3 * 24 * 60 * 60 * 1000);
     for (const key of [saved.encryption, saved.indexing]) {
       expect(key).toBeInstanceOf(CryptoKey); expect(key.extractable).toBe(false);
       await expect(crypto.subtle.exportKey('raw', key)).rejects.toThrow();
@@ -76,6 +76,20 @@ describe('password vault', () => {
     await expect(created.set('watchlist', [])).rejects.toThrow('locked');
     expect(await Vault.resume()).toBeNull(); expect(await readUnlock()).toBeUndefined();
     expect(localStorage.getItem(UNLOCK_MARKER)).toBeNull();
+  });
+  it('keeps existing 14-hour unlocks until their original deadline, then grants three days after password entry', async () => {
+    storage(); const start = Date.now(), clock = vi.spyOn(Date, 'now').mockReturnValue(start);
+    await Vault.unlock('synthetic long password', true);
+    const saved = (await readUnlock())!; saved.expiresAt = start + 14 * 60 * 60 * 1000;
+    await saveUnlock(saved);
+    clock.mockReturnValue(saved.expiresAt - 1);
+    const resumed = await Vault.resume();
+    expect(resumed?.isUnlocked()).toBe(true); expect(resumed?.expiresAt).toBe(saved.expiresAt);
+    expect((await readUnlock())?.expiresAt).toBe(saved.expiresAt);
+    clock.mockReturnValue(saved.expiresAt);
+    expect(resumed?.isUnlocked()).toBe(false); expect(await Vault.resume()).toBeNull();
+    const unlocked = await Vault.unlock('synthetic long password');
+    expect(unlocked.expiresAt).toBe(saved.expiresAt + 3 * 24 * 60 * 60 * 1000);
   });
   it('manual locking revokes the remembered unlock and every resumed instance immediately', async () => {
     storage(); const created = await Vault.unlock('synthetic long password', true), resumed = (await Vault.resume())!;

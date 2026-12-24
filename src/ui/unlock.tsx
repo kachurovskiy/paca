@@ -53,6 +53,6 @@ export function PasswordGate() {
       {error && <p role="alert">{error}</p>}
       <button class="primary" disabled={busy || !!initial.error || !password || initial.create && !confirmation}>{busy ? 'Unlocking…' : initial.create ? 'Create password' : 'Unlock'}</button>
     </form>
-    <p class="unlock-note">This browser remembers your unlock for 14 hours, including reloads and new tabs. Lock app ends it sooner. Your password is never saved.</p>
+    <p class="unlock-note">This browser remembers your unlock for 3 days, including reloads and new tabs. Lock app ends it sooner. Your password is never saved.</p>
   </section></main>;
 }

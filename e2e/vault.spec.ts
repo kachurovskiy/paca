@@ -7,6 +7,7 @@ for (const standalone of [false, true]) {
     test.setTimeout(60_000);
     const broker = new BrokerFixture(); await broker.install(page, standalone, true);
     await expect(page.getByRole('heading', { name: 'Protect your workspace' })).toBeVisible();
+    await expect(page.locator('.unlock-note')).toContainText('3 days');
     await expect(page.getByRole('navigation')).toHaveCount(0);
     expect(broker.requests).toEqual([]); expect(broker.socketUrls).toEqual([]);
     await page.getByLabel('Password', { exact: true }).fill(PASSWORD);
@@ -68,13 +69,13 @@ async function remembered(page: import('@playwright/test').Page) {
   });
 }
 
-for (const standalone of [false, true]) test(`${standalone ? 'standalone' : 'development'} reopening remembers the original deadline and requires a password at exactly 14 hours`, async ({ page, context }) => {
+for (const standalone of [false, true]) test(`${standalone ? 'standalone' : 'development'} reopening remembers the original deadline and requires a password at exactly 3 days`, async ({ page, context }) => {
   const broker = new BrokerFixture(); await broker.install(page, standalone);
   const initial = (await remembered(page))!;
-  expect(initial.expiresAt - initial.createdAt).toBe(14 * HOUR);
+  expect(initial.expiresAt - initial.createdAt).toBe(72 * HOUR);
   expect(initial.extractable).toEqual([false, false]);
   await page.close();
-  const reopened = await context.newPage(); broker.now += 13 * HOUR;
+  const reopened = await context.newPage(); broker.now += 71 * HOUR;
   await broker.install(reopened, standalone, true);
   await expect(reopened.getByRole('navigation')).toBeVisible();
   await expect(reopened.getByLabel('Password', { exact: true })).toHaveCount(0);
@@ -86,12 +87,12 @@ for (const standalone of [false, true]) test(`${standalone ? 'standalone' : 'dev
   expect(await remembered(reopened)).toBeNull();
   expect(broker.requests).toEqual([]); expect(broker.socketUrls).toEqual([]);
   await unlock(reopened);
-  expect((await remembered(reopened))?.expiresAt).toBe(initial.expiresAt + 14 * HOUR);
+  expect((await remembered(reopened))?.expiresAt).toBe(initial.expiresAt + 72 * HOUR);
 });
 
 test('an open workspace locks at the deadline and checks expiry after waking', async ({ page }) => {
   const broker = new BrokerFixture(true); await broker.install(page);
-  await page.clock.fastForward(14 * HOUR);
+  await page.clock.fastForward(72 * HOUR);
   await expect(page.getByRole('heading', { name: 'Unlock your workspace' })).toBeVisible();
   await unlock(page);
   const next = (await remembered(page))!;
