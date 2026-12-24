@@ -1,5 +1,5 @@
 import { expect,test,type Page } from '@playwright/test';
-import { BrokerFixture } from './support/broker';
+import { BrokerFixture, unlock } from './support/broker';
 import { EXPLORER_NOW,explorerBars } from './support/explorer-bars';
 
 async function setup(page:Page,standalone=false,filterPrices=false){
@@ -40,6 +40,31 @@ async function setup(page:Page,standalone=false,filterPrices=false){
   await broker.connected(page);
   return {broker,requests:()=>historyRequests,rankings:()=>rankingRequests};
 }
+
+for(const standalone of [false,true])test(`${standalone?'standalone':'development'} Explore and Terminal share persistent candles across reloads`,async({page})=>{
+  const {broker,requests}=await setup(page,standalone);
+  broker.assetCatalog=broker.assetCatalog.filter(asset=>['V000','V001','BRKX'].includes(String(asset.symbol)));
+  const reads:Array<{start:string;end:string|null}>=[];
+  await page.route('**/v2/stocks/BRKX/bars?*',async route=>{
+    const query=new URL(route.request().url()).searchParams;
+    reads.push({start:query.get('start')!,end:query.get('end')});await route.fallback();
+  });
+  await page.getByRole('link',{name:'explore',exact:true}).click();
+  const explorer=page.getByRole('region',{name:'Volume explorer'});
+  await expect(explorer.getByRole('status')).toHaveText('3 ranked · 1 match');
+  const downloaded=requests();
+  await explorer.getByRole('button',{name:'Open BRKX chart',exact:true}).click();
+  const chart=page.locator('[data-chart-id="chart-1"]');
+  await expect(chart.locator('.bar-count')).toHaveText(`${explorerBars().bars.length.toLocaleString('en-US')} bars`);
+  await expect.poll(()=>reads.length).toBeGreaterThan(0);
+  expect(reads.every(read=>read.start===explorerBars().bars.at(-2)!.t||
+    (read.end!==null&&Date.parse(read.end)<Date.parse(explorerBars().bars[0].t)))).toBe(true);
+  await page.reload();await unlock(page);await broker.ready(page);
+  await page.getByRole('link',{name:'explore',exact:true}).click();
+  await expect(explorer.getByRole('status')).toHaveText('3 ranked · 1 match');
+  expect(requests()).toBe(downloaded);
+  expect(broker.errors).toEqual([]);expect(broker.writes).toEqual([]);
+});
 
 for(const standalone of [false,true])test(`${standalone?'standalone':'development'} explorer ranks beyond 100, highlights hourly setups and opens their charts`,async({page},info)=>{
   test.setTimeout(60_000);

@@ -5,9 +5,13 @@ import type { ChartFeed } from '../core/chart-symbol';
 import type { Bar, Timeframe } from '../core/types';
 
 export interface Series { symbol: string; timeframe: Timeframe; feed: ChartFeed }
-export interface CandleWindow { bars: Bar[]; checkedAt: number; exhausted: boolean }
+export interface CandleWindow {
+  bars: Bar[]; checkedAt: number; exhausted: boolean;
+  /** Successfully requested coverage, including periods with no trades. Older caches omit this. */
+  coverageStart?: number; fetchedThrough?: number; refreshedAt?: number;
+}
 
-interface Header { key: string; scope: string; count: number; checkedAt: number; exhausted: boolean }
+interface Header extends Omit<CandleWindow, 'bars'> { key: string; scope: string; count: number }
 interface Page { key: string; scope: string; bucket: number; bars: Bar[] }
 
 // Fixed time boundaries keep page keys stable when prepending or appending candles.
@@ -43,7 +47,13 @@ export class CandleStore {
       }
     }
     if (!bars.length || bars.length !== header.count) throw invalid();
-    return {bars, exhausted: header.exhausted, checkedAt: header.checkedAt};
+    const coverage: Partial<CandleWindow> = {};
+    for (const key of ['coverageStart','fetchedThrough','refreshedAt'] as const) {
+      if (header[key] === undefined) continue;
+      if (!Number.isFinite(header[key])) throw invalid();
+      coverage[key] = header[key];
+    }
+    return {bars, exhausted: header.exhausted, checkedAt: header.checkedAt, ...coverage};
   }
   async save(series: Series, window: CandleWindow, changed: Bar[] | undefined, signal: AbortSignal) {
     const scope = this.scope(series), size = bucketSize(series.timeframe);
@@ -56,7 +66,8 @@ export class CandleStore {
       pages.push({scope, key: JSON.stringify([scope, bucket]), bucket, bars: window.bars.slice(first, end)});
     }
     const header: Header = {scope, key: JSON.stringify([scope, 'header']), count: window.bars.length,
-      checkedAt: window.checkedAt, exhausted: window.exhausted};
+      checkedAt: window.checkedAt, exhausted: window.exhausted,
+      coverageStart:window.coverageStart, fetchedThrough:window.fetchedThrough, refreshedAt:window.refreshedAt};
     await this.db.commitCandles(changed ? [] : [scope], [header, ...pages], signal);
   }
   async clear(symbol: string) {

@@ -11,18 +11,22 @@ async function chartWithHistory(page: Page, standalone = false, intradayCount = 
   const broker = new BrokerFixture();
   const dates: string[] = [];
   let daily = 0, calendars = 0;
+  for (let t = Math.floor(broker.now/day)*day+day; dates.length < 130; t += day) {
+    const d = new Date(t);
+    if (d.getUTCDay() % 6 !== 0) dates.push(d.toISOString().slice(0,10));
+  }
   await broker.install(page, standalone);
   await page.route('**/v2/calendar?*', route => {
-    const start = Date.parse(new URL(route.request().url()).searchParams.get('start')!);
-    // The header requests the current session; only count projection calendars here.
-    if (start <= broker.now) return route.fallback();
-    calendars++;
-    dates.length = 0;
-    for (let t = start; dates.length < 130; t += day) {
+    const query = new URL(route.request().url()).searchParams;
+    const start = Date.parse(query.get('start')!), end = Date.parse(query.get('end')!);
+    // Both consumers share a calendar: the header's requested range must include future sessions too.
+    if (start > broker.now) calendars++;
+    const sessions: string[] = [];
+    for (let t = start; t <= end; t += day) {
       const d = new Date(t);
-      if (d.getUTCDay() % 6 !== 0) dates.push(d.toISOString().slice(0,10));
+      if (d.getUTCDay() % 6 !== 0) sessions.push(d.toISOString().slice(0,10));
     }
-    return route.fulfill({ json: dates.map(date => ({ date, open:'09:30', close:'16:00' })) });
+    return route.fulfill({ json: sessions.map(date => ({ date, open:'09:30', close:'16:00' })) });
   });
   await page.route('**/v2/stocks/*/bars?*', route => {
     const url = new URL(route.request().url());

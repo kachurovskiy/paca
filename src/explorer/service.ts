@@ -2,7 +2,6 @@ import { nextDate, tradingDate } from '../core/exchange-session';
 import { autoTrendlineStart, AUTO_TRENDLINE_BARS } from '../charting/auto-trendlines';
 import { analyzeBreakout, completedBars, scanContext, volumeRanking } from './analysis';
 import { DEFAULT_EXPLORER, eligibleExplorerPrice, type ExplorerOptions, type ExplorerReads, type ExplorerRow, type ExplorerSnapshot } from './types';
-import { ExplorerCache } from './cache';
 
 export interface ExplorerModel {
   options:ExplorerOptions; phase:'idle'|'ranking'|'analyzing'|'done'|'stopped'|'error';
@@ -16,12 +15,11 @@ export class VolumeExplorer {
   private listeners=new Set<()=>void>();
   private controller?:AbortController;
   private disposed=false;
-  private readonly cache:ExplorerCache;
-  constructor(private readonly reads:ExplorerReads,private readonly now=Date.now){this.cache=new ExplorerCache(reads,now);}
+  constructor(private readonly reads:ExplorerReads,private readonly now=Date.now){}
   subscribe(listener:()=>void){this.listeners.add(listener);return()=>this.listeners.delete(listener);}
   private publish(patch:Partial<ExplorerModel>){if(this.disposed)return;this.model={...this.model,...patch};for(const listener of this.listeners)listener();}
   stop(){this.controller?.abort();this.controller=undefined;if(['ranking','analyzing'].includes(this.model.phase))this.publish({phase:'stopped'});}
-  dispose(){this.stop();this.disposed=true;this.cache.clear();this.listeners.clear();}
+  dispose(){this.stop();this.disposed=true;this.listeners.clear();}
   async scan(options:ExplorerOptions){
     if(this.disposed)return;
     if(!Number.isInteger(options.count)||options.count<100||options.count>1000||options.count%100||!['1Hour','1Day'].includes(options.timeframe)||
@@ -38,7 +36,7 @@ export class VolumeExplorer {
     };
     try{
       const start=new Date(options.timeframe==='1Day'?at-550*86400_000:autoTrendlineStart(at/1000,3600)*1000).toISOString(),end=new Date(at).toISOString();
-      const date=tradingDate(at),[assets,sessions]=await Promise.all([this.cache.assets(signal),this.cache.calendar(nextDate(start.slice(0,10),-14),date,signal)]);
+      const date=tradingDate(at),[assets,sessions]=await Promise.all([this.reads.assets(signal),this.reads.calendar(nextDate(start.slice(0,10),-14),date,signal)]);
       if(!current())return;
       const context=scanContext(sessions,at);
       if(!assets.length)throw new Error('No tradable US equities returned by the broker.');
@@ -54,7 +52,7 @@ export class VolumeExplorer {
       await parallel(batches(rows,options.timeframe==='1Day'?20:4),async group=>{
         let updated:ExplorerRow[];
         try{
-          const history=await this.cache.bars(group.map(r=>r.symbol),options.timeframe,start,end,sessions,signal);
+          const history=await this.reads.bars(group.map(r=>r.symbol),options.timeframe,start,end,signal);
           if(!current())return;
           const quotes=context.open&&group.some(row=>this.now()-(row.snapshot.priceAt??0)>60_000)
             ?await this.reads.snapshots(group.map(row=>row.symbol),signal):{};

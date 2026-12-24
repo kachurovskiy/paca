@@ -1,25 +1,31 @@
 import { describe,expect,it,vi } from 'vitest';
-import { ExplorerCache } from './cache';
+import { ScanData } from './scan-data';
+import { ChartHistory } from './chart-history';
+import { MarketCalendar } from './calendar';
+import { completedBars, scanContext } from '../explorer/analysis';
 import { EXPLORER_NOW,explorerBars } from '../../e2e/support/explorer-bars';
 import type { Bar } from '../core/types';
-import type { ExplorerTimeframe } from './types';
+import type { ExplorerTimeframe } from '../explorer/types';
 
 const fixture=explorerBars(),start='2026-03-17T00:00:00.000Z';
 function setup(){
   let now=EXPLORER_NOW;
   const reads={assets:vi.fn(async()=>[{symbol:'AAA',name:'Alpha'}]),snapshots:vi.fn(async()=>({})),
     calendar:vi.fn(async(first:string,last:string)=>fixture.sessions.filter(session=>session.date>=first&&session.date<=last)),
-    bars:vi.fn(async(symbols:string[],timeframe:ExplorerTimeframe)=>Object.fromEntries(symbols.map(symbol=>[symbol,explorerBars(timeframe).bars])))};
-  const cache=new ExplorerCache(reads,()=>now),signal=new AbortController().signal;
+    bars:vi.fn(async(symbols:string[],timeframe:ExplorerTimeframe,from:string,end:string)=>Object.fromEntries(symbols.map(symbol=>[symbol,
+      explorerBars(timeframe).bars.filter(bar=>bar.t>=from&&bar.t<=end)])))};
+  const candles=new ChartHistory(vi.fn(),()=>now,undefined,undefined,reads.bars),calendar=new MarketCalendar(reads.calendar,()=>now);
+  const cache=new ScanData(reads,candles,calendar,()=>now),signal=new AbortController().signal;
   return {cache,reads,signal,setNow:(at:number)=>{now=at;},history:(symbols=['AAA'],timeframe:ExplorerTimeframe='1Hour',from=start,requestSignal=signal)=>
-    cache.bars(symbols,timeframe,from,new Date(now).toISOString(),fixture.sessions,requestSignal)};
+    cache.bars(symbols,timeframe,from,new Date(now).toISOString(),requestSignal).then(values=>Object.fromEntries(Object.entries(values).map(([symbol,bars])=>
+      [symbol,completedBars(bars,timeframe,scanContext(fixture.sessions,now),now,fixture.sessions).map(bar=>({t:new Date(bar.time*1000).toISOString(),o:bar.open,h:bar.high,l:bar.low,c:bar.close,v:bar.volume}))])))};
 }
 describe('Explore session cache',()=>{
   it('reuses the catalog for an hour, then reloads it and clears it on disconnect',async()=>{
     const {cache,reads,signal,setNow}=setup();
     await cache.assets(signal);setNow(EXPLORER_NOW+3599_000);await cache.assets(signal);expect(reads.assets).toHaveBeenCalledOnce();
     setNow(EXPLORER_NOW+3600_000);await cache.assets(signal);expect(reads.assets).toHaveBeenCalledTimes(2);
-    cache.clear();await cache.assets(signal);expect(reads.assets).toHaveBeenCalledTimes(3);
+    cache.dispose();await expect(cache.assets(signal)).rejects.toMatchObject({name:'AbortError'});
   });
   it('reuses covered calendar windows, fetching larger or expired windows',async()=>{
     const {cache,reads,signal,setNow}=setup();
@@ -53,7 +59,8 @@ describe('Explore session cache',()=>{
   it('invalidates adjusted history and the catalog at the next trading date',async()=>{
     const {cache,history,reads,signal,setNow}=setup();setNow(Date.parse('2026-09-17T23:59:00Z'));
     await history();await cache.assets(signal);setNow(Date.parse('2026-09-18T00:01:00Z'));
-    await history();await cache.assets(signal);expect(reads.bars).toHaveBeenCalledTimes(2);expect(reads.assets).toHaveBeenCalledTimes(2);
+    await history();await cache.assets(signal);expect(reads.bars).toHaveBeenCalledTimes(3);expect(reads.assets).toHaveBeenCalledTimes(2);
+    expect(Date.parse(reads.bars.mock.lastCall![3])-Date.parse(reads.bars.mock.lastCall![2])).toBe(1); // Verify the adjustment anchor too.
   });
   it('trims a reused lookback window and downloads again if a longer window is needed',async()=>{
     const {history,reads}=setup();await history();
@@ -74,6 +81,7 @@ describe('Explore session cache',()=>{
     reads.bars.mockImplementationOnce(()=>new Promise(resolve=>{release=resolve;}));
     const pending=history(['AAA'],'1Hour',start,controller.signal);
     const rejected=expect(pending).rejects.toMatchObject({name:'AbortError'});
+    await vi.waitFor(()=>expect(reads.bars).toHaveBeenCalledOnce());
     controller.abort();await history();release({AAA:[]});await rejected;
     expect((await history()).AAA.length).toBeGreaterThan(0);expect(reads.bars).toHaveBeenCalledTimes(2);
   });

@@ -2,6 +2,9 @@ import { describe,expect,it,vi } from 'vitest';
 import { VolumeExplorer } from './service';
 import { DEFAULT_EXPLORER,type ExplorerReads,type ExplorerSnapshot } from './types';
 import { EXPLORER_NOW,explorerBars } from '../../e2e/support/explorer-bars';
+import { ChartHistory } from '../market/chart-history';
+import { MarketCalendar } from '../market/calendar';
+import { ScanData } from '../market/scan-data';
 
 const fixture=explorerBars(),flat=explorerBars('1Hour',true).bars;
 function setup(count=250){
@@ -10,7 +13,8 @@ function setup(count=250){
   const reads={assets:vi.fn(async()=>assets),calendar:vi.fn(async()=>fixture.sessions),
     snapshots:vi.fn(async(symbols:string[])=>Object.fromEntries(symbols.map(s=>[s,snapshots[s]]))),
     bars:vi.fn(async(symbols:string[])=>Object.fromEntries(symbols.map(s=>[s,s==='S104'?fixture.bars:flat])))};
-  const explorer=new VolumeExplorer(reads,()=>EXPLORER_NOW);
+  const history=new ChartHistory(vi.fn(),()=>EXPLORER_NOW,undefined,undefined,reads.bars);
+  const explorer=new VolumeExplorer(new ScanData(reads,history,new MarketCalendar(reads.calendar,()=>EXPLORER_NOW),()=>EXPLORER_NOW),()=>EXPLORER_NOW);
   return {explorer,reads,snapshots};
 }
 describe('volume scan lifecycle',()=>{

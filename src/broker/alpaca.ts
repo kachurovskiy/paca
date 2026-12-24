@@ -418,7 +418,7 @@ export class AlpacaApi {
     return result;
   }
 
-  async getBars(ticker: string, timeframe: Timeframe, options: { extendedHistory?: boolean; includeOvernight?: boolean; signal?: AbortSignal; start?: string; end?: string; limit?: number } = {}): Promise<Bar[]> {
+  async getBars(ticker: string, timeframe: Timeframe, options: { extendedHistory?: boolean; includeOvernight?: boolean; feed?: 'sip' | 'boats'; signal?: AbortSignal; start?: string; end?: string; limit?: number } = {}): Promise<Bar[]> {
     const lookback = options.extendedHistory ? CHART_LOOKBACK : BAR_LOOKBACK;
     if (!(timeframe in lookback)) throw new Error('Choose a supported chart interval.');
     const value = chartSymbol(ticker);
@@ -441,7 +441,7 @@ export class AlpacaApi {
     }
     if (isCryptoPair(normalized)) return orderedBars(await history('crypto'), maxBars);
     const histories = [history('sip')];
-    if ((isOvernightTime(now) || options.includeOvernight) && (timeframe.endsWith('Min') || timeframe.endsWith('Hour'))) {
+    if ((options.feed === 'boats' || (options.feed === undefined && (isOvernightTime(now) || options.includeOvernight))) && (timeframe.endsWith('Min') || timeframe.endsWith('Hour'))) {
       histories.push(history('boats', new Date(Math.min(now, options.end ? Date.parse(options.end) : now)).toISOString()));
     }
     const [bars, overnight] = await Promise.all(histories);

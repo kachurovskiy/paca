@@ -3,6 +3,7 @@ import { Market } from './service';
 import type { MarketReads, MarketStream } from '../broker/reads';
 import type { StreamHandlers } from '../core/stream';
 import type { Quote } from '../core/types';
+import { EXPLORER_NOW, explorerBars } from '../../e2e/support/explorer-bars';
 
 it('subscribes every watched ticker and fetches quotes in bounded batches',async()=>{
   const symbols=Array.from({length:450},(_,i)=>`S${i}`);
@@ -23,6 +24,29 @@ it('subscribes every watched ticker and fetches quotes in bounded batches',async
 const now = Date.parse('2026-09-17T14:30:00Z');
 const snapshot = (symbol: string): Quote => ({symbol, price:100, previousClose:80, change:20, changePercent:25,
   bid:99, ask:101, volume:500, high:106, low:98, timestamp:new Date(now - 1000).toISOString()});
+
+it('keeps scan candles when the live quote feed changes and shares calendar reads with future chart dates',async()=>{
+  vi.useFakeTimers();
+  let at=EXPLORER_NOW;
+  const fixture=explorerBars(),getTradingDates=vi.fn(),routeFeed=vi.fn();
+  const reads={assets:vi.fn(async()=>[]),snapshots:vi.fn(async()=>({})),calendar:vi.fn(async()=>fixture.sessions),
+    bars:vi.fn(async()=>({AAA:fixture.bars}))};
+  const market=new Market({getSnapshots:vi.fn(async()=>({})),getBars:vi.fn(),getTradingDates,getPortfolioHistory:vi.fn()},
+    {addListener:()=>()=>{},setOwnerSubscriptions:vi.fn(),removeOwner:vi.fn()},routeFeed,()=>at,undefined,reads);
+  try {
+    const from='2026-03-17T20:01:00.000Z',end=new Date(at).toISOString(),signal=new AbortController().signal;
+    await market.scans!.bars(['AAA'],'1Hour',from,end,signal);
+    at=Date.parse('2026-09-18T00:01:00Z');await vi.advanceTimersByTimeAsync(15_000);
+    expect(routeFeed).toHaveBeenCalledWith('boats');
+    at=EXPLORER_NOW; // Query the same completed scan after the live feed switch.
+    await market.scans!.bars(['AAA'],'1Hour',from,end,signal);
+    expect(reads.bars).toHaveBeenCalledOnce();
+    await market.calendar!.get('2026-09-18','2027-04-15',signal);
+    const calls=reads.calendar.mock.calls.length;
+    await market.futureSessions('2026-09-17',signal);
+    expect(reads.calendar).toHaveBeenCalledTimes(calls);expect(getTradingDates).not.toHaveBeenCalled();
+  } finally {market.dispose();vi.useRealTimers();}
+});
 
 it('keeps crypto subscriptions, snapshots and reconnects out of stock execution quotes', async () => {
   const spot = 'BTC/USD', stop = vi.fn(), update = vi.fn();

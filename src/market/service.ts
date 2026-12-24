@@ -10,6 +10,9 @@ import { type ExecutionQuote } from '../core/quote';
 import type { CandleStore } from './candle-store';
 import { ChartHistory } from './chart-history';
 import { isOvernightTime } from '../core/trading-session';
+import type { ExplorerReads } from '../explorer/types';
+import { MarketCalendar } from './calendar';
+import { ScanData } from './scan-data';
 
 export interface MarketModel { quotes: Readonly<Record<string, Quote>>; status: string; error: string; feed: StockFeed;
   historyVersion: Readonly<Record<string, number>>; cacheWarning?: string; cryptoLive?: boolean; cryptoPairs?: readonly string[] }
@@ -33,14 +36,20 @@ export class Market {
   private requestedPairs = false;
   private dirty = false;
   private readonly charts: ChartHistory;
+  readonly calendar?: MarketCalendar;
+  readonly scans?: ScanData;
   model: MarketModel;
   constructor(private readonly reads: MarketReads, private readonly stream: MarketStream, private readonly routeFeed: (feed: StockFeed) => void,
-    private readonly now: () => number = Date.now, store?: CandleStore) {
+    private readonly now: () => number = Date.now, store?: CandleStore, scanReads?: ExplorerReads) {
     this.model = { quotes: {}, status: 'connecting', error: '', feed: this.expectedFeed(), historyVersion: {} };
     this.charts = new ChartHistory(reads.getBars.bind(reads), now, store, symbol => {
       this.model = {...this.model, cacheWarning: 'Could not save candles for ' + symbol + '. Check browser storage.'};
       this.publish();
-    });
+    },scanReads?.bars.bind(scanReads));
+    if (scanReads) {
+      this.calendar = new MarketCalendar(scanReads.calendar.bind(scanReads),now);
+      this.scans = new ScanData(scanReads,this.charts,this.calendar,now);
+    }
     this.unsubscribe = stream.addListener({
       onStatus: (status, error) => {
         if (this.disposed) return;
@@ -80,7 +89,8 @@ export class Market {
   private expectedFeed(): StockFeed { return isOvernightTime(this.now()) ? 'boats' : 'sip'; }
   private syncFeed(): void {
     const feed = this.expectedFeed(); if (this.disposed || feed === this.feed) return;
-    this.generation++; this.authenticated = false; this.facts.clear(); this.charts.clear(true);
+    this.generation++; this.authenticated = false; this.facts.clear();
+    // Historical requests have explicit feed keys; switching the live feed must not discard an ongoing SIP scan.
     for (const symbol of Object.keys(this.quotes)) if (!chartOnly(symbol)) delete this.quotes[symbol];
     this.pending = new Set(this.symbols);
 
@@ -254,6 +264,7 @@ export class Market {
     } finally { this.polling = false; }
   }
   futureSessions(date: string, signal: AbortSignal) {
+    if (this.calendar) return this.calendar.get(nextDate(date,1),nextDate(date,210),signal).then(sessions => sessions.map(session => session.date));
     return this.reads.getTradingDates(nextDate(date, 1), nextDate(date, 210), signal);
   }
   async bars(symbol: string, timeframe: Timeframe, signal: AbortSignal, older = false, onCached?: (bars: Bar[]) => void): Promise<Bar[]> {
@@ -295,6 +306,7 @@ export class Market {
   dispose(): void {
     this.disposed = true; clearInterval(this.displayTimer); clearInterval(this.pollTimer);
     this.charts.dispose();
+    this.scans?.dispose(); this.calendar?.dispose();
 
     this.cryptoSubscription?.stop();
     this.unsubscribe(); this.stream.removeOwner('market'); this.listeners.clear(); this.facts.clear();

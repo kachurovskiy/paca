@@ -897,6 +897,17 @@ describe('AlpacaApi', () => {
     expect(urls[1].searchParams.get('start')).toBe(urls[0].searchParams.get('start'));
   });
 
+  it('honors an explicit history feed independently of the current overnight session',async()=>{
+    vi.setSystemTime(new Date('2026-09-21T02:00:00Z'));
+    fetchMock.mockImplementation(async()=>response({bars:[],next_page_token:null}));
+    const api=new AlpacaApi(credentials);
+    await api.getBars('SPY','1Hour',{feed:'sip'});
+    expect(fetchMock.mock.calls.map(([input])=>new URL(String(input)).searchParams.get('feed'))).toEqual(['sip']);
+    fetchMock.mockClear();vi.setSystemTime(new Date('2026-09-21T14:00:00Z'));
+    await api.getBars('SPY','1Hour',{feed:'boats'});
+    expect(fetchMock.mock.calls.map(([input])=>new URL(String(input)).searchParams.get('feed'))).toEqual(['sip','boats']);
+  });
+
   it('includes last-night BOATS history in a bounded watchlist request during daytime', async () => {
     vi.setSystemTime(new Date('2026-09-17T14:00:00Z'));
     const start = new Date(Date.now() - 24 * 60 * 60_000).toISOString();

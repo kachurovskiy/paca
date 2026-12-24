@@ -7,7 +7,7 @@ export interface MarketReads {
   getCryptoPairs?(): Promise<string[]>;
   getTradingDates(start: string, end: string, signal?: AbortSignal): Promise<string[]>;
   getSnapshots(symbols: string[]): Promise<Record<string, Quote>>;
-  getBars(symbol: string, timeframe: Timeframe, options?: { extendedHistory?: boolean; includeOvernight?: boolean; signal?: AbortSignal; start?: string; end?: string; limit?: number }): Promise<Bar[]>;
+  getBars(symbol: string, timeframe: Timeframe, options?: { extendedHistory?: boolean; includeOvernight?: boolean; feed?: 'sip' | 'boats'; signal?: AbortSignal; start?: string; end?: string; limit?: number }): Promise<Bar[]>;
   getPortfolioHistory(period: Period): Promise<PortfolioHistory>;
 }
 

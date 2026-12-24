@@ -8,7 +8,8 @@ import { CandleStore, type Series } from './candle-store';
 const account = {broker:'alpaca', accountId:'private-id', environment:'paper'} as const;
 const series: Series = {symbol:'PRIVATE', feed:'sip', timeframe:'1Min'};
 const bar = (i: number) => ({t:new Date(i * 60_000).toISOString(), o:3, h:4, l:2, c:3, v:123});
-const window = {bars:[bar(1), bar(2), bar(1100)], checkedAt:100, exhausted:false};
+const window = {bars:[bar(1), bar(2), bar(1100)], checkedAt:100, exhausted:false,
+  coverageStart:0, fetchedThrough:1100*60_000, refreshedAt:1100*60_000};
 const signal = new AbortController().signal;
 
 it('upgrades a version-one vault without losing records and keeps candle indexes and prices encrypted', async () => {
