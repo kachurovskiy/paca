@@ -9,6 +9,7 @@ import { taxSettingsKey } from '../src/taxes/preferences';
 const fill = (id: string, side: 'buy' | 'sell', qty: number, price: number, date: string, symbol = 'AAPL') => ({
   activity_type: 'FILL', type: 'fill', id, order_id: id, side, qty: String(qty), price: String(price), symbol, transaction_time: date + 'T15:00:00Z',
 });
+const cashInterest = (id: string, amount: number, date = '2026-01-30') => ({ id, activity_type: 'INT', date, net_amount: String(amount), description: 'Cash interest' });
 async function report(page: Page) {
   const pending = page.waitForEvent('download');
   await page.getByRole('button', { name: 'Download JSON', exact: true }).click();
@@ -38,6 +39,111 @@ const activities = () => [fill('a', 'buy', 10, 100, '2024-01-03'), fill('b', 'se
   fill('e', 'buy', 1, 100, '2026-03-05', 'SPY'), fill('f', 'sell', 1, 150, '2026-03-06', 'SPY'),
   fill('g', 'sell', 1, 100, '2026-03-05', 'MSFT'), fill('h', 'buy', 1, 80, '2026-03-06', 'MSFT'),
   fill('i', 'buy', 1, 2, '2026-03-06', 'AAPL260320C00200000'), fill('j', 'sell', 2, 90, '2026-03-07', 'OPEN')];
+
+for (const standalone of [false, true]) test(`${standalone ? 'standalone' : 'development'} counts cash and sweep interest without any closed trades`, async ({ page }, info) => {
+  const broker = new BrokerFixture();
+  broker.interestActivities = [cashInterest('paid-cash', 100),
+    { ...cashInterest('paid-sweep', 0, '2026-02-27'), symbol: 'SWEEPFDIC', qty: '50', status: 'executed', description: 'February sweep' },
+    { ...cashInterest('withholding', -15), activity_type: 'INTNRA' }, cashInterest('margin-charge', -12),
+    { ...cashInterest('pending', 400), status: 'pending' }, cashInterest('zero', 0), cashInterest('prior-year', 999, '2025-12-31T23:59:59-05:00')];
+  await broker.install(page, standalone);
+  const fxDates: string[] = [];
+  await page.route('https://api.frankfurter.dev/**', route => {
+    fxDates.push(route.request().url());
+    return route.fulfill({ json: [{ date: '2026-01-30', rate: .8, base: 'USD', quote: 'EUR' }, { date: '2026-02-27', rate: .9, base: 'USD', quote: 'EUR' }] });
+  });
+  await broker.connected(page); await page.getByRole('link', { name: 'taxes', exact: true }).click();
+  await expect(page.locator('.tax-summary h2')).toHaveText('$36.00');
+  const us = await report(page);
+  expect(us).toMatchObject({ includedLots: 0, cashInterest: { complete: true, total: 150, totalUsd: 150 }, estimate: { tax: 36, interestIncome: 150, capitalTax: 0 } });
+  expect(us.cashInterest.rows).toHaveLength(6); expect(us.cashInterest.rows.find((row: { id: string }) => row.id === 'paid-sweep')).toMatchObject({ amountSource: 'sweep_qty', netAmountUsd: 0, quantity: 50 });
+  await page.getByLabel('Interest income rate (%)', { exact: true }).fill('30');
+  await expect(page.locator('.tax-summary h2')).toHaveText('$45.00');
+  await page.getByRole('button', { name: 'Germany', exact: true }).click();
+  await expect(page.locator('.tax-summary h2')).toHaveText('€0.00');
+  await page.getByLabel('Allowance already used (EUR)').fill('1000');
+  await expect(page.locator('.tax-summary h2')).toHaveText('€32.97');
+  await page.getByLabel('Stock-loss carryforward (EUR)').fill('5000');
+  await expect(page.locator('.tax-summary h2')).toHaveText('€32.97');
+  const germany = await report(page);
+  expect(germany).toMatchObject({ cashInterest: { total: 125, totalUsd: 150 }, estimate: { remainingLoss: 5000, otherNet: 125, taxable: 125, tax: 32.97 } });
+  expect(germany.cashInterest.rows.find((row: { id: string }) => row.id === 'paid-sweep').fx).toMatchObject({ date: '2026-02-27', rate: .9 });
+  expect(fxDates.length).toBeGreaterThan(0);
+  const interestPanel = page.getByRole('region', { name: 'Cash interest', exact: true });
+  await interestPanel.locator('summary').click();
+  await interestPanel.screenshot({ path: info.outputPath('cash-interest-desktop.png') });
+  await page.setViewportSize({ width: 390, height: 844 });
+  expect(await page.evaluate(() => document.documentElement.scrollWidth <= innerWidth)).toBe(true);
+  await interestPanel.screenshot({ path: info.outputPath('cash-interest-mobile.png') });
+  await page.setViewportSize({ width: 1280, height: 900 });
+  const pdf = await pdfReport(page, info.outputPath('cash-interest.pdf'));
+  expect(pdf.split('\n')[0]).toContain('125,00 Euro'); expect(pdf.split('\n')[0]).toContain('32,97 Euro');
+  expect(pdf).toContain('paid-sweep'); expect(pdf).toContain('sweep_qty'); expect(pdf).toContain('Review withholding');
+  await page.getByRole('button', { name: 'United States', exact: true }).click();
+  await page.getByLabel('Tax year', { exact: true }).selectOption('2025');
+  await expect(page.locator('.tax-summary h2')).toHaveText('$239.76');
+  expect((await report(page)).cashInterest.rows).toHaveLength(1);
+  await page.getByLabel('Tax year', { exact: true }).selectOption('2026');
+  await expect(page.locator('.tax-summary h2')).toHaveText('$45.00');
+  await expect(page.locator('.tax-saved')).toContainText('encrypted');
+  await page.reload(); await unlock(page);
+  await expect(page.locator('.tax-summary h2')).toHaveText('$45.00');
+  expect(broker.requests.filter(url => url.searchParams.get('activity_types') === 'INT,INTNRA,INTTW')).toHaveLength(1);
+  expect(broker.errors).toEqual([]); expect(broker.writes).toEqual([]);
+});
+
+test('interest import failures remain explicit, with retry and last complete coverage', async ({ page }) => {
+  const broker = new BrokerFixture(); broker.activities = activities().slice(0, 2);
+  await broker.install(page);
+  let fail = true;
+  await page.route('**/v2/account/activities?*', route => fail
+    ? route.fulfill({ status: 403, json: { message: 'Interest endpoint unavailable' } })
+    : route.fulfill({ json: [cashInterest('paid', 100)] }));
+  await broker.connected(page); await page.getByRole('link', { name: 'taxes', exact: true }).click();
+  await expect(page.getByRole('region', { name: 'Cash interest', exact: true })).toContainText('Interest coverage is unknown');
+  await expect(page.locator('.tax-summary h2')).toHaveText('—');
+  expect(await report(page)).toMatchObject({ estimate: null, cashInterest: { complete: false, total: null, totalUsd: null } });
+  fail = false; await page.getByRole('button', { name: 'Refresh interest', exact: true }).click();
+  await expect(page.locator('.tax-summary h2')).toHaveText('$54.00');
+  fail = true; await page.getByRole('button', { name: 'Refresh interest', exact: true }).click();
+  await expect(page.getByRole('region', { name: 'Cash interest', exact: true })).toContainText('Showing the last complete import');
+  expect(await report(page)).toMatchObject({ cashInterest: { complete: true, total: 100, error: expect.stringContaining('last complete import') }, estimate: { tax: 54 } });
+  expect(broker.errors).toEqual([]); expect(broker.writes).toEqual([]);
+});
+
+test('a missing interest payment rate stays incomplete until a verified rate is supplied', async ({ page }) => {
+  const broker = new BrokerFixture(); broker.interestActivities = [cashInterest('paid', 100)];
+  await broker.install(page);
+  await page.route('https://api.frankfurter.dev/**', route => route.fulfill({ json: [] }));
+  await broker.connected(page); await page.getByRole('link', { name: 'taxes', exact: true }).click();
+  await expect(page.locator('.tax-summary h2')).toHaveText('$24.00');
+  await page.getByRole('button', { name: 'Germany', exact: true }).click();
+  await expect(page.getByRole('button', { name: 'Load missing ECB rates', exact: true })).toBeEnabled();
+  const incomplete = await report(page);
+  expect(incomplete).toMatchObject({ estimate: null, cashInterest: { complete: true, total: null, totalUsd: 100 }, missingExchangeRateDates: ['2026-01-30'] });
+  expect(incomplete.blockers.join(' ')).toContain('1 interest payments');
+  expect(incomplete.cashInterest.rows[0]).toMatchObject({ amount: null, treatment: 'Missing EUR rate' });
+  await page.getByLabel('EUR per USD', { exact: true }).fill('.8');
+  await page.getByRole('button', { name: 'Set manual rate', exact: true }).click();
+  await page.getByLabel('Allowance already used (EUR)').fill('1000');
+  await expect(page.locator('.tax-summary h2')).toHaveText('€21.10');
+  expect((await report(page)).cashInterest).toMatchObject({ total: 80, rows: [{ fx: { source: 'manual', rate: .8 } }] });
+  expect(broker.errors).toEqual([]); expect(broker.writes).toEqual([]);
+});
+
+test('interest pagination and refresh count each payment exactly once', async ({ page }) => {
+  const broker = new BrokerFixture(); broker.interestActivities = Array.from({ length: 101 }, (_, i) => cashInterest(`payment-${i}`, 1));
+  await broker.install(page); await broker.connected(page); await page.getByRole('link', { name: 'taxes', exact: true }).click();
+  await expect(page.locator('.tax-summary h2')).toHaveText('$24.24');
+  expect((await report(page)).cashInterest.rows).toHaveLength(101);
+  expect(broker.requests.filter(url => url.searchParams.get('activity_types') === 'INT,INTNRA,INTTW')).toHaveLength(2);
+  broker.interestActivities[100].net_amount = '2';
+  await page.getByRole('button', { name: 'Refresh interest', exact: true }).click();
+  await expect(page.locator('.tax-summary h2')).toHaveText('$24.48');
+  expect(await report(page)).toMatchObject({ cashInterest: { total: 102 } });
+  expect((await report(page)).cashInterest.rows).toHaveLength(101);
+  expect(broker.errors).toEqual([]); expect(broker.writes).toEqual([]);
+});
 
 for (const standalone of [false, true]) test(`${standalone ? 'standalone' : 'development'} Taxes estimates, exports and remembers both approaches`, async ({ page }, info) => {
   const broker = new BrokerFixture(); broker.activities = activities();

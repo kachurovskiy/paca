@@ -1,4 +1,9 @@
 import type { Account, Asset, AssetReference, MarketClock, Order, OrderRequest, Position, TradeActivitiesPage } from '../core/types';
+import type { InterestActivity } from '../core/cash-interest';
+
+export interface InterestReads {
+  getInterestActivities(options?: { pageToken?: string; signal?: AbortSignal }): Promise<{ activities: InterestActivity[]; nextPageToken: string | null }>;
+}
 
 export interface AssetReads { getAssetCatalog(signal?: AbortSignal): Promise<AssetReference[]> }
 

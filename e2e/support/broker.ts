@@ -41,6 +41,7 @@ export class BrokerFixture {
   orders: RawOrder[] = [];
   positions: Record<string, unknown>[] = [];
   activities: Record<string, unknown>[] = [];
+  interestActivities: Record<string, unknown>[] = [];
   assetCatalog: Record<string, unknown>[] = [];
   requests: URL[] = [];
   socketUrls: string[] = [];
@@ -138,6 +139,11 @@ export class BrokerFixture {
         return order ? json(order) : json({ message: 'Order not found' }, 404);
       }
       if (path.startsWith('/v2/account/activities')) {
+        if (query.get('activity_types') === 'INT,INTNRA,INTTW') {
+          const cursor = query.get('page_token'), start = cursor ? this.interestActivities.findIndex(item => item.id === cursor) + 1 : 0;
+          if (cursor && !start) return json({ message: 'Unknown interest cursor' }, 400);
+          return json(this.interestActivities.slice(start, start + Number(query.get('page_size') ?? 100)));
+        }
         if (this.badHistory) return json([{ activity_type: 'FILL', id: 'broken' }]);
         if (!path.endsWith('/FILL')) return json([]);
         const cursor = query.get('page_token');

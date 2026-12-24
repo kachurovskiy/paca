@@ -10,6 +10,7 @@ export function sampleTaxReport(approach: TaxApproach = 'us', count = 1): TaxRep
     account: { broker: 'alpaca', id: 'synthetic-report-account', environment: 'paper' },
     approach, year: 2026, currency: germany ? 'EUR' : 'USD', basisMethod: 'FIFO', completeHistory: true,
     historyCheckedAt: Date.parse('2026-09-17T14:30:00Z'), historyStatus: 'complete',
+    cashInterest: { complete: true, checkedAt: Date.parse('2026-09-17T14:30:00Z'), error: '', total: 0, totalUsd: 0, rows: [] },
     status: 'Planning estimate', blockers: [], inputs, instruments: { AAPL: 'stock' }, includedLots: count, excludedLots: 0,
     estimate: germany ? germanEstimate(110 * count, inputs) : usEstimate(0, 200 * count, inputs),
     grossGains: { shortTerm: 0, longTerm: (germany ? 110 : 200) * count },

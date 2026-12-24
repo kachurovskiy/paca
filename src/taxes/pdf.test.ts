@@ -2,7 +2,8 @@ import { describe, expect, it } from 'vitest';
 import { getDocument } from 'pdfjs-dist/legacy/build/pdf.mjs';
 import { taxReportPdf } from './pdf';
 import { largeGermanTaxReport, sampleTaxReport } from './report-test-fixtures';
-import { germanEstimate } from './calculation';
+import { germanEstimate, usEstimate } from './calculation';
+import { interestRows } from './interest';
 
 async function readPdf(bytes: Uint8Array) {
   const task = getDocument({ data: bytes, useSystemFonts: true }), document = await task.promise;
@@ -26,6 +27,34 @@ async function readPdf(bytes: Uint8Array) {
 }
 
 describe('downloadable tax PDFs read by an independent PDF engine', () => {
+  it.each(['us', 'germany'] as const)('includes %s cash interest totals, sweep evidence and withholding review', async approach => {
+    const report = sampleTaxReport(approach);
+    const rows = interestRows([
+      { id: 'sweep-payment-evidence', type: 'INT', date: '2026-03-31', amountUsd: 100, netAmountUsd: 0, quantity: 100,
+        amountSource: 'sweep_qty', symbol: 'SWEEPFDIC', status: 'executed', description: 'March cash sweep' },
+      { id: 'nra-review-evidence', type: 'INTNRA', date: '2026-03-31', amountUsd: -10, netAmountUsd: -10, quantity: null,
+        amountSource: 'net_amount', symbol: '', status: 'executed', description: 'Interest withholding' },
+    ], 2026, approach, { '2026-03-31': { rate: .8, source: 'ECB', date: '2026-03-31' } });
+    report.cashInterest = { complete: true, checkedAt: report.historyCheckedAt, error: '', total: approach === 'germany' ? 80 : 100, totalUsd: 100, rows };
+    report.estimate = approach === 'germany' ? germanEstimate(110, report.inputs, 80) : usEstimate(0, 200, report.inputs, 100);
+    const result = await readPdf(await taxReportPdf(report));
+    expect(result.text).toContain('Interest payment evidence'); expect(result.text).toContain('sweep-payment-evidence');
+    expect(result.text).toContain('nra-review-evidence'); expect(result.text).toContain('Review withholding');
+    expect(result.text).toContain('SWEEPFDIC'); expect(result.text).toContain('sweep_qty'); expect(result.text).toContain('Sweep quantity: 100');
+    expect(result.text).toContain('Net cash USD 0.00');
+    if (approach === 'germany') {
+      expect(result.pages[0]).toContain('190,00 Euro'); expect(result.pages[0]).toContain('50,11 Euro');
+      expect(result.pages[0]).toContain('Guthabenzinsen'); expect(result.text).toContain('0.8 EUR/USD; ECB;');
+    } else { expect(result.text).toContain('USD 54.00'); expect(result.text).toContain('Tax on interest income'); }
+  });
+  it('states that failed interest coverage is unknown instead of reporting zero', async () => {
+    const report = sampleTaxReport('germany'); report.status = 'Incomplete estimate'; report.estimate = null; report.grossGains = null;
+    report.cashInterest = { complete: false, error: 'Import failed. Interest coverage is unknown.', total: null, totalUsd: null, rows: [] };
+    report.blockers = ['Import cash interest to establish income coverage.'];
+    const result = await readPdf(await taxReportPdf(report));
+    expect(result.pages[0]).toContain('Nicht verfügbar'); expect(result.text).toContain('Interest coverage is unknown.');
+    expect(result.text).toContain('Interest import: incomplete'); expect(result.text).not.toContain('No interest activities returned');
+  });
   it.each(['us', 'germany'] as const)('preserves %s totals, inputs, matching evidence, sources and simulation status', async approach => {
     const result = await readPdf(await taxReportPdf(sampleTaxReport(approach)));
     expect(result.text).toContain('PAPER ACCOUNT: simulated trades');

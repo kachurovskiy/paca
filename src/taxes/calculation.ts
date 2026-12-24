@@ -1,10 +1,10 @@
 export interface TaxInputs {
-  shortRate: string; longRate: string; shortLoss: string; longLoss: string;
+  shortRate: string; longRate: string; interestRate: string; shortLoss: string; longLoss: string;
   shortAdjustment: string; longAdjustment: string; separate: boolean;
   joint: boolean; allowanceUsed: string; stockLoss: string; otherLoss: string;
   germanyAdjustment: string; germanyOtherAdjustment: string; church: '0' | '8' | '9';
 }
-export const defaultInputs = (): TaxInputs => ({ shortRate: '24', longRate: '15', shortLoss: '0', longLoss: '0',
+export const defaultInputs = (): TaxInputs => ({ shortRate: '24', longRate: '15', interestRate: '24', shortLoss: '0', longLoss: '0',
   shortAdjustment: '0', longAdjustment: '0', separate: false,
   joint: false, allowanceUsed: '0', stockLoss: '0', otherLoss: '0', germanyAdjustment: '0', germanyOtherAdjustment: '0', church: '0' });
 export function amount(value: string, min = 0, max = 1e12): number | null {
@@ -13,18 +13,20 @@ export function amount(value: string, min = 0, max = 1e12): number | null {
   return Number.isFinite(result) && result >= min && result <= max ? result : null;
 }
 export const cents = (value: number): number => Math.round((value + Number.EPSILON) * 100) / 100;
-export function usEstimate(shortGain: number, longGain: number, inputs: TaxInputs) {
-  if (!Number.isFinite(shortGain) || !Number.isFinite(longGain)) return null;
+export function usEstimate(shortGain: number, longGain: number, inputs: TaxInputs, interestIncome = 0) {
+  if (!Number.isFinite(shortGain) || !Number.isFinite(longGain) || !Number.isFinite(interestIncome) || interestIncome < 0) return null;
+  const ir = amount(inputs.interestRate, 0, 100);
   const sr = amount(inputs.shortRate, 0, 100), lr = amount(inputs.longRate, 0, 100);
   const sl = amount(inputs.shortLoss), ll = amount(inputs.longLoss);
   const sa = amount(inputs.shortAdjustment, -1e12), la = amount(inputs.longAdjustment, -1e12);
-  if (sr === null || lr === null || sl === null || ll === null || sa === null || la === null) return null;
+  if (sr === null || lr === null || ir === null || sl === null || ll === null || sa === null || la === null) return null;
   let shortNet = shortGain + sa - sl, longNet = longGain + la - ll;
   if (shortNet < 0 && longNet > 0) { const offset = Math.min(-shortNet, longNet); shortNet += offset; longNet -= offset; }
   if (longNet < 0 && shortNet > 0) { const offset = Math.min(-longNet, shortNet); shortNet -= offset; longNet += offset; }
   const loss = Math.max(0, -shortNet - longNet), deduction = Math.min(loss, inputs.separate ? 1500 : 3000);
-  return { shortNet, longNet, taxable: Math.max(0, shortNet) + Math.max(0, longNet),
-    tax: cents(Math.max(0, shortNet) * sr / 100 + Math.max(0, longNet) * lr / 100),
+  const interestTax = cents(interestIncome * ir / 100), capitalTax = cents(Math.max(0, shortNet) * sr / 100 + Math.max(0, longNet) * lr / 100);
+  return { shortNet, longNet, interestIncome, interestTax, capitalTax, taxable: Math.max(0, shortNet) + Math.max(0, longNet) + interestIncome,
+    tax: cents(capitalTax + interestTax),
     deduction, remainingLoss: Math.max(0, loss - deduction) };
 }
 export function germanEstimate(stockGain: number, inputs: TaxInputs, otherGain = 0) {

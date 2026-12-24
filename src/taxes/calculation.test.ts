@@ -10,6 +10,12 @@ describe('US planning estimate', () => {
   it('applies separate scenario rates to positive categories', () => {
     expect(usEstimate(1000, 2000, defaultInputs())).toMatchObject({ tax: 540, taxable: 3000, deduction: 0 });
   });
+  it('taxes paid interest separately from capital gains and rejects invalid interest inputs', () => {
+    expect(usEstimate(1000, 2000, { ...defaultInputs(), interestRate: '20' }, 500))
+      .toMatchObject({ tax: 640, taxable: 3500, interestIncome: 500, interestTax: 100, capitalTax: 540 });
+    for (const income of [NaN, Infinity, -1]) expect(usEstimate(0, 0, defaultInputs(), income)).toBeNull();
+    for (const interestRate of ['', '101', '-1']) expect(usEstimate(0, 0, { ...defaultInputs(), interestRate }, 100)).toBeNull();
+  });
   it('nets opposite categories after carryforwards and signed adjustments', () => {
     expect(usEstimate(1000, 2000, { ...defaultInputs(), shortLoss: '2500', longAdjustment: '500' }))
       .toMatchObject({ shortNet: 0, longNet: 1000, tax: 150 });

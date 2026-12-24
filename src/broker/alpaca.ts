@@ -1,5 +1,6 @@
 import { isIndex, isObservation, reference } from '../core/reference';
 import { isTimestamp } from '../core/time';
+import { INTEREST_TYPES, isInterestActivity, type InterestActivity } from '../core/cash-interest';
 import { optionSnapshot, type OptionSnapshot } from '../core/option-snapshot';
 import { nextDate } from '../core/exchange-session';
 import { isCryptoPair, chartSymbol, type ChartFeed } from '../core/chart-symbol';
@@ -260,6 +261,35 @@ export class AlpacaApi {
     if (ids.size !== activities.length || (options.pageToken && ids.has(options.pageToken))) {
       throw new Error('Alpaca returned a repeated trade history cursor. Import is incomplete.');
     }
+    return { activities, nextPageToken: activities.length === ACTIVITY_PAGE_SIZE ? activities.at(-1)!.id : null };
+  }
+
+  /** Paid interest and related withholding; transfers and dividends are separate activities. */
+  async getInterestActivities(options: { pageToken?: string; signal?: AbortSignal } = {}) {
+    const query = new URLSearchParams({ activity_types: INTEREST_TYPES.join(','), page_size: String(ACTIVITY_PAGE_SIZE), direction: 'asc' });
+    if (options.pageToken !== undefined) {
+      if (!identifier(options.pageToken)) throw new Error('The interest history page token is invalid.');
+      query.set('page_token', options.pageToken);
+    }
+    // Do not filter by created_at: a December payment can be posted in January.
+    const data = await this.request(`/v2/account/activities?${query}`, { signal: options.signal });
+    if (!Array.isArray(data) || data.length > ACTIVITY_PAGE_SIZE) throw new Error('Alpaca returned an invalid interest history page. Import is incomplete.');
+    const activities = data.map((value): InterestActivity => {
+      const item = object(value), netAmountUsd = nullableNumeric(item.net_amount), quantity = nullableNumeric(item.qty);
+      const type = item.activity_type ?? item.entry_type;
+      // Alpaca's sweep example books interest as SWEEPFDIC quantity with zero
+      // net cash movement because the credited money remains in the sweep.
+      const sweep = type === 'INT' && item.symbol === 'SWEEPFDIC' && netAmountUsd === 0;
+      const activity = { id: item.id, type, date: item.date ?? item.settle_date, netAmountUsd, quantity,
+        symbol: string(item.symbol), status: item.status == null ? 'executed' : string(item.status),
+        amountUsd: sweep ? quantity : netAmountUsd, amountSource: sweep ? 'sweep_qty' : 'net_amount', description: string(item.description) };
+      if (!isInterestActivity(activity) || (item.currency != null && item.currency !== 'USD')) {
+        throw new Error('Alpaca returned an invalid interest activity. Import is incomplete.');
+      }
+      return activity;
+    });
+    const ids = new Set(activities.map(activity => activity.id));
+    if (ids.size !== activities.length || (options.pageToken && ids.has(options.pageToken))) throw new Error('Alpaca returned a repeated interest cursor. Import is incomplete.');
     return { activities, nextPageToken: activities.length === ACTIVITY_PAGE_SIZE ? activities.at(-1)!.id : null };
   }
 
