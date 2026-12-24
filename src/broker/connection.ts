@@ -1,7 +1,7 @@
 import { type StockFeed } from '../core/stream';
 import type { Credentials } from '../core/types';
 import { AlpacaApi } from './alpaca';
-import { type AccountReads, type AssetReads, type BrokerMutations, type InterestReads, type TaxCashReads, type NameChangeReads } from './capabilities';
+import { type AccountReads, type AssetReads, type BrokerMutations, type InterestReads, type TaxCashReads, type NameChangeReads, type OrderHistoryReads } from './capabilities';
 import type { MarketReads, MarketStream } from './reads';
 import { AlpacaStream } from './stream';
 import { ApiActivity } from '../core/api-activity';
@@ -24,6 +24,7 @@ export function createBroker(credentials: Credentials, feed: StockFeed = 'sip') 
     getTradingDates: api.getTradingDates.bind(api), getBars: api.getBars.bind(api), getPortfolioHistory: api.getPortfolioHistory.bind(api) });
   const mutations: BrokerMutations = Object.freeze({ submitOrder: api.submitOrder.bind(api), cancelOrder: api.cancelOrder.bind(api) });
   const assets: AssetReads = Object.freeze({ getAssetCatalog: api.getAssetCatalog.bind(api) });
+  const orderHistory: OrderHistoryReads = Object.freeze({ getOrderHistory: api.getOrderHistory.bind(api) });
   const interest: InterestReads = Object.freeze({ getInterestActivities: api.getInterestActivities.bind(api) });
   const taxCash: TaxCashReads = Object.freeze({ getTaxCashActivities: api.getTaxCashActivities.bind(api) });
   const nameChanges: NameChangeReads = Object.freeze({ getNameChangeActivities: api.getNameChangeActivities.bind(api) });
@@ -40,7 +41,7 @@ export function createBroker(credentials: Credentials, feed: StockFeed = 'sip') 
     },
     addListener: socket.addListener.bind(socket),
     setOwnerSubscriptions: socket.setOwnerSubscriptions.bind(socket), removeOwner: socket.removeOwner.bind(socket) });
-  return { activity, account, assets, interest, taxCash, nameChanges, market, explorer, mutations, stream,
+  return { activity, account, assets, orderHistory, interest, taxCash, nameChanges, market, explorer, mutations, stream,
     routeFeed: socket.setFeed.bind(socket),
     connect: () => socket.connect(),
     stopReads: () => { api.abortReads(); socket.dispose(); crypto.dispose(); },

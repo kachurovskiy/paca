@@ -17,6 +17,10 @@ export interface InterestReads {
 
 export interface AssetReads { getAssetCatalog(signal?: AbortSignal): Promise<AssetReference[]> }
 
+export interface OrderHistoryQuery { symbol?: string; before?: string; signal?: AbortSignal }
+export interface OrderHistoryPage { orders: Order[]; nextPageToken: string | null }
+export interface OrderHistoryReads { getOrderHistory(options?: OrderHistoryQuery): Promise<OrderHistoryPage> }
+
 export interface TradeActivityQuery {
   after?: string;
   pageToken?: string;

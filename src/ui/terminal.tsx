@@ -22,6 +22,7 @@ import { IndicatorDialog } from './indicator-dialog';
 import { useTradeSetup } from './trade-setup';
 import { QuickTrade } from './quick-trade';
 import { UncertainOrders } from './uncertain-orders';
+import { OrdersPanel, type OrderFilter, type OrderScope } from './orders';
 import { chartPrice, money, number, useFeature } from './hooks';
 import { Pnl, EmptyRow } from './controls';
 import { DrawingRail, initialControls, toolIcon } from './drawing-rail';
@@ -39,6 +40,7 @@ export function TerminalView({session,vault,symbols,changeWatchlist,openChart,ch
   const [dialog,setDialog]=useState<string>(),[alertTarget,setAlertTarget]=useState<AlertTarget>();
   const [alertStatuses,setAlertStatuses]=useState<Record<string,string>>({});
   const [notice,setNotice]=useState(''),[tab,setTab]=useState<'positions'|'orders'|'alerts'>('positions');
+  const [orderScope,setOrderScope]=useState<OrderScope>('all'),[orderFilter,setOrderFilter]=useState<OrderFilter>('working');
   useEffect(()=>{if(market.cacheWarning)setNotice(market.cacheWarning);},[market.cacheWarning]);
   const [replays,setReplays]=useState<Record<string,boolean>>({}),[sidebar,setSidebar]=useState(true),[dock,setDock]=useState(true),[objects,setObjects]=useState(false);
   const [activeBars, setActiveBars] = useState<readonly Candle[] | null>(null);
@@ -134,7 +136,7 @@ export function TerminalView({session,vault,symbols,changeWatchlist,openChart,ch
   const suggestions=useMemo(()=><datalist id="market-symbols">{Object.entries(references).map(([symbol,ref])=><option key={symbol} value={symbol}>{ref.name}</option>)}{market.cryptoPairs?.map(pair=><option key={pair} value={pair}>Crypto · 24/7</option>)}</datalist>,[market.cryptoPairs]);
   const working=portfolio.orders.filter(o=>isWorkingOrder(o.status));
   const locked=session.environment==='live'&&!trading.liveArmed;
-  return <div class={`workspace ${sidebar?'':'without-sidebar'} ${dock?'':'without-dock'}`}>
+  return <div class={`workspace ${sidebar?'':'without-sidebar'} ${dock?'':'without-dock'} ${tab==='orders'?'orders-open':''}`}>
     {suggestions}
     <TrendlineAlerts market={session.market} model={market} alerts={workspace.alerts} fire={fireTrendline} status={trendlineStatus}/>
     <div class="workspace-toolbar"><form class="symbol-search" onSubmit={e=>{e.preventDefault();const value=chartSymbol(ticker);if(validChartSymbol(value))choose(value);else setNotice('Enter a ticker, index, macro series or pair.');}}><Icon name="search"/><input ref={tickerInput} title="Symbol search (Ctrl+K) · Try AAPL, DXY, US10Y or ETH/USD" aria-label="Chart ticker" list="market-symbols" onFocus={session.market.loadCryptoPairs} value={ticker} onInput={e=>setTicker(e.currentTarget.value)}/><button title="Load symbol">Go</button></form>
@@ -179,6 +181,7 @@ export function TerminalView({session,vault,symbols,changeWatchlist,openChart,ch
         setup={active.id===c.id&&!chartOnly(c.symbol)&&!controls.hideSetup?setup:undefined}
         magnet={controls.magnet} hidden={controls.hideDrawings} locked={controls.locked} hideStudies={controls.hideStudies} hideOrders={controls.hideOrders} link={link.current} syncCrosshair={workspace.syncCrosshair}
         notice={setNotice} alert={price=>setAlertTarget({symbol:c.symbol,price})} trendlineAlert={line=>setAlertTarget({symbol:c.symbol,line})}
+        orders={()=>{setWorkspace(w=>({...w,active:c.id}));setOrderScope('chart');setOrderFilter('all');setTab('orders');setDock(true);}}
         activate={()=>setWorkspace(w=>w.active===c.id?w:{...w,active:c.id})} maximize={()=>{setWorkspace(w=>({...w,active:c.id}));setMaximized(maximized?undefined:c.id);}}
         change={patch=>update(c.id,patch)} indicators={()=>{setDialog(c.id);setWorkspace(w=>({...w,active:c.id}));}} replayChanged={replaying=>setReplays(r=>({...r,[c.id]:replaying}))}/>) }
     </ChartGrid>
@@ -218,7 +221,9 @@ export function TerminalView({session,vault,symbols,changeWatchlist,openChart,ch
     <section class={`trading-dock ${dock?'':'collapsed'}`}><div class="dock-tabs">{(['positions','orders','alerts'] as const).map(t=><button aria-pressed={tab===t} onClick={()=>{setTab(t);setDock(true);}}>{t} <span>{t==='positions'?portfolio.positions.length:t==='orders'?working.length:workspace.alerts.filter(a=>!a.triggeredAt).length}</span></button>)}<div class="toolbar-spacer"/><span class="dock-broker">ALPACA</span><button onClick={()=>void act(()=>session.trading.reconcile())}>Reconcile</button><button class="icon-button" aria-label={dock?'Collapse trading panel':'Expand trading panel'} title={dock?'Collapse trading panel':'Expand trading panel'} onClick={()=>setDock(!dock)}><Icon name="chevron"/></button></div>
       <UncertainOrders trading={session.trading}/>
       <div class="dock-table">{tab==='positions'?<table><thead><tr><th>Symbol</th><th>Side</th><th class="numeric">Shares</th><th class="numeric">Avg. entry</th><th class="numeric">Last</th><th class="numeric">Position value</th><th class="numeric">Unrealized P/L</th><th/></tr></thead><tbody>{portfolio.positions.map(p=><tr><td>{stockPosition(p)?<button class="text-button" onClick={()=>choose(p.symbol)}>{p.symbol}</button>:p.symbol}</td><td class={p.side==='long'?'positive':'negative'}>{p.side.toUpperCase()}</td><td class="numeric">{number(Math.abs(p.qty))}</td><td class="numeric">{money(p.avgEntryPrice)}</td><td class="numeric">{money(p.currentPrice)}</td><td class="numeric">{money(p.marketValue)}</td><td class="numeric"><Pnl value={p.unrealizedPl}/></td><td><button disabled={!stockPosition(p)||locked||!sidebar||!!replays[active.id]} title={!stockPosition(p)?'Only US stock and ETF positions can be traded here':!sidebar?'Open the sidebar to trade':undefined} onClick={()=>void closePosition.current?.(p)}>{p.side==='short'?'Cover':'Close'}</button></td></tr>)}{!portfolio.positions.length&&<EmptyRow columns={8}>No open positions</EmptyRow>}</tbody></table>
-      :tab==='orders'?<table><thead><tr><th>Symbol</th><th>Side / type</th><th class="numeric">Filled / shares</th><th class="numeric">Price</th><th>Status</th><th/></tr></thead><tbody>{working.map(o=><tr><td>{o.symbol}</td><td>{o.side.toUpperCase()} · {o.type}</td><td class="numeric">{o.filledQty} / {o.qty}</td><td class="numeric">{money(o.limitPrice??o.stopPrice)}</td><td>{o.status}</td><td><button disabled={locked} onClick={()=>void act(async()=>{const c=await session.trading.cancelManual(crypto.randomUUID(),o.id);setNotice(c.error??'Cancellation requested. Waiting for broker confirmation.');})}>Cancel</button></td></tr>)}{!working.length&&<EmptyRow columns={6}>No working orders</EmptyRow>}</tbody></table>
+      :tab==='orders'?<OrdersPanel history={session.orderHistory} current={portfolio.orders} symbol={active.symbol} scope={orderScope} filter={orderFilter}
+        changeScope={setOrderScope} changeFilter={setOrderFilter} locked={locked} choose={choose} reconcile={()=>void act(()=>session.trading.reconcile())}
+        cancel={id=>void act(async()=>{const c=await session.trading.cancelManual(crypto.randomUUID(),id);setNotice(c.error??'Cancellation requested. Waiting for broker confirmation.');})}/>
       :<table><thead><tr><th>Symbol</th><th>Condition</th><th>Status</th><th/></tr></thead><tbody>{workspace.alerts.map(a=><tr key={a.id}><td>{a.symbol}</td><td title={a.kind==='trendline'?a.line.points.map(p=>`${new Date(p.time*1000).toLocaleString()}: ${chartPrice(a.symbol,p.price)}`).join(' → '):undefined}>{a.direction==='crossing'?'Crossing':`Crossing ${a.direction}`} {a.kind==='trendline'?`trend line ${a.line.points.map(p=>chartPrice(a.symbol,p.price)).join(' → ')} · ${INTERVALS.find(t=>t.value===a.line.timeframe)!.label} · ${a.line.scale==='log'?'Log':'Linear'}`:chartPrice(a.symbol,a.price)}</td><td>{a.triggeredAt?`Triggered ${new Date(a.triggeredAt).toLocaleTimeString()}`:a.kind==='trendline'?(alertStatuses[a.id]??'Loading candles'):'Watching'}</td><td>{a.triggeredAt&&<button onClick={()=>rearmAlert(a.id)}>Rearm</button>}<button onClick={()=>setWorkspace(w=>({...w,alerts:w.alerts.filter(v=>v.id!==a.id)}))}>Remove</button></td></tr>)}{!workspace.alerts.length&&<EmptyRow columns={4}>Add an alert to watch a price level or trendline break</EmptyRow>}</tbody></table>}</div>
     </section>
     {notice&&<div class="workspace-notice" role="status"><span>{notice}</span><button aria-label="Dismiss notification" onClick={()=>setNotice('')}>×</button></div>}

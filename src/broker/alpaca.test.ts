@@ -477,6 +477,36 @@ describe('AlpacaApi', () => {
     expect(String(fetchMock.mock.calls[1][0])).toContain('status=closed');
   });
 
+  it('pages stock order history by ID across identical timestamps and retains attached orders', async () => {
+    const parents = Array.from({length:100},(_,i)=>({...order,id:`history-${i}`,status:'filled',filled_qty:'2'}));
+    const leg = {...order,id:'attached-stop',type:'stop',side:'sell',status:'canceled',stop_price:'95'};
+    fetchMock.mockResolvedValueOnce(response([{...parents[0],legs:[leg]},...parents.slice(1)]))
+      .mockResolvedValueOnce(response([{...order,id:'older',status:'expired'}]));
+    const api = new AlpacaApi(credentials), first = await api.getOrderHistory({symbol:' spy '});
+    expect(first.orders).toHaveLength(101);
+    expect(first.orders.find(o=>o.id===leg.id)).toMatchObject({parentOrderId:'history-0',status:'canceled',stopPrice:95});
+    expect(first.nextPageToken).toBe('history-99');
+    const next = await api.getOrderHistory({symbol:'SPY',before:first.nextPageToken!});
+    expect(next.nextPageToken).toBeNull(); expect(next.orders[0].id).toBe('older');
+    const query = new URL(String(fetchMock.mock.calls[1][0])).searchParams;
+    expect(Object.fromEntries(query)).toEqual({status:'all',limit:'100',direction:'desc',nested:'true',symbols:'SPY',before_order_id:'history-99'});
+  });
+
+  it('rejects invalid or repeated history pages and orders from a different stock', async () => {
+    const api = new AlpacaApi(credentials);
+    fetchMock.mockResolvedValueOnce(response([order,order]));
+    await expect(api.getOrderHistory()).rejects.toThrow('repeated');
+    fetchMock.mockResolvedValueOnce(response([order]));
+    await expect(api.getOrderHistory({before:order.id})).rejects.toThrow('repeated');
+    fetchMock.mockResolvedValueOnce(response([order]));
+    await expect(api.getOrderHistory({symbol:'QQQ'})).rejects.toThrow('different symbol');
+    fetchMock.mockResolvedValueOnce(response({orders:[]}));
+    await expect(api.getOrderHistory()).rejects.toThrow('invalid order history page');
+    await expect(api.getOrderHistory({symbol:'SPY&status=open'})).rejects.toThrow('valid US stock');
+    await expect(api.getOrderHistory({before:'\n'})).rejects.toThrow('cursor is invalid');
+    expect(fetchMock).toHaveBeenCalledTimes(4);
+  });
+
   it('keeps an old open order visible ahead of recent filled orders, without duplicate IDs', async () => {
     const oldOpen = { ...order, id: 'old-open', submitted_at: '2025-01-01T14:00:00Z' };
     fetchMock.mockResolvedValueOnce(response([oldOpen])).mockResolvedValueOnce(response([{ ...order, id: 'recent-filled', status: 'filled' }, { ...oldOpen, status: 'filled' }]));

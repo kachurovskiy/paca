@@ -131,10 +131,14 @@ export class BrokerFixture {
       if (path === '/v2/positions') return json(this.positions);
       if (path === '/v2/orders') {
         const matching = this.hideOrders ? [] : this.brokerOrders()
-          .filter(order => query.get('status') === 'all' || (query.get('status') === 'closed') === ['canceled', 'filled', 'rejected'].includes(order.status));
-        return json(query.get('nested') === 'true'
+          .filter(order => query.get('status') === 'all' || (query.get('status') === 'closed') === ['canceled', 'filled', 'rejected', 'expired', 'replaced'].includes(order.status))
+          .filter(order => !query.has('symbols') || query.get('symbols')!.split(',').includes(order.symbol));
+        const rows = (query.get('nested') === 'true'
           ? matching.filter(order => !matching.some(parent => parent.legs?.some(child => child.id === order.id)))
-          : matching.map(({ legs: _legs, ...order }) => order));
+          : matching.map(({ legs: _legs, ...order }) => order))
+          .sort((a,b) => Date.parse(b.submitted_at)-Date.parse(a.submitted_at) || b.id.localeCompare(a.id));
+        const before = query.get('before_order_id'), start = before ? rows.findIndex(order => order.id === before)+1 : 0;
+        return json(rows.slice(start, start+Number(query.get('limit') ?? 50)));
       }
       if (path === '/v2/orders:by_client_order_id' || path.startsWith('/v2/orders/')) {
         const order = !this.hideOrders && this.brokerOrders().find(order => path.endsWith(`/${order.id}`) || query.get('client_order_id') === order.client_order_id);

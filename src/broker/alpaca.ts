@@ -12,7 +12,7 @@ import { isOvernightTime } from '../core/trading-session';
 import { executionRulesError } from '../core/orders';
 import type { Account, AssetReference, Bar, Credentials, MarketClock, Order, OrderRequest, Period, PortfolioHistory, Position, Quote, Timeframe, TradeActivitiesPage, TradeActivity } from '../core/types';
 import { AlpacaRequestError, BrokerTransport } from './http';
-import type { TradeActivityQuery } from './capabilities';
+import type { OrderHistoryPage, OrderHistoryQuery, TradeActivityQuery } from './capabilities';
 import type { ApiActivity } from '../core/api-activity';
 import { ExplorerApi } from './explorer';
 export { AlpacaRequestError } from './http';
@@ -226,8 +226,7 @@ export class AlpacaApi {
       this.request('/v2/orders?status=closed&limit=100&direction=desc&nested=true'),
     ]);
     if (!Array.isArray(open) || !Array.isArray(closed)) throw new Error('Alpaca returned incomplete order data.');
-    // The endpoint only supports exclusive timestamp pagination. At the cap, timestamp ties can
-    // hide an order, so fail closed instead of presenting a possibly incomplete pending set.
+    // Trading needs the entire working set in one snapshot. Paginated browsing is separate.
     if (open.length >= 500) throw new Error('500 or more open orders prevent a complete safety check. Reduce open orders in Alpaca before trading here.');
     // Keep the public list flat for account conflict checks, while retaining legs
     // on each parent for manual reconciliation from the same broker batch.
@@ -236,6 +235,27 @@ export class AlpacaApi {
     const pendingIds = new Set(pending.map(order => order.id));
     // Pending orders first also keeps old orders accessible in the terminal's compact table.
     return [...pending, ...[...new Map(flatten(closed).map(order => [order.id, order])).values()].filter(order => !pendingIds.has(order.id))];
+  }
+
+  /** Read-only history, paginated by order ID so equal submission times cannot skip orders. */
+  async getOrderHistory(options: OrderHistoryQuery = {}): Promise<OrderHistoryPage> {
+    const limit = 100;
+    const ticker = options.symbol === undefined ? undefined : symbol(options.symbol);
+    const query = new URLSearchParams({status:'all', limit:String(limit), direction:'desc', nested:'true'});
+    if (ticker !== undefined) query.set('symbols', ticker);
+    if (options.before !== undefined) {
+      if (!identifier(options.before)) throw new Error('The order history cursor is invalid.');
+      query.set('before_order_id', options.before);
+    }
+    const data = await this.request(`/v2/orders?${query}`, {signal:options.signal});
+    if (!Array.isArray(data) || data.length > limit) throw new Error('Alpaca returned an invalid order history page.');
+    const parents = data.map(value => mapOrder(value));
+    if (new Set(parents.map(order => order.id)).size !== parents.length || parents.some(order => order.id === options.before))
+      throw new Error('Alpaca repeated an order history page. Retry to load older orders.');
+    const orders = [...new Map(parents.flatMap(order => [order, ...(order.legs ?? [])]).map(order => [order.id, order])).values()];
+    if (ticker !== undefined && orders.some(order => order.symbol !== ticker))
+      throw new Error('Alpaca returned orders for a different symbol.');
+    return {orders, nextPageToken:parents.length === limit ? parents.at(-1)!.id : null};
   }
 
   async getOrder(id: string): Promise<Order> {
