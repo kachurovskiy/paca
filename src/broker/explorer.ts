@@ -65,7 +65,15 @@ export class ExplorerApi implements ExplorerReads {
       if(typeof s.date!=='string'||s.date<start||s.date>end||typeof s.open!=='string'||typeof s.close!=='string')throw new Error('Invalid market calendar.');
       const open=calendarTimeToUtc(s.date,s.open),close=calendarTimeToUtc(s.date,s.close);
       if(close<=open)throw new Error('Invalid market session.');
-      sessions.set(s.date,{date:s.date,open,close});
+      const session:ExplorerSession={date:s.date,open,close};
+      for(const [field,key] of [['session_open','extendedOpen'],['session_close','extendedClose']] as const){
+        if(s[field]==null)continue;
+        const value=s[field];
+        if(typeof value!=='string'||!/^\d{4}$/.test(value))throw new Error('Invalid extended market session.');
+        session[key]=calendarTimeToUtc(s.date,`${value.slice(0,2)}:${value.slice(2)}`);
+      }
+      if((session.extendedOpen??open)>open||(session.extendedClose??close)<close)throw new Error('Invalid extended market session.');
+      sessions.set(s.date,session);
     }
     return [...sessions.values()].sort((a,b)=>a.open-b.open);
   }

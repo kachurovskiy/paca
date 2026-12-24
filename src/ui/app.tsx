@@ -1,4 +1,4 @@
-import { useLayoutEffect, useRef, useState } from 'preact/hooks';
+import { useEffect, useLayoutEffect, useRef, useState } from 'preact/hooks';
 import { Session } from '../app/session';
 import type { Credentials } from '../core/types';
 import { forgetCredentials, savedCredentials, saveCredentials, saveWatchlist, watchlist } from '../core/preferences';
@@ -8,7 +8,7 @@ import { TaxesView } from './taxes';
 import { ExplorerView, initialExplorerView } from './explorer';
 import type { ExplorerSelection } from '../explorer/types';
 import { money, useFeature } from './hooks';
-import { marketStatus } from '../core/market-status';
+import { extendedMarketStatus, marketStatus } from '../core/market-status';
 import { Segmented, Pnl } from './controls';
 import { ApiActivityView } from './api-activity';
 import THIRD_PARTY_NOTICES from '../../THIRD_PARTY_NOTICES.md?raw';
@@ -42,15 +42,19 @@ function LiveTradingToggle({ session }: { session: Session }) {
   }} />Enable live trading</label>{error && <span role="alert">{error}</span>}</>;
 }
 function AccountSummary({ session }: { session: Session }) {
-  const portfolio = useFeature(session.portfolio), market = useFeature(session.market);
-  const clock = marketStatus(portfolio.clock, Date.now());
+  const portfolio = useFeature(session.portfolio), market = useFeature(session.market), schedule=useFeature(session.schedule);
+  const [now,setNow]=useState(Date.now);
+  useEffect(()=>{const timer=setInterval(()=>setNow(Date.now()),1000);return()=>clearInterval(timer);},[]);
+  const clock = marketStatus(portfolio.clock, now),extended=extendedMarketStatus(schedule.sessions,now);
   return <div class="account-summary"><dl class="stats-grid" aria-label="Account summary">
     <div><dt>Account equity</dt><dd>{money(portfolio.account?.equity)}</dd></div>
     <div><dt>Today's P/L</dt><dd><Pnl value={portfolio.account ? portfolio.account.equity - portfolio.account.lastEquity : null} /></dd></div>
     <div><dt>Cash balance</dt><dd>{money(portfolio.account?.cash)}</dd></div>
     <div><dt>Buying power</dt><dd>{money(portfolio.account?.buyingPower)}</dd></div>
     <div class="data-stat"><dt>Market data</dt><dd><span class={`status-dot ${market.status === 'ready' ? 'connected' : ''}`} />{market.status} · {market.feed}</dd></div>
-  </dl><div class="market-clock"><strong>{clock.status}</strong><small>{clock.countdown}</small></div></div>;
+  </dl><div class="market-clock">{[{status:clock,label:'Regular US market'},{status:extended,label:'Extended US market'}].map(({status,label})=>
+    <div key={label} role="group" aria-label={label} title={status.eventTime?new Date(status.eventTime).toLocaleString():undefined}><strong>{status.status}</strong><small>{status.countdown}</small></div>
+  )}</div></div>;
 }
 function Status({ session }: { session: Session }) {
   const portfolio = useFeature(session.portfolio), market = useFeature(session.market), trading = useFeature(session.trading);

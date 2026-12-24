@@ -115,7 +115,7 @@ export class BrokerFixture {
       }
       if (path === '/v2/account') return json({ id: this.accountId, equity: String(this.equity), last_equity: String(this.equity), cash: String(this.cash), buying_power: String(this.buyingPower), regt_buying_power: String(this.regtBuyingPower ?? this.buyingPower), portfolio_value: String(this.equity), daytrade_count: 0, status: 'ACTIVE', trading_blocked: false, shorting_enabled: true, created_at: '2026-01-02T14:30:00Z' });
       if (path === '/v2/clock') return json({ is_open: this.now >= OPEN && this.now < OPEN + 390 * MINUTE, timestamp: iso, next_open: new Date(OPEN + 86_400_000).toISOString(), next_close: new Date(OPEN + 390 * MINUTE).toISOString() });
-      if (path === '/v2/calendar') return json([...DATES, '2026-09-17'].filter(date => date >= (query.get('start') ?? '') && date <= (query.get('end') ?? '9999')).map(date => ({ date, open: '09:30', close: '16:00' })));
+      if (path === '/v2/calendar') return json([...DATES, '2026-09-17'].filter(date => date >= (query.get('start') ?? '') && date <= (query.get('end') ?? '9999')).map(date => ({ date, open: '09:30', close: '16:00', session_open: '0400', session_close: '2000' })));
       if (path === '/v2/assets' && url.searchParams.get('asset_class') === 'crypto') {
         return json(['BTC/USD','ETH/USD','ETH/BTC','SHIB/USD','SOL/USD'].map(symbol=>({symbol,class:'crypto',status:'active'})));
       }

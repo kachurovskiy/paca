@@ -1,4 +1,4 @@
-import type { Bar } from '../core/types';
+import type { Bar, MarketSession } from '../core/types';
 import type { AutoTrendline } from '../charting/auto-trendlines';
 import type { Candle } from '../charting/types';
 
@@ -9,7 +9,7 @@ export interface ExplorerSnapshot {
   bid: number | null; ask: number | null; quoteAt: number | null;
   daily?: Bar; previous?: Bar;
 }
-export interface ExplorerSession { date: string; open: number; close: number }
+export type ExplorerSession = MarketSession;
 export interface ExplorerOptions { count: number; timeframe: ExplorerTimeframe; minRewardRisk: number; recentBars: number }
 export const DEFAULT_EXPLORER: ExplorerOptions = {count:300,timeframe:'1Hour',minRewardRisk:2,recentBars:3};
 export const eligibleExplorerPrice=(price:number|null|undefined):price is number=>price!=null&&Number.isFinite(price)&&price>=1&&price<=1000;

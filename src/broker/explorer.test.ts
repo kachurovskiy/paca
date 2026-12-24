@@ -52,4 +52,13 @@ describe('explorer market data adapter',()=>{
     request.mockResolvedValue([{date:'2026-11-27',open:'09:30',close:'08:00'}]);
     await expect(api.calendar('2026-11-27','2026-11-27',signal())).rejects.toThrow('Invalid market session');
   });
+  it('retains the calendar extended boundaries on shortened days and rejects invalid ones',async()=>{
+    const day={date:'2026-12-24',open:'09:30',close:'13:00',session_open:'0400',session_close:'1700'};
+    const request=vi.fn().mockResolvedValue([day]),api=new ExplorerApi(request,0);
+    expect(await api.calendar(day.date,day.date,signal())).toEqual([{date:day.date,open:Date.parse('2026-12-24T14:30:00Z'),close:Date.parse('2026-12-24T18:00:00Z'),extendedOpen:Date.parse('2026-12-24T09:00:00Z'),extendedClose:Date.parse('2026-12-24T22:00:00Z')}]);
+    for(const patch of [{session_open:'1000'},{session_close:'1200'},{session_close:'2500'},{session_open:400},{session_close:'bad'}]){
+      request.mockResolvedValue([{...day,...patch}]);
+      await expect(api.calendar(day.date,day.date,signal())).rejects.toThrow();
+    }
+  });
 });

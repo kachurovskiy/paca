@@ -12,6 +12,7 @@ export interface Bar { t: string; o: number; h: number; l: number; c: number; v:
 export interface Quote { symbol: string; price: number; previousClose: number | null; change: number | null; changePercent: number | null; bid: number | null; ask: number | null; volume: number | null; high: number | null; low: number | null; timestamp: string; }
 export interface PortfolioHistory { timestamp: number[]; equity: number[]; profitLoss: number[]; profitLossPct: (number | null)[]; baseValue: number | null; }
 export interface MarketClock { isOpen: boolean; timestamp: string; nextOpen: string; nextClose: string; }
+export interface MarketSession { date: string; open: number; close: number; extendedOpen?: number; extendedClose?: number; }
 export interface AccountObservation { account: Account; positions: Position[]; orders: Order[]; clock: MarketClock; at: number; }
 export interface OrderRequest { symbol: string; qty: number; side: 'buy' | 'sell'; type: 'market' | 'limit' | 'stop'; limitPrice?: number; stopPrice?: number; timeInForce?: 'day' | 'gtc'; /** Attached OTO stop; submitted atomically with the entry. */ stopLoss?: { stopPrice: number }; extendedHours?: boolean; clientOrderId?: string; }
 export interface Credentials { keyId: string; secretKey: string; environment: 'paper' | 'live'; }

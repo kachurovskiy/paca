@@ -15,7 +15,8 @@ svg{flex-shrink:0}
 .stats-grid dt{font-size:.6875rem;color:var(--muted)}
 .stats-grid dd{font-size:.8125rem;font-weight:550}
 .account-summary .data-stat{display:grid;min-width:100px}
-.account-summary .market-clock{display:grid;gap:0;flex-shrink:0;min-width:124px}
+.account-summary .market-clock{display:flex;gap:18px;flex-shrink:0}
+.market-clock>div{display:grid;gap:0;min-width:124px}
 .market-clock strong,.market-clock small{font-size:.75rem}
 .session-footer{min-height:27px;font-size:.75rem;padding:3px 12px;gap:16px;flex-shrink:0}
 .session-footer button{font-size:.75rem}
