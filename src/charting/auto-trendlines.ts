@@ -67,7 +67,9 @@ export function autoTrendlines(input: readonly Candle[], options: Options = {}):
   const extrema=new Map<string,number[]>();
   for(const length of windows){
     const from=n-length,local=Math.max(2,Math.min(8,Math.floor(length/100)));
-    const radii=[...new Set([local,...(local===2?[3]:[]),...(length>=600?[Math.min(64,Math.floor(length/30))]:[])])];
+    // Rounded highs can be weak over a few candles but prominent over a swing.
+    // Include an intermediate radius inside each window instead of requiring a longer history.
+    const radii=[...new Set([local,...(local===2?[3]:[]),local*2,...(length>=600?[Math.min(64,Math.floor(length/30))]:[])])];
     for(const radius of radii)for (const resistance of [true,false]) {
     const minSpan = Math.max(radius * 3, Math.floor(length * .04));
     const values = resistance ? high : low, sign = resistance ? 1 : -1;
@@ -172,9 +174,19 @@ export function autoTrendlines(input: readonly Candle[], options: Options = {}):
   const duplicate=(candidate:Candidate,line:Candidate)=>{
     const start=Math.max(line.start,candidate.start);
     const horizon=Math.max(8,Math.min(line.span,candidate.span)),scale=Math.max(volatility[start],volatility[n-1]);
-    return Math.abs(line.at(positions[n-1])-candidate.at(positions[n-1]))<=volatility[n-1]&&
-      Math.abs(line.slope-candidate.slope)*(positions[n-1]-positions[Math.max(0,n-1-horizon)])<=scale&&
-      Math.abs(line.at(positions[start])-candidate.at(positions[start]))<=scale;
+    // Several old anchors can fan into the same recent swing. One representative
+    // is enough at a comparable horizon, even when those lines are not parallel.
+    // A genuinely shorter local formation can still coexist with the broad line.
+    const end=line.start+line.span,candidateEnd=candidate.start+candidate.span,touch=Math.floor((end+candidateEnd)/2);
+    if(candidate.resistance===line.resistance&&Math.min(line.span,candidate.span)>=Math.max(line.span,candidate.span)*.35&&
+      Math.abs(end-candidateEnd)<=Math.max(3,Math.min(line.span,candidate.span)*.12)&&
+      Math.abs(line.at(positions[touch])-candidate.at(positions[touch]))<=Math.max(volatility[end],volatility[candidateEnd])*2)return true;
+    // Wick noise can shift two otherwise equivalent fits by more than one ATR.
+    // Keep distinct support/resistance boundaries separate in a tight channel.
+    const separation=candidate.resistance===line.resistance?2:1;
+    return Math.abs(line.at(positions[n-1])-candidate.at(positions[n-1]))<=volatility[n-1]*separation&&
+      Math.abs(line.slope-candidate.slope)*(positions[n-1]-positions[Math.max(0,n-1-horizon)])<=scale*separation&&
+      Math.abs(line.at(positions[start])-candidate.at(positions[start]))<=scale*separation;
   };
   const add=(candidate:Candidate|undefined)=>{
     if(!candidate||selected.length===AUTO_TRENDLINE_LIMIT)return;

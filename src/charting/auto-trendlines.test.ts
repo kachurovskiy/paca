@@ -16,6 +16,37 @@ function channel(broken = false, count = 140): Candle[] {
 }
 
 describe('automatic trendlines',()=>{
+  it('merges slightly different fits of the same descending channel',()=>{
+    const bars:Candle[]=Array.from({length:600},(_,i)=>{
+      const high=120-i*.04+Math.sin(i/50)-3*(1-Math.cos((i-12)*Math.PI*2/30));
+      return {time:1700000000+i*3600,open:high-.5,close:high-.4,high,low:high-1,volume:1000};
+    });
+    expect(autoTrendlines(bars).filter(line=>line.kind==='resistance')).toHaveLength(1);
+  });
+  it('finds rounded rebound highs between the local and broad pivot scales',()=>{
+    const bars:Candle[]=Array.from({length:762},(_,i)=>{
+      const high=i<570?70+Math.sin(i/9):100-.04*(i-589)-18*(1-Math.cos((i-589)*Math.PI*2/150));
+      return {time:1700000000+i*3600,open:high-.2,high,low:high-.4,close:high-.15,volume:1000};
+    });
+    const line=autoTrendlines(bars).find(line=>line.kind==='resistance'&&line.points[0].time>=bars[580].time&&
+      line.points[0].time<=bars[590].time&&line.points[1].time>=bars[730].time);
+    expect(line).toBeDefined();
+    expect(line!.points[1].price).toBeLessThan(line!.points[0].price);
+  });
+  it.each([false,true])('keeps one resistance when alternate older highs converge on the same rebound high (broken: %s)',broken=>{
+    const turns=[[0,120],[100,140],[110,130],[125,138],[200,115],[400,130],[450,105],[650,117],[800,106],[1000,120],[1030,116],[1099,118]];
+    const bars:Candle[]=Array.from({length:1100},(_,i)=>{
+      const right=turns.findIndex(([index])=>index>=i),b=turns[right],a=turns[Math.max(0,right-1)];
+      const high=a[1]+(b[1]-a[1])*(i-a[0])/Math.max(1,b[0]-a[0]);
+      return {time:1700000000+i*3600,open:high-.2,high,low:high-.4,close:high-.15,volume:1000};
+    });
+    if(broken)for(let i=1096;i<bars.length;i++)bars[i]={...bars[i],open:123.9,high:124.2,low:123.6,close:124};
+    for(const logarithmic of [false,true]){
+      const lines=autoTrendlines(bars,{logarithmic});
+      const ceiling=lines.filter(line=>line.kind===(broken?'upside-break':'resistance')&&line.points[1].time===bars[1000].time);
+      expect(ceiling).toHaveLength(1);
+    }
+  });
   it('retains the broad descending ceiling when the latest candles form a small rising rebound',()=>{
     const bars=decliningTrend(),lines=autoTrendlines(bars,{logarithmic:true});
     const broad=lines.find(line=>line.kind==='resistance'&&line.points[0].time<=bars[1100].time&&line.points[1].time>=bars[1800].time);
