@@ -1,6 +1,7 @@
 import { describe, expect, it } from 'vitest';
 import { autoTrendlines, autoTrendlineStart, AUTO_TRENDLINE_BARS, preserveEditedTrendlines } from './auto-trendlines';
 import { longTrendline } from '../../e2e/support/long-trendline';
+import { recentTrendline } from '../../e2e/support/recent-trendline';
 import type { Candle } from './types';
 import type { Drawing } from './workspace';
 
@@ -14,6 +15,29 @@ function channel(broken = false, count = 140): Candle[] {
 }
 
 describe('automatic trendlines',()=>{
+  it.each([false,true])('finds a month of daily lower highs within a long history (broken: %s)',broken=>{
+    const bars=recentTrendline(undefined,broken),kind=broken?'upside-break':'resistance';
+    for(const logarithmic of [false,true]){
+      const input=logarithmic?bars.map(b=>({...b,open:Math.exp(b.open/30),high:Math.exp(b.high/30),low:Math.exp(b.low/30),close:Math.exp(b.close/30)})):bars;
+      const recent=autoTrendlines(input,{logarithmic}).find(line=>line.kind===kind&&line.points[0].time>=bars.at(-22)!.time);
+      expect(recent).toBeDefined();expect(recent!.touches).toBeGreaterThanOrEqual(2);
+      expect(recent!.points[1].price).toBeLessThan(recent!.points[0].price);
+      if(broken)expect(recent!.brokenAt).toBe(bars.at(-1)!.time);
+    }
+  });
+  it('does not relabel an old failed break as fresh after price crosses back and forth',()=>{
+    const bars=channel(true,200),intact=channel(false,200);
+    for(let i=140;i<171;i++)bars[i]=intact[i];
+    expect(autoTrendlines(bars).some(line=>line.kind==='upside-break'&&line.points[0].time<bars[112].time)).toBe(false);
+  });
+  it('rejects a line that repeatedly cuts through later wicks even without a confirmed close break',()=>{
+    const bars=channel(false,170);
+    for(let i=112;i<bars.length;i++){
+      const ceiling=120-i*.04;
+      bars[i]={...bars[i],open:ceiling-.3,close:ceiling-.2,high:ceiling+.9,low:ceiling-.8};
+    }
+    expect(autoTrendlines(bars).some(line=>line.kind==='resistance'&&line.points[0].time<bars[112].time)).toBe(false);
+  });
   it('finds broad resistance from months before the old 1,500-candle cutoff',()=>{
     const bars=longTrendline(),lines=autoTrendlines(bars),cutoff=bars[bars.length-1500].time;
     expect(lines).toContainEqual(expect.objectContaining({kind:'upside-break',touches:4,

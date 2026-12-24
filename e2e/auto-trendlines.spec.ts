@@ -4,11 +4,16 @@ import { VaultCipher } from '../src/core/vault';
 import type { Workspace } from '../src/charting/workspace';
 import { chartLabels } from './support/chart-labels';
 import { longTrendline } from './support/long-trendline';
+import { recentTrendline } from './support/recent-trendline';
 
-async function setup(page:Page,standalone=false,long=false){
+async function setup(page:Page,standalone=false,long=false,recent=false){
   const broker=new BrokerFixture();await broker.install(page,standalone);
   const end=Math.floor(broker.now/3600_000)*3600_000;
-  const bars=long?longTrendline(end/1000).map(b=>({t:new Date(b.time*1000).toISOString(),o:b.open,h:b.high,l:b.low,c:b.close,v:b.volume})):Array.from({length:140},(_,i)=>{
+  const day=Math.floor(broker.now/86400_000)*86400+4*3600,monthly=recent?recentTrendline(day-86400):[];
+  // The last daily candle is still forming; confirmation must use the previous close.
+  if(recent)monthly.push({...monthly.at(-1)!,time:day});
+  const history=recent?monthly:long?longTrendline(end/1000):undefined;
+  const bars=history?history.map(b=>({t:new Date(b.time*1000).toISOString(),o:b.open,h:b.high,l:b.low,c:b.close,v:b.volume})):Array.from({length:140},(_,i)=>{
     const ceiling=120-i*.04,high=ceiling-3*(1-Math.cos((i-12)*Math.PI*2/30));
     const close=i>=112?ceiling+1+(i-112)*.04:high-.4;
     return {t:new Date(end-(139-i)*3600_000).toISOString(),o:close-.1,c:close,h:i>=112?close+.4:high,l:close-.6,v:1000};
@@ -17,10 +22,10 @@ async function setup(page:Page,standalone=false,long=false){
   await page.route('**/v2/stocks/SPY/bars?*',route=>route.fulfill({json:{bars,next_page_token:null}}));
   await broker.connected(page);
   await page.getByRole('button',{name:'1 chart',exact:true}).click();
-  await page.getByRole('button',{name:'1h',exact:true}).click();
+  await page.getByRole('button',{name:recent?'1D':'1h',exact:true}).click();
   const pane=page.locator('.chart-pane.active');
   await expect(pane.locator('.bar-count')).toHaveText(bars.length.toLocaleString('en-US')+' bars');
-  if(!long)await pane.getByLabel('Fit loaded history for SPY').click();
+  if(!long&&!recent)await pane.getByLabel('Fit loaded history for SPY').click();
   await page.getByRole('button',{name:'Object tree',exact:true}).click();
   const salt=await page.evaluate(()=>JSON.parse(localStorage.getItem('paca.vault.1')!).salt);
   const cipher=await VaultCipher.derive(PASSWORD,Uint8Array.from(Buffer.from(salt,'base64')));
@@ -30,6 +35,22 @@ async function setup(page:Page,standalone=false,long=false){
   };
   return {broker,bars,pane,saved,button:pane.getByRole('button',{name:'Auto trendlines for SPY'})};
 }
+
+for(const standalone of [false,true])test(`${standalone?'standalone':'development'} auto lines retain the past month of daily rebound highs on a log chart`,async({page},info)=>{
+  const {broker,bars,pane,saved,button}=await setup(page,standalone,false,true);
+  await page.getByLabel('Price scale',{exact:true}).selectOption('log');
+  await button.click();
+  const cutoff=Date.parse(bars.at(-23)!.t)/1000;
+  await expect.poll(async()=>(await saved()).charts[0].drawings.some(d=>d.autoTrendline==='upside-break'&&d.points[0].time>=cutoff)).toBe(true);
+  const drawings=(await saved()).charts[0].drawings;
+  const recent=drawings.find(d=>d.autoTrendline==='upside-break'&&d.points[0].time>=cutoff)!;
+  expect(recent.scale).toBe('log');expect(recent.points[1].price).toBeLessThan(recent.points[0].price);
+  expect(recent.points.every(p=>p.time<Date.parse(bars.at(-1)!.t)/1000)).toBe(true);
+  expect(drawings.length).toBeLessThanOrEqual(5);
+  await page.screenshot({path:info.outputPath('monthly-daily-resistance.png'),fullPage:true});
+  await expect(pane.locator('.drawing-edit')).toHaveCount(0);
+  expect(broker.errors).toEqual([]);expect(broker.writes).toEqual([]);
+});
 
 for(const standalone of [false,true])test(`${standalone?'standalone':'development'} auto lines find six-month resistance outside the initial three-month hourly view`,async({page},info)=>{
   const {broker,bars,pane,saved,button}=await setup(page,standalone,true);

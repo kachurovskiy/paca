@@ -3,8 +3,17 @@ import { analyzeBreakout,completedBars,scanContext,volumeRanking } from './analy
 import { DEFAULT_EXPLORER } from './types';
 import { EXPLORER_NOW,explorerBars } from '../../e2e/support/explorer-bars';
 import { longTrendline } from '../../e2e/support/long-trendline';
+import { recentTrendline } from '../../e2e/support/recent-trendline';
 
 describe('volume explorer analysis',()=>{
+  it('uses the recent daily resistance in Explorer too, without forcing a qualifying reward/risk',()=>{
+    const {snapshot,sessions}=explorerBars(),history=recentTrendline(),price=history.at(-1)!.close;
+    const bars=history.map(b=>({t:new Date(b.time*1000).toISOString(),o:b.open,h:b.high,l:b.low,c:b.close,v:b.volume}));
+    const result=analyzeBreakout(bars,{...snapshot,price,bid:price-.01,ask:price+.01},
+      {...DEFAULT_EXPLORER,timeframe:'1Day',minRewardRisk:10},sessions,EXPLORER_NOW);
+    expect(result.line?.kind).toBe('upside-break');expect(result.line!.points[0].time).toBeGreaterThanOrEqual(history.at(-22)!.time);
+    expect(result.qualifies).toBe(false);expect(result.barsAgo).toBe(0);
+  });
   it('considers a months-long hourly resistance after regular-session filtering',()=>{
     const {snapshot,sessions}=explorerBars(),history=longTrendline(undefined,true),price=history.at(-1)!.close;
     const bars=history.map(b=>({t:new Date(b.time*1000).toISOString(),o:b.open,h:b.high,l:b.low,c:b.close,v:b.volume}));
