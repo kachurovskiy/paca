@@ -24,8 +24,8 @@ async function setup(page:Page,historyCount?:number){
       }`});
   });
   await page.route('**/v2/stocks/*/bars?*',route=>{
-    const url=new URL(route.request().url()),tf=url.searchParams.get('timeframe')!,step=parseInt(tf)*(tf.endsWith('Hour')?3600:60);
-    const count=historyCount??(url.pathname.includes('/QQQ/')?600:800),end=Math.floor(broker.now/1000/300)*300;
+    const url=new URL(route.request().url()),tf=url.searchParams.get('timeframe')!,step=parseInt(tf)*(tf.endsWith('Day')?86400:tf.endsWith('Hour')?3600:60);
+    const count=historyCount??(url.pathname.includes('/QQQ/')?600:800),end=Math.floor(broker.now/1000/step)*step;
     return route.fulfill({json:{bars:Array.from({length:count},(_,i)=>{
       const t=end-(count-1-i)*step,o=100+Math.sin(t/1800)*2,c=o+Math.sin(t/300)*.5;
       return {t:new Date(t*1000).toISOString(),o,c,h:Math.max(o,c)+.25,l:Math.min(o,c)-.25,v:1000+i};
@@ -52,6 +52,43 @@ async function pan(page:Page,id:string){
   await page.mouse.move(box.x+box.width*.35,box.y+box.height*.4);await page.mouse.down();
   await page.mouse.move(box.x+box.width*.75,box.y+box.height*.4,{steps:8});await page.mouse.up();
 }
+
+for(const {label,months,step} of [{label:'1D',months:12,step:86400},{label:'1h',months:3,step:3600}])
+test(`${label} defaults to ${months} calendar months on selection and reload`,async({page})=>{
+  const broker=await setup(page,10_000);
+  await page.getByRole('button',{name:'1 chart',exact:true}).click();
+  await page.getByRole('button',{name:label,exact:true}).click();
+  const span=()=>page.evaluate(()=>{
+    const chart=(window as unknown as ChartWindow).__pacaChartTest['chart-1'];
+    const range=chart?.timeScale().getVisibleRange();
+    return range?{from:Number(range.from),to:Number(range.to)}:null;
+  });
+  const check=async()=>{
+    await expect.poll(async()=>{
+      const range=await span();if(!range)return Infinity;
+      const start=new Date(range.to*1000);start.setUTCMonth(start.getUTCMonth()-months);
+      return Math.abs(range.from-start.getTime()/1000);
+    }).toBeLessThanOrEqual(step);
+  };
+  await check();
+  if(step===3600){
+    await page.getByLabel('Ext',{exact:true}).uncheck();await check();
+    await page.getByLabel('Ext',{exact:true}).check();await check();
+  }
+  await page.waitForTimeout(500);await page.reload();await unlock(page);await broker.ready(page);
+  await expect(page.getByRole('button',{name:label,exact:true})).toHaveAttribute('aria-pressed','true');
+  await check();
+  await pan(page,'chart-1');await page.waitForTimeout(600);
+  const panned=await span();broker.tradePrice=103;await broker.advance(page,1000);
+  await expect(page.locator('.watchlist-items button[title="SPY"] > span').first()).toHaveText('103');
+  // Stock daily bars refresh from history; hourly candles also consume live trades.
+  if(step<86400)await expect.poll(()=>page.evaluate(()=>{
+    const data=(window as unknown as ChartWindow).__pacaChartTest['chart-1'].panes()[0].getSeries()[0].data();
+    return (data.at(-1) as CandlestickData).close;
+  })).toBe(103);
+  expect(await span()).toEqual(panned);
+  expect(broker.errors).toEqual([]);
+});
 
 for(const {sync,historyCount} of [{sync:true},{sync:true,historyCount:10_000},{sync:false,historyCount:10_000}])test(`dragged right margin survives live candles with ${sync?'linked charts':'sync off'}${historyCount?' at the history limit':''}`,async({page})=>{
   const broker=await setup(page,historyCount);await aligned(page,.01);

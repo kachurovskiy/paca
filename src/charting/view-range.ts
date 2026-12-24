@@ -13,6 +13,22 @@ export function candleAt(bars: readonly Candle[], time: number) {
 
 export interface ViewRange { from: number; to: number }
 
+/** Daily and hourly charts open on calendar windows, regardless of session gaps.
+ * Short/new listings show all available candles; other intervals retain 100 bars. */
+export function defaultViewRange(times: readonly number[], interval: number): ViewRange {
+  const months = interval === 86400 ? 12 : interval === 3600 ? 3 : 0;
+  let from = Math.max(0, times.length - 100);
+  if (months && times.length) {
+    const start = new Date(times[times.length - 1] * 1000), day = start.getUTCDate();
+    start.setUTCDate(1);
+    start.setUTCMonth(start.getUTCMonth() - months);
+    const lastDay = new Date(Date.UTC(start.getUTCFullYear(), start.getUTCMonth() + 1, 0)).getUTCDate();
+    start.setUTCDate(Math.min(day, lastDay));
+    from = Math.max(0, indexAtTime(start.getTime() / 1000, times, interval));
+  }
+  return {from, to:times.length + 4};
+}
+
 /** Fractional bar positions mapped to UTC, including whitespace beyond the loaded candles. */
 export function timeAtIndex(index: number, times: readonly number[], interval: number): number {
   const last = times.length - 1;

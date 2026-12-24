@@ -11,6 +11,37 @@ async function setup(page:Parameters<BrokerFixture['install']>[0]) {
   await broker.connected(page);await expect(page.locator('.chart-overlay')).toHaveCount(0);return broker;
 }
 
+for(const environment of ['paper','live'])test(`${environment} account figures share the top bar and transient warnings never resize the chart`,async({page},info)=>{
+  const broker=new BrokerFixture(true);await broker.install(page);await broker.connect(page,environment);await broker.ready(page,environment);
+  await expect(page.locator('.chart-overlay')).toHaveCount(0);
+  await broker.advance(page,1000);
+  const header=page.locator('.app-header'),summary=page.getByLabel('Account summary');
+  await expect(page.locator('.brand,.account-strip')).toHaveCount(0);
+  const top=(await header.boundingBox())!;
+  expect(top.height).toBeLessThan(60);
+  for(const label of ['Account equity',"Today's P/L",'Cash balance','Buying power','Market data'])
+    await expect(summary.locator('dt',{hasText:label})).toBeInViewport();
+  await expect(header.locator('.market-clock')).toBeInViewport();
+  await page.screenshot({path:info.outputPath('compact-header.png')});
+  const canvas=page.locator('.chart-canvas').first(),before=await canvas.boundingBox();
+  const pattern='**/v2/stocks/snapshots?*';
+  await page.route(pattern,route=>route.fulfill({status:400,json:{message:'Temporary quote failure'}}));
+  await broker.advance(page,15_000);
+  await expect(page.locator('.session-status [role=alert]')).toContainText('Temporary quote failure');
+  expect(await canvas.boundingBox()).toEqual(before);
+  await page.screenshot({path:info.outputPath('warning-overlay.png')});
+  await page.unroute(pattern);await broker.advance(page,15_000);await broker.advance(page,1000);
+  await expect(page.locator('.session-status [role=alert]')).toHaveCount(0);
+  expect(await canvas.boundingBox()).toEqual(before);
+  await page.setViewportSize({width:390,height:844});
+  expect(await page.evaluate(()=>document.documentElement.scrollWidth)).toBe(390);
+  await expect(header.locator('.mode-badge')).toBeVisible();
+  await header.locator('.market-clock').scrollIntoViewIfNeeded();
+  await expect(header.locator('.market-clock')).toBeInViewport();
+  await expect(summary.locator('.data-stat')).toBeVisible();
+  expect(broker.errors).toEqual([]);
+});
+
 test('drawing rail, object tree, focus mode and responsive workspace remain usable',async({page},info)=>{
   await page.emulateMedia({colorScheme:'dark'});
   await page.setViewportSize({width:1440,height:900});const broker=await setup(page);

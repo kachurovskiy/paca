@@ -22,7 +22,7 @@ import { matchReturn, SetupLayer } from '../charting/setup-plot';
 import type { TradeSetup } from './trade-setup';
 import { BandFill, DrawingLayer } from '../charting/primitives';
 import { INTERVALS, type ChartConfig, type Drawing, type DrawingTool, type TrendlineCondition } from '../charting/workspace';
-import { ViewRangeLink, candleAt, candleIndex, indexAtTime, timeAtIndex } from '../charting/view-range';
+import { ViewRangeLink, candleAt, candleIndex, defaultViewRange, indexAtTime, timeAtIndex } from '../charting/view-range';
 import { SeriesData } from '../charting/series-data';
 import { chartPrice, useFeature } from './hooks';
 import { positionLevels } from '../charting/position-drawing';
@@ -245,6 +245,8 @@ export function ChartPane({ session, config, active, maximized, tool, magnet, li
   },[session,config.id,config.type,precision]);
   const identity=useRef('');
   const priorObservation=useRef(false);
+  const priorTimeframe=useRef(config.timeframe);
+  const priorExtended=useRef(config.extended);
   useEffect(()=>{
     const r=runtime.current;if(!r)return;
     const prior=r.chart.timeScale().getVisibleLogicalRange();
@@ -292,7 +294,8 @@ export function ChartPane({ session, config, active, maximized, tool, magnet, li
         comparisonBars=observation||isObservation(config.compare)?matchPeriods(bars,comparison,config.timeframe):comparison.filter(b=>(isCryptoPair(config.compare)||isIndex(config.compare)||config.extended||interval>=86400||regularCandle(b))&&(!bars.length||b.time<=bars.at(-1)!.time));
         r.data.write(r.compare,comparisonBars.map(b=>({time:timestamp(b.time),value:b.close})));
       }else if(r.compare)r.data.write(r.compare,[]);
-      const previousReal=observed.current.length, previousSteps=times.current.length-previousReal;
+      const previousTimes=observed.current, previousReal=previousTimes.length, previousSteps=times.current.length-previousReal;
+      const sessionChanged=priorExtended.current!==config.extended;
       const real=comparisonBars.length?[...new Set([...barTimes,...comparisonBars.map(b=>b.time)])].sort((a,b)=>a-b):barTimes;
       // Historical steps share real timestamps. Only add whitespace beyond the observed window.
       if(!future.length)times.current=real;
@@ -320,23 +323,30 @@ export function ChartPane({ session, config, active, maximized, tool, magnet, li
       else if (overview && focusedProjection.current !== key && !link.views.follows(config.id)) {
         // Fit the two most recent comparisons once. Preserve a wider view and later user pans.
         const start = indexAtTime(overview.anchor, times.current, interval);
-        const from = Math.min(start - 6, prior?.from ?? start);
+        const from = Math.min(start - 6, defaultViewRange(real,interval).from, prior?.from ?? start);
         r.chart.timeScale().setVisibleLogicalRange({from, to:times.current.length + 4});
         focusedProjection.current = identity.current = key;
       }
       else if(bars.length&&identity.current!==key){
         // A linked intraday window can collapse a daily or monthly series to one point.
         const hasObservations = observation || isObservation(config.compare);
-        const reset = active && (hasObservations || priorObservation.current);
+        const reset = active && (hasObservations || priorObservation.current ||
+          (priorTimeframe.current !== config.timeframe && (interval === 86400 || interval === 3600)));
         priorObservation.current = hasObservations;
         if(reset)link.views.lead(config.id);
-        if(reset||!link.views.align(config.id))r.chart.timeScale().setVisibleLogicalRange(projectionView.range(real.length,future.length,interval));
+        if(reset||!link.views.align(config.id))r.chart.timeScale().setVisibleLogicalRange(projectionView.range(real.length,future.length,interval,defaultViewRange(real,interval)));
         identity.current=key;
       }
-      else if(projectionStart===undefined && previousSteps!==future.length && real.length && (future.length || rightOffset>=0)){
+      else if(projectionStart===undefined && (previousSteps!==future.length || sessionChanged) && real.length && (future.length || rightOffset>=0)){
         const previous=prior && rightOffset>=0 && prior.from<previousReal-1
           ? projectionView.observed(prior,previousReal,previousSteps) : undefined;
-        r.chart.timeScale().setVisibleLogicalRange(projectionView.range(real.length,future.length,interval,previous,previousReal));
+        // Removing extended-hours candles changes the number of bars in the same calendar window.
+        const restored=previous && sessionChanged ? {
+          from:indexAtTime(timeAtIndex(previous.from,previousTimes,interval),real,interval),
+          to:indexAtTime(timeAtIndex(previous.to,previousTimes,interval),real,interval),
+        } : previous;
+        r.chart.timeScale().setVisibleLogicalRange(projectionView.range(real.length,future.length,interval,
+          restored??defaultViewRange(real,interval),restored&&!sessionChanged?previousReal:real.length));
       }
       else if(link.views.follows(config.id)&&link.views.align(config.id)){/* Keep the shared time window as this pane refreshes. */}
       else if(rightOffset>=0){
@@ -349,6 +359,7 @@ export function ChartPane({ session, config, active, maximized, tool, magnet, li
         const from=prior.from<0 ? to-(prior.to-prior.from) : indexAtTime(priorTime.from,times.current,interval);
         r.chart.timeScale().setVisibleLogicalRange({from,to});
       }
+      if(bars.length){priorTimeframe.current=config.timeframe;priorExtended.current=config.extended;}
     });
     // Data can advance the time window while range notifications are muted (including rolling history).
     link.views.changed(config.id);
@@ -382,7 +393,7 @@ export function ChartPane({ session, config, active, maximized, tool, magnet, li
   const latest = () => {
     const scale=runtime.current?.chart.timeScale();
     const extra=times.current.length-observed.current.length;
-    if (extra) scale?.setVisibleLogicalRange(projectionView.range(observed.current.length,extra,seconds));
+    if (extra) scale?.setVisibleLogicalRange(projectionView.range(observed.current.length,extra,seconds,defaultViewRange(observed.current,seconds)));
     else scale?.scrollToRealTime();
   };
   const navigation = setup?.navigate;

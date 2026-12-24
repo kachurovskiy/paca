@@ -1,5 +1,29 @@
 import { describe, expect, it, vi } from 'vitest';
-import { ViewRangeLink, candleAt, candleIndex, indexAtTime, timeAtIndex, type ViewRange } from './view-range';
+import { ViewRangeLink, candleAt, candleIndex, defaultViewRange, indexAtTime, timeAtIndex, type ViewRange } from './view-range';
+
+describe('default chart windows',()=>{
+  const time=(date:string)=>Date.parse(date)/1000;
+  it.each([
+    {interval:86400,end:'2026-09-17T14:00:00Z',start:'2025-09-17T14:00:00Z'},
+    {interval:3600,end:'2026-09-17T14:00:00Z',start:'2026-06-17T14:00:00Z'},
+    {interval:86400,end:'2024-02-29T14:00:00Z',start:'2023-02-28T14:00:00Z'},
+    {interval:3600,end:'2026-05-31T14:00:00Z',start:'2026-02-28T14:00:00Z'},
+  ])('uses calendar dates with gaps and month ends: $end / $interval',({interval,end,start})=>{
+    const last=time(end),first=time(start);
+    // Missing sessions and uneven bar spacing must not change the calendar window.
+    const times=[first-86400*20,first-86400,first+86400,last-interval,last];
+    const range=defaultViewRange(times,interval);
+    expect(timeAtIndex(range.from,times,interval)).toBe(first);
+    expect(range.to).toBe(times.length+4);
+  });
+  it('fits short listings and keeps the existing 100-bar default for other timeframes',()=>{
+    for(const interval of [3600,86400]){
+      expect(defaultViewRange([1000,1000+interval],interval)).toEqual({from:0,to:6});
+      expect(defaultViewRange([],interval)).toEqual({from:0,to:4});
+    }
+    expect(defaultViewRange(Array.from({length:400},(_,i)=>i*300),300)).toEqual({from:300,to:404});
+  });
+});
 
 describe('linked time windows',()=>{
   it('clamps drawing anchors but only shows the crosshair on exact candle times',()=>{

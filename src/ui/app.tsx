@@ -42,7 +42,7 @@ function LiveTradingToggle({ session }: { session: Session }) {
 function AccountSummary({ session }: { session: Session }) {
   const portfolio = useFeature(session.portfolio), market = useFeature(session.market);
   const clock = marketStatus(portfolio.clock, Date.now());
-  return <div class="account-strip"><dl class="stats-grid" aria-label="Account summary">
+  return <div class="account-summary"><dl class="stats-grid" aria-label="Account summary">
     <div><dt>Account equity</dt><dd>{money(portfolio.account?.equity)}</dd></div>
     <div><dt>Today's P/L</dt><dd><Pnl value={portfolio.account ? portfolio.account.equity - portfolio.account.lastEquity : null} /></dd></div>
     <div><dt>Cash balance</dt><dd>{money(portfolio.account?.cash)}</dd></div>
@@ -131,15 +131,17 @@ export function App({ vault }: { vault: Vault }) {
   };
   const changeWatchlist = (values: string[]) => { setSymbols(values); void saveWatchlist(vault, values).catch(() => setStorageNotice('Watchlist preferences could not be saved.')); };
   if (locking) return <main class="unlock-page">{lockError ? <section><p role="alert">{lockError}</p><button onClick={() => void lock()}>Retry lock</button></section> : <p role="status">Locking workspace…</p>}</main>;
-  return <div class={`app ${session&&page==='terminal'?'terminal-app':''}`}><header class="app-header"><a class="brand" href="#terminal">paca<span>WORKSPACE</span></a><nav aria-label="Main navigation">{pages.map(value => <a key={value} href={`#${value}`} aria-current={page === value ? 'page' : undefined}>{value}</a>)}</nav>
+  return <div class={`app ${session&&page==='terminal'?'terminal-app':''}`}><header class="app-header"><nav aria-label="Main navigation">{pages.map(value => <a key={value} href={`#${value}`} aria-current={page === value ? 'page' : undefined}>{value}</a>)}</nav>
+    {session && <AccountSummary session={session} />}
     <div class="header-actions"><span class={`mode-badge ${session?.environment ?? ''}`}>{session ? session.environment === 'paper' ? 'Paper' : 'Live' : connecting ? 'Connecting' : 'Disconnected'}</span>
       {session?.environment === 'live' && <LiveTradingToggle session={session} />}
       {session ? <button onClick={() => void disconnect()}>Disconnect</button> : <button class="primary" disabled={connecting} onClick={() => { setDialog(true); setError(''); }}>{connecting ? 'Connecting…' : 'Connect Alpaca'}</button>}
       <button title="Disconnect and lock this workspace in all tabs" onClick={() => void lock()}>Lock app</button></div>
-    {session && <AccountSummary session={session} />}</header>
-    {storageNotice && <p class="notice" role="alert">{storageNotice}</p>}
-    {vault.rememberError && <p class="notice" role="alert">{vault.rememberError}</p>}
-    {session && <Status session={session} />}
+    <div class="app-notices">
+      {storageNotice && <p class="notice" role="alert">{storageNotice}</p>}
+      {vault.rememberError && <p class="notice" role="alert">{vault.rememberError}</p>}
+      {session && <Status session={session} />}
+    </div></header>
     <main aria-label="Trading terminal">{!session ? connecting && !dialog ? <section class="panel welcome" aria-busy="true"><span class="eyebrow">ALPACA CONNECTION</span><h1>Connecting to your account</h1><p role="status">Reconnecting to your saved {initialCredentials?.environment} account…</p><button onClick={cancelConnection}>Cancel connection</button></section>
       : <section class="panel welcome"><span class="eyebrow">YOUR MARKETS. ONE WORKSPACE.</span><h1>Your trading workspace</h1><p>Six charts. One trading workspace. Connect Alpaca for live market data and fast long and short execution.</p><div class="welcome-features"><span>Live market data</span><span>Portfolio insights</span><span>100 indicators</span></div><button class="primary" disabled={connecting} onClick={() => setDialog(true)}>Connect account</button><p>Account values and market evidence remain unavailable until connected.</p><small>Watchlist: {symbols.join(', ') || 'Empty'}</small></section>
       : page === 'terminal' ? <TerminalView session={session} vault={vault} symbols={symbols} changeWatchlist={changeWatchlist} />
