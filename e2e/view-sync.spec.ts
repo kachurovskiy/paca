@@ -90,6 +90,43 @@ test(`${label} defaults to ${months} calendar months on selection and reload`,as
   expect(broker.errors).toEqual([]);
 });
 
+for(const sync of [true,false])test(`switching from hourly to minute intervals refits both axes with view sync ${sync?'on':'off'}`,async({page})=>{
+  const broker=await setup(page);
+  if(!sync){
+    await page.locator('.sync-menu summary').click();await page.getByLabel('View range',{exact:true}).uncheck();await page.locator('.sync-menu summary').click();
+  }
+  const chart=page.locator('[data-chart-id="chart-2"]');
+  await chart.locator('.chart-symbol').click();
+  await page.getByLabel('Price scale',{exact:true}).selectOption('log');
+  await page.getByRole('button',{name:'1h',exact:true}).click();
+  const view=()=>page.evaluate(()=>{
+    const chart=(window as unknown as ChartWindow).__pacaChartTest['chart-2'];
+    const data=chart.panes()[0].getSeries()[0].data(),range=chart.timeScale().getVisibleLogicalRange();
+    return {step:Number(data[1]?.time)-Number(data[0]?.time),bars:range?range.to-range.from:0,
+      offset:chart.timeScale().scrollPosition(),auto:chart.priceScale('right').options().autoScale};
+  });
+  await expect.poll(view).toMatchObject({step:3600});
+  await expect.poll(async()=>(await view()).bars).toBeGreaterThan(500);
+  if(sync)await aligned(page,.01);
+  const other=(await ranges(page))['chart-1'];
+  // Returning to 5m also exercises cached candles followed by a fresh response.
+  for(const [label,step] of [['15m',900],['5m',300],['1m',60]] as const){
+    // Both a manually panned price scale and a wide time window should reset.
+    const box=(await chart.locator('.chart-canvas').boundingBox())!;
+    const x=box.x+box.width*.4,y=box.y+box.height*.5;
+    await page.mouse.move(x,y);await page.mouse.down();
+    await page.mouse.move(x+30,y-50,{steps:10});await page.mouse.up();
+    await expect.poll(view).toMatchObject({auto:false});
+    await page.getByRole('button',{name:label,exact:true}).click();
+    await expect.poll(view).toMatchObject({step,auto:true});
+    // About 100 recent candles, with a small right margin, on every minute interval.
+    await expect.poll(async()=>(await view()).bars).toBeCloseTo(104,1);
+    await expect.poll(async()=>(await view()).offset).toBeCloseTo(5,1);
+    if(sync)await aligned(page,.01);else expect((await ranges(page))['chart-1']).toEqual(other);
+  }
+  expect(broker.errors).toEqual([]);
+});
+
 for(const {sync,historyCount} of [{sync:true},{sync:true,historyCount:10_000},{sync:false,historyCount:10_000}])test(`dragged right margin survives live candles with ${sync?'linked charts':'sync off'}${historyCount?' at the history limit':''}`,async({page})=>{
   const broker=await setup(page,historyCount);await aligned(page,.01);
   if(!sync){

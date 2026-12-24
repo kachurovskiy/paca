@@ -234,7 +234,7 @@ export function ChartPane({ session, config, active, maximized, tool, magnet, li
     runtime.current?.chart.applyOptions({crosshair:{mode:tool==='Arrow cursor'||tool==='Dot'?CrosshairMode.Hidden:CrosshairMode.Normal}});
   },[tool,config.type]);
   useEffect(()=>{
-    // A manually positioned price range belongs to its instrument and scale.
+    // A manually positioned price range belongs to its instrument, timeframe and scale.
     runtime.current?.chart.priceScale('right').applyOptions({mode:priceModes[config.scale],autoScale:true});
   },[config.symbol,config.timeframe,config.scale,config.type]);
   useEffect(()=>{
@@ -298,9 +298,10 @@ export function ChartPane({ session, config, active, maximized, tool, magnet, li
       const previousTimes=observed.current, previousReal=previousTimes.length, previousSteps=times.current.length-previousReal;
       const sessionChanged=priorExtended.current!==config.extended;
       const real=comparisonBars.length?[...new Set([...barTimes,...comparisonBars.map(b=>b.time)])].sort((a,b)=>a-b):barTimes;
+      const timeChanged=real.length!==previousReal||real.some((time,i)=>time!==previousTimes[i]);
       // Historical steps share real timestamps. Only add whitespace beyond the observed window.
       if(!future.length)times.current=real;
-      else if(r.slots!==future || real.length!==previousReal || real.some((t,i)=>t!==observed.current[i])){
+      else if(r.slots!==future || timeChanged){
         times.current=real.concat(future);
       }
       observed.current=real;
@@ -329,10 +330,11 @@ export function ChartPane({ session, config, active, maximized, tool, magnet, li
         focusedProjection.current = identity.current = key;
       }
       else if(bars.length&&identity.current!==key){
-        // A linked intraday window can collapse a daily or monthly series to one point.
+        // A timeframe change starts at its default zoom instead of inheriting the
+        // previous interval's linked window. Only the active pane sets that window.
         const hasObservations = observation || isObservation(config.compare);
         const reset = active && (hasObservations || priorObservation.current ||
-          (priorTimeframe.current !== config.timeframe && (interval === 86400 || interval === 3600)));
+          priorTimeframe.current !== config.timeframe);
         priorObservation.current = hasObservations;
         if(reset)link.views.lead(config.id);
         if(reset||!link.views.align(config.id))r.chart.timeScale().setVisibleLogicalRange(projectionView.range(real.length,future.length,interval,defaultViewRange(real,interval)));
@@ -353,7 +355,8 @@ export function ChartPane({ session, config, active, maximized, tool, magnet, li
       else if(rightOffset>=0){
         // Preserve custom live-edge spacing. Avoid interrupting gestures or an explicit Latest animation when it is unchanged.
         if(r.chart.timeScale().scrollPosition()!==rightOffset)r.chart.timeScale().scrollToPosition(rightOffset,false);
-      }else if(prior && priorTime && times.current.length){
+      }else if(timeChanged && prior && priorTime && times.current.length){
+        // Unchanged timestamps need no restoration; it could overwrite a pending zoom reset.
         const to=indexAtTime(priorTime.to,times.current,interval);
         // Left of the oldest candle, extrapolated times ignore session gaps.
         // Anchor the known right edge and keep the zoom when that gap fills in.
