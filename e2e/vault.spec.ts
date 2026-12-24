@@ -1,5 +1,6 @@
 import { test, expect } from '@playwright/test';
 import { BrokerFixture, PASSWORD, rawStored, saveRaw, stored, unlock } from './support/broker';
+import { hasEncryptedStorageShape } from './support/vault-storage';
 
 for (const standalone of [false, true]) {
   test(`${standalone ? 'standalone' : 'development'} remembers the password unlock across reloads and tabs, with immediate manual revocation`, async ({ page, context }) => {
@@ -20,8 +21,15 @@ for (const standalone of [false, true]) {
     await page.getByRole('button', { name: /Buy \/ Long/ }).click();
     await expect(page.locator('.trade-feedback')).toContainText('SPY: Buy 1');
     const records = await stored(page, 'manualCommands'); expect(records).toHaveLength(1);
-    const disk = JSON.stringify(await rawStored(page, 'manualCommands')) + await page.evaluate(() => JSON.stringify({ ...localStorage, ...sessionStorage }));
-    for (const secret of [PASSWORD, 'synthetic-key', 'synthetic-secret', broker.accountId, 'STEADY', 'SPY']) expect(disk).not.toContain(secret);
+    const raw = await rawStored(page, 'manualCommands');
+    const storage = await page.evaluate(() => ({ local: { ...localStorage }, session: { ...sessionStorage } }));
+    expect(hasEncryptedStorageShape(raw, storage.local, storage.session), 'Only encrypted records and expected metadata may be persisted').toBe(true);
+    const disk = JSON.stringify({ raw, ...storage });
+    // These markers contain spaces/hyphens, so they cannot occur in Base64.
+    // Short tickers such as SPY can occur by chance; the format check covers them.
+    for (const secret of [PASSWORD, 'synthetic-key', 'synthetic-secret', broker.accountId]) {
+      expect(disk.includes(secret), 'A synthetic private value was stored in plaintext').toBe(false);
+    }
     await page.reload();
     await broker.ready(page);
     await expect(page.getByLabel('Password', { exact: true })).toHaveCount(0);
