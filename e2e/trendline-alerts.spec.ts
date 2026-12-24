@@ -35,8 +35,11 @@ async function setup(page:Page,standalone=false,log=false) {
   });
   await page.getByLabel('Fit loaded history for SPY').click();
   await expect.poll(()=>handles.evaluate(p=>p.length)).toBe(2);
-  const start=(await handles.jsonValue())[0],canvas=page.locator('.chart-canvas'),box=(await canvas.boundingBox())!;
   const open=async(editor=false)=>{
+    // Fit and candle updates paint asynchronously; use the last painted position when clicking.
+    const start=await handles.evaluate(points=>new Promise<{x:number;y:number}>(resolve=>
+      requestAnimationFrame(()=>requestAnimationFrame(()=>resolve(points[0])))));
+    const box=(await page.locator('.chart-canvas').boundingBox())!;
     await page.mouse.click(box.x+start.x,box.y+start.y,{button:editor?'left':'right'});
     await page.getByRole(editor?'button':'menuitem',{name:'Add trendline alert',exact:true}).click();
     return page.getByRole('dialog',{name:'Create trendline alert'});
