@@ -10,6 +10,7 @@ const dateOf = (bar: Candle) => new Date(bar.time * 1000).toISOString().slice(0,
 /** Renders the reviewed snapshot only: no reads, streams, provider calls or order capabilities. */
 export function ResearchChart({symbol, bars, levels, asOf}: {symbol: string; bars: readonly Candle[]; levels: readonly ResearchLevel[]; asOf: string}) {
   const host = useRef<HTMLDivElement>(null), controls = useRef<{focus: (index: number) => void; fit: () => void}>();
+  const references = useRef<HTMLDetailsElement>(null);
   const [selected, setSelected] = useState<number>(), [hover, setHover] = useState<Candle>();
   useLayoutEffect(() => {
     if (!host.current || !bars.length) return;
@@ -50,6 +51,7 @@ export function ResearchChart({symbol, bars, levels, asOf}: {symbol: string; bar
       if (level.price !== null) highlighted = series.createPriceLine({price: level.price, color: level.color, lineWidth: 2,
         lineStyle: LineStyle.Solid, axisLabelVisible: true, title: `${index + 1} ${level.label}`});
       fit(); setSelected(index); setHover(bar);
+      if (references.current) references.current.open = true;
       if (bar) chart.setCrosshairPosition(level.price ?? bar.close, bar.time as UTCTimestamp, series);
     };
     chart.subscribeClick(e => {const id = Number(e.hoveredObjectId); if (e.hoveredObjectId !== undefined && Number.isInteger(id)) focus(id);});
@@ -63,12 +65,13 @@ export function ResearchChart({symbol, bars, levels, asOf}: {symbol: string; bar
       <button type="button" onClick={() => controls.current?.fit()}>Fit chart</button></header>
     <div class="research-chart-canvas" ref={host} role="img" aria-label={`${symbol} daily candles with analysis levels and date markers`}/>
     <p class="research-chart-candle" aria-label="Selected daily candle">{candle && <>{dateOf(candle)} · O {chartPrice(symbol, candle.open)} · H {chartPrice(symbol, candle.high)} · L {chartPrice(symbol, candle.low)} · C {chartPrice(symbol, candle.close)} · Vol {number(candle.volume)}</>}</p>
-    <p class="research-chart-selection" role="status">{active ? `${selected! + 1}. ${active.label}${active.price !== null ? ` · ${chartPrice(symbol, active.price)}` : ''}${active.date ? ` · ${active.date}` : ''}` : 'Select a reference below to highlight its price or candle. Numbers match the chart.'}</p>
+    <p class="research-chart-selection" role="status">{active && `${selected! + 1}. ${active.label}${active.price !== null ? ` · ${chartPrice(symbol, active.price)}` : ''}${active.date ? ` · ${active.date}` : ''}`}</p>
+    <details class="research-chart-evidence" ref={references}><summary>Levels and dates · {levels.length}</summary>
     <ol class="research-chart-references" aria-label="Analysis chart references">{levels.map((level, index) => <li key={index}>
       <button type="button" aria-pressed={selected === index} onClick={() => controls.current?.focus(index)}>
         <span class="research-reference-number" style={{color: level.color}}>{index + 1}</span><span><strong>{level.label}</strong>
           <span>{level.price !== null && chartPrice(symbol, level.price)}{level.date && `${level.price !== null ? ' · ' : ''}${level.date}`}</span>
           <small>{level.source}{level.detail && ` · ${level.detail}`}</small></span>
-      </button></li>)}</ol>
+      </button></li>)}</ol></details>
   </section>;
 }

@@ -50,6 +50,7 @@ for (const standalone of [false, true]) for (const short of [false, true]) test(
   await expect(chart.locator('.tv-lightweight-charts')).toBeVisible();
   await expect(chart).toContainText(`${candleCount} completed daily candles`);
   await expect(chart).toContainText('Average entry'); await expect(chart).toContainText('Broker snapshot'); await expect(chart).toContainText('held');
+  await chart.locator('summary').filter({hasText: 'Levels and dates'}).click();
   await chart.getByRole('button', {name: /Cited swing high/}).click();
   await expect(chart.getByRole('status')).toContainText(evidenceDate);
   await expect(chart.getByLabel('Selected daily candle')).toContainText(evidenceDate);
@@ -95,6 +96,7 @@ for (const standalone of [false, true]) for (const short of [false, true]) test(
   await page.reload(); await unlock(page); await broker.ready(page); await openPortfolio(page); await open.click();
   await expect(dialog).toContainText('Synthetic existing-position analysis.'); expect(requests).toHaveLength(1);
   await expect(chart.locator('.tv-lightweight-charts')).toBeVisible();
+  await chart.locator('summary').filter({hasText: 'Levels and dates'}).click();
   await chart.getByRole('button', {name: /Cited swing high/}).click(); await expect(chart.getByRole('status')).toContainText(evidenceDate);
   if (standalone && !short) {
     await page.setViewportSize({width: 390, height: 844});

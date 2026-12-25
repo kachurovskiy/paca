@@ -3,12 +3,12 @@ import { BrokerFixture } from './support/broker';
 import { EXPLORER_NOW, explorerBars } from './support/explorer-bars';
 import { openPortfolio } from './support/portfolio';
 
-async function setup(page: Page, short = false, standalone = false, live = false, qty = 10) {
+async function setup(page: Page, short = false, standalone = false, live = false, qty = 10, dense = false) {
   const broker = new BrokerFixture(); broker.now = EXPLORER_NOW;
   broker.positions = [{symbol: 'SPY', qty: String(short ? -qty : qty), side: short ? 'short' : 'long', avg_entry_price: '100', current_price: '101.2', market_value: '1012', unrealized_pl: '12', unrealized_plpc: '.012'}];
   await broker.install(page, standalone);
   const daily = explorerBars('1Day');
-  const bars = daily.bars.map(b => ({...b, o: 101, h: 102.2, l: 100.2, c: 101.2}));
+  const bars = daily.bars.map((b, i) => ({...b, o: 101, h: dense && i % 9 === 0 ? 112 : 102.2, l: dense && i % 7 === 0 ? 94 : 100.2, c: 101.2}));
   await page.route('**/v2/calendar?*', route => {
     const q = new URL(route.request().url()).searchParams;
     return route.fulfill({json: daily.sessions.filter(s => s.date >= (q.get('start') ?? '') && s.date <= (q.get('end') ?? '9999'))
@@ -20,9 +20,12 @@ async function setup(page: Page, short = false, standalone = false, live = false
     ? route.fulfill({json: {bars, next_page_token: null}}) : route.fallback());
   const requests: string[] = [];
   await page.route('https://openrouter.ai/api/v1/chat/completions', route => {
-    const schema = route.request().postDataJSON().response_format.json_schema.name; requests.push(schema);
+    const body = route.request().postDataJSON(), schema = body.response_format.json_schema.name; requests.push(schema);
+    const candles = JSON.parse(body.messages[1].content[0].text).candles;
     const opinion = schema === 'existing_position_opinion'
-      ? {assessment: 'caution', summary: 'Synthetic actionable analysis.', trend: 'Range.', protection: 'Review protection.', invalidation: 'Beyond the range.', strengths: [], concerns: [], alerts: [], chartReferences: [],
+      ? {assessment: 'caution', summary: 'Synthetic actionable analysis.' + (dense ? ' SPY remains near the bottom of its recent daily range after several rejected rebounds, with support below the reference close and overhead resistance near the proposed target; review protection and reassess the setup if the next rebound fails.' : ''),
+        trend: 'Range.', protection: 'Review protection.', invalidation: 'Beyond the range.', strengths: [], concerns: [], alerts: [],
+        chartReferences: dense ? Array.from({length: 8}, (_, i) => ({label: `Prior range rejection ${i + 1}`, price: candles[i * 10][2], date: candles[i * 10][0]})) : [],
         plan: {stop: short ? 105 : 95, target: short ? 90 : 110, horizonSessions: 20, reviewAfterSessions: 5},
         actions: [{type: 'set_stop', price: short ? 105 : 95, fraction: null, reason: 'Beyond the range edge.'},
           {type: 'take_profit', price: short ? 90 : 110, fraction: .5, reason: 'At the next range boundary.'},
@@ -165,4 +168,33 @@ test('a failed refresh retains the saved analysis while changed holdings keep it
   await expect(analysis.getByRole('region', {name: 'SPY reviewed daily chart'}).locator('.tv-lightweight-charts')).toBeVisible();
   expect(requests.filter(s => s === 'existing_position_opinion')).toHaveLength(1);
   expect(broker.writes).toEqual([]);
+});
+
+for (const standalone of [false, true]) test(`${standalone ? 'standalone' : 'development'} position analysis fits desktop screens with long evidence and stays usable on mobile`, async ({page}, info) => {
+  const {broker, analysis, requests} = await setup(page, false, standalone, false, 10, true);
+  broker.positions[0].qty = '9';
+  await page.getByRole('button', {name: 'Reconcile', exact: true}).click();
+  await expect(analysis).toContainText('changed since this saved review');
+  const chart = analysis.getByRole('region', {name: 'SPY reviewed daily chart'});
+  await expect(chart.getByLabel('Analysis chart references')).toBeHidden();
+  for (const [width, height] of [[3840, 2160], [2560, 1440], [1920, 1080], [1440, 900]]) {
+    await page.setViewportSize({width, height});
+    await analysis.evaluate(el => el.scrollIntoView({block: 'start'}));
+    await expect.poll(() => analysis.evaluate(el => {
+      const box = el.getBoundingClientRect();
+      return box.top >= 0 && box.bottom <= window.innerHeight && el.scrollWidth <= el.clientWidth;
+    })).toBe(true);
+    await expect(analysis.getByRole('button', {name: 'Review take profit', exact: true})).toBeInViewport();
+    await expect(chart.locator('.tv-lightweight-charts')).toBeInViewport();
+    await page.screenshot({path: info.outputPath(`position-overview-${width}.png`)});
+  }
+  await page.setViewportSize({width: 390, height: 844});
+  expect(await page.evaluate(() => document.documentElement.scrollWidth)).toBeLessThanOrEqual(390);
+  await chart.locator('summary').filter({hasText: 'Levels and dates'}).click();
+  await chart.getByRole('button', {name: /Prior range rejection 8/}).click();
+  await expect(chart.getByRole('status')).toContainText('Prior range rejection 8');
+  await expect(chart.getByLabel('Analysis chart references')).toBeVisible();
+  expect(await analysis.evaluate(el => el.scrollWidth <= el.clientWidth)).toBe(true);
+  expect(requests.filter(s => s === 'existing_position_opinion')).toHaveLength(1);
+  expect(broker.writes).toEqual([]); expect(broker.errors).toEqual([]);
 });

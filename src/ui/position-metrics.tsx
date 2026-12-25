@@ -21,14 +21,16 @@ export function PositionMetrics({finding}: {finding: PositionFinding}) {
       <div><dt>AI planning horizon</dt><dd>{plan?.horizonSessions ? `${plan.horizonSessions} sessions` : 'Not specified'}</dd></div>
       <div><dt>Reassess after</dt><dd>{plan?.reviewAfterSessions ? `${plan.reviewAfterSessions} sessions` : 'Not specified'}</dd></div>
     </dl>
-    <p class="muted">Distances and dollar amounts use the {finding.asOf} close and all {number(position.quantity)} shares, before fees and slippage. Horizons are trading sessions from that close, not arrival predictions.</p>
+    <p class="position-metrics-basis">From the daily close · All {number(position.quantity)} shares · Before costs</p>
     {!!rows.length && <>
       <h3>Historical level-touch rates</h3>
-      <p class="muted">A historical risk estimate, not the probability of your next trade.</p>
+      <p class="position-risk-caption">Historical frequencies, not forecasts.</p>
       <div class="position-risk-table"><table><thead><tr><th>Within</th><th>Stop touched</th><th>Target touched</th></tr></thead>
         <tbody>{rows.map(row => <tr key={row.sessions}><td>{row.sessions} sessions</td><td>{frequency(row.stopTouches, row.samples)}</td><td>{frequency(row.targetTouches, row.samples)}</td></tr>)}</tbody></table></div>
-      {longWindow && longWindow.samples >= 30 && longWindow.medianTargetSessions !== null && <p class="muted">Among windows that touched the target within {longWindow.sessions} sessions: median first touch {number(longWindow.medianTargetSessions)} sessions ({longWindow.targetTouches} windows). The stop may have been touched first.</p>}
-      <details><summary>How these numbers are calculated</summary><p>Each past close starts a window. Subsequent daily highs and lows are tested against the same percentage distances as the proposed levels above. Uses {bars!.length} completed daily candles from {new Date(bars![0].time * 1000).toISOString().slice(0, 10)} through {finding.asOf}. Counts are touches / eligible windows.</p>
+      {longWindow && longWindow.samples >= 30 && longWindow.medianTargetSessions !== null && <p class="position-touch-median">Historical target-touch median: <strong>{number(longWindow.medianTargetSessions)} sessions</strong> · {longWindow.targetTouches} windows within {longWindow.sessions} sessions.</p>}
+      <details class="position-risk-method"><summary>How these numbers are calculated</summary>
+        <p>Distances and dollar amounts use the {finding.asOf} close and all {number(position.quantity)} shares, before fees and slippage. Horizons are trading sessions from that close, not arrival predictions.</p>
+        <p>Each past close starts a window. Subsequent daily highs and lows are tested against the same percentage distances as the proposed levels above. Uses {bars!.length} completed daily candles from {new Date(bars![0].time * 1000).toISOString().slice(0, 10)} through {finding.asOf}. Counts are touches / eligible windows. The target-touch median includes only windows that touched the target within 20 sessions; the stop may have been touched first.</p>
         <p>Windows overlap and are not independent. Both levels can be touched, even on the same day; these are not win rates. No regime, earnings or news adjustment. A touch does not guarantee a fill or a stop execution price. Gaps can increase loss. These estimates are not recalculated against a live quote.</p>
         <a href="https://www.investor.gov/introduction-investing/general-resources/news-alerts/alerts-bulletins/investor-bulletins-14" target="_blank" rel="noreferrer">How stop and limit orders execute</a></details>
     </>}
