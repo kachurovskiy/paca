@@ -20,7 +20,7 @@ export function AiScanPanel({scanner, openChart}: {scanner: AiScanner; openChart
       <span>{!settings.configured ? 'Add a key and model in Settings.' : !settings.scanEnabled ? 'Daily scanning is disabled in Settings.' : `Top ${settings.count} · ${settings.model}`}</span>
       <label class="checkbox"><input type="checkbox" checked={onlySetups} onChange={e => setOnlySetups(e.currentTarget.checked)}/>Potential setups only</label>
     </div>
-    <p class="muted">Scans use OpenRouter credits. Unchanged candles and the same model reuse saved results. One request at a time; no automatic scans or retries. Stopping cannot undo provider charges already incurred. AI findings need your review and never place orders.</p>
+    <p class="muted">Scans use OpenRouter credits. Unchanged candles and the same model reuse saved results. One request at a time; no automatic scans or retries. Stopping cannot undo provider charges already incurred. AI findings need your review and never place orders. Verify quoted levels and dates against the chart.</p>
     {state.error && <p class="notice" role="alert">{state.error}</p>}
     <p role="status">{state.loading ? 'Loading saved AI results…' : `${state.phase === 'running' ? 'Scanning' : state.phase === 'done' ? 'Scan complete' : state.phase === 'stopped' ? 'Stopped / saved results' : state.phase === 'error' ? 'Scan paused' : 'Ready'} · ${done} reviewed · ${setupCount}`}
       {state.volumeDate && ` · Volume ranking: ${state.volumeDate}`}</p>
@@ -31,7 +31,8 @@ export function AiScanPanel({scanner, openChart}: {scanner: AiScanner; openChart
         {row.error && <p class="notice">{row.error}</p>}
         {finding && idea && <>
           <small>Daily candles through {finding.asOf} · {row.reused ? 'Saved result' : 'New result'}<br/>{finding.model} · {new Date(finding.createdAt).toLocaleString()}{finding.cost !== null ? ` · Reported cost ${usd(finding.cost)}` : ''}</small>
-          <h3>{idea.pattern}</h3><p>{idea.summary}</p>
+          <h3>{idea.pattern.length <= 100 ? idea.pattern : 'Chart pattern'}</h3>
+          {idea.pattern.length > 100 && <p>{idea.pattern}</p>}<p>{idea.summary}</p>
           {ratio !== null && <p class="ai-levels">Entry {usd(idea.entry!)} · Stop {usd(idea.stop!)} · Target {usd(idea.target!)}<br/><strong>{ratio.toFixed(2)}:1 reward/risk</strong></p>}
           <p><b>Trigger:</b> {idea.trigger}</p><p><b>Invalidation:</b> {idea.invalidation}</p>
         </>}

@@ -16,7 +16,7 @@ export function OpinionDetails({finding}: {finding: OpinionFinding}) {
     {!!o.strengths.length && <><strong>Strengths</strong><ul>{o.strengths.map(s => <li key={s}>{s}</li>)}</ul></>}
     {!!o.concerns.length && <><strong>Concerns</strong><ul>{o.concerns.map(s => <li key={s}>{s}</li>)}</ul></>}
     <p class="muted">Daily candles through {finding.asOf} · {finding.model} · Reviewed {new Date(finding.createdAt).toLocaleString()}
-      {finding.cost !== null && ` · $${finding.cost.toFixed(4)}`}. Chart opinion only; no live quote or execution check.</p>
+      {finding.cost !== null && ` · $${finding.cost.toFixed(4)}`}. Chart opinion only; no live quote or execution check. Verify quoted levels and dates against the chart.</p>
   </details>;
 }
 export function OrderOpinionsStatus({service}: {service: TradeOpinions}) {

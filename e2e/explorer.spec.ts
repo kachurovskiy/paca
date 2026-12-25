@@ -13,6 +13,7 @@ for(const standalone of [false,true])test(`${standalone?'standalone':'developmen
   // Full charts and batch scans must describe the same daily series. Changed prices intentionally invalidate AI findings.
   await page.route('**/v2/stocks/V000/bars?*',route=>route.fulfill({json:{bars:explorerBars('1Day',true).bars,next_page_token:null}}));
   const requests:{symbol:string;model:string;image:string}[]=[];
+  const legacyPattern='Price is consolidating below resistance after a rebound from support. A confirmed breakout needs stronger volume and a close above the range.';
   let catalogs=0,active=0,peak=0;
   await page.route('https://openrouter.ai/api/v1/**',async route=>{
     if(route.request().url().includes('/models')){
@@ -26,7 +27,7 @@ for(const standalone of [false,true])test(`${standalone?'standalone':'developmen
     expect(data.timeframe).toBe('1Day');expect(data.candles.length).toBeGreaterThanOrEqual(60);
     expect(data.candles.at(-1)[0]).toBe('2026-09-17');expect(image).toMatch(/^data:image\/png;base64,/);
     requests.push({symbol:data.symbol,model:body.model,image});active++;peak=Math.max(peak,active);
-    await route.fulfill({json:{choices:[{finish_reason:'stop',message:{content:JSON.stringify({direction:data.symbol==='V000'?'long':'none',pattern:data.symbol==='V000'?'Range breakout':'No clear setup',summary:'Synthetic chart research.',trigger:'Close above resistance with volume.',invalidation:'A close below support.',entry:data.symbol==='V000'?100:null,stop:data.symbol==='V000'?95:null,target:data.symbol==='V000'?110:null})}}],usage:{cost:.002}}});
+    await route.fulfill({json:{choices:[{finish_reason:'stop',message:{content:JSON.stringify({direction:data.symbol==='V000'?'long':'none',pattern:data.symbol==='V000'?legacyPattern:'No clear setup',summary:'Synthetic chart research.',trigger:'Close above resistance with volume.',invalidation:'A close below support.',entry:data.symbol==='V000'?100:null,stop:data.symbol==='V000'?95:null,target:data.symbol==='V000'?110:null})}}],usage:{cost:.002}}});
     active--;
   });
   await page.getByRole('link',{name:'explore',exact:true}).click();
@@ -51,6 +52,9 @@ for(const standalone of [false,true])test(`${standalone?'standalone':'developmen
   await expect(panel.getByRole('status')).toContainText('Scan complete · 2 reviewed · 1 potential setup');
   expect(requests.map(r=>r.symbol)).toEqual(['V000','V001']);expect(peak).toBe(1);expect(rankings()).toBe(ranked);
   await expect(panel.getByLabel('V000 AI review')).toContainText('2.00:1 reward/risk');
+  await expect(panel.getByLabel('V000 AI review').getByRole('heading')).toHaveText('Chart pattern');
+  await expect(panel.getByLabel('V000 AI review').locator('p').filter({hasText:legacyPattern})).toBeVisible();
+  await expect(panel.getByLabel('V001 AI review').getByRole('heading')).toHaveText('No clear setup');
   await expect(panel.getByLabel('V001 AI review')).toContainText('No setup');
   await panel.getByLabel('Potential setups only').check();await expect(panel.locator('.ai-result')).toHaveCount(1);
   await writeFile(info.outputPath('ai-chart-input.png'),Buffer.from(requests[0].image.split(',')[1],'base64'));
@@ -65,6 +69,8 @@ for(const standalone of [false,true])test(`${standalone?'standalone':'developmen
   await page.getByRole('link',{name:'explore',exact:true}).click();
   await panel.locator(':scope > summary').click();
   await expect(panel.getByLabel('V000 AI review')).toContainText('Saved result');
+  await expect(panel.getByLabel('V000 AI review').getByRole('heading')).toHaveText('Chart pattern');
+  await expect(panel.getByLabel('V000 AI review')).toContainText(legacyPattern);
   await panel.getByRole('button',{name:'Scan daily charts',exact:true}).click();
   await expect(panel.getByRole('status')).toContainText('Scan complete · 2 reviewed');
   expect(requests).toHaveLength(2);expect(catalogs).toBe(1);
