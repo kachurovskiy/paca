@@ -1,6 +1,6 @@
 import { isObservation, nativeInterval, reference, refreshInterval } from '../core/reference';
 import { resample } from './reference-data';
-import { chartOnly, chartSymbol, isCryptoPair } from '../core/chart-symbol';
+import { chartFeed, chartOnly, chartSymbol, isCryptoPair } from '../core/chart-symbol';
 import { dailyChange } from '../core/stock';
 import { nextDate } from '../core/exchange-session';
 import type { MarketReads, MarketStream } from '../broker/reads';
@@ -9,6 +9,7 @@ import type { Bar, Quote, Timeframe } from '../core/types';
 import { type ExecutionQuote } from '../core/quote';
 import type { CandleStore } from './candle-store';
 import { ChartHistory } from './chart-history';
+import { CandleSubscriptions } from './candle-subscriptions';
 import { isOvernightTime } from '../core/trading-session';
 import type { ExplorerReads } from '../explorer/types';
 import { MarketCalendar } from './calendar';
@@ -37,6 +38,7 @@ export class Market {
   private requestedPairs = false;
   private dirty = false;
   private readonly charts: ChartHistory;
+  readonly candles: CandleSubscriptions;
   readonly calendar?: MarketCalendar;
   readonly scans?: ScanData;
   model: MarketModel;
@@ -47,6 +49,10 @@ export class Market {
       this.model = {...this.model, cacheWarning: 'Could not save candles for ' + symbol + '. Check browser storage.'};
       this.publish();
     },scanReads?.bars.bind(scanReads));
+    this.candles = new CandleSubscriptions(this.bars.bind(this), (symbol, timeframe) => {
+      const intraday = timeframe.endsWith('Min') || timeframe.endsWith('Hour');
+      return `${symbol}/${timeframe}/${chartFeed(symbol, intraday ? this.feed : 'sip')}/${this.model.historyVersion[symbol] ?? 0}`;
+    });
     if (scanReads) {
       this.calendar = new MarketCalendar(scanReads.calendar.bind(scanReads),now);
       this.scans = new ScanData(scanReads,this.charts,this.calendar,now,rankingStore);
@@ -110,7 +116,11 @@ export class Market {
     return {price:quote.price, priceTime:Date.parse(quote.timestamp), fetchedAt:this.now(), options};
   }
   subscribe(listener: () => void): () => void { this.listeners.add(listener); return () => this.listeners.delete(listener); }
-  private publish(): void { if (!this.disposed) for (const listener of this.listeners) listener(); }
+  private publish(): void {
+    if (this.disposed) return;
+    this.candles.sync();
+    for (const listener of this.listeners) listener();
+  }
   watch(symbols: string[]): void {
     if (this.disposed) return;
     const tickers = [...new Set(symbols.map(chartSymbol))];
@@ -279,7 +289,7 @@ export class Market {
       return resample(bars, timeframe);
     }
     const bars = await this.charts.getBars(symbol, timeframe, { signal, older, feed, onCached });
-    if (this.disposed || signal.aborted || (!chartOnly(symbol) && feed !== this.feed)) throw new DOMException('Chart request cancelled.', 'AbortError');
+    if (this.disposed || signal.aborted || (!chartOnly(symbol) && (timeframe.endsWith('Min') || timeframe.endsWith('Hour')) && feed !== this.feed)) throw new DOMException('Chart request cancelled.', 'AbortError');
     return bars;
   }
   async clearCandleCache(ticker: string): Promise<void> {
@@ -306,6 +316,7 @@ export class Market {
   }
   dispose(): void {
     this.disposed = true; clearInterval(this.displayTimer); clearInterval(this.pollTimer);
+    this.candles.dispose();
     this.charts.dispose();
     this.scans?.dispose(); this.calendar?.dispose();
 

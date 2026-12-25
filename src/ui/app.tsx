@@ -67,7 +67,7 @@ function Status({ session }: { session: Session }) {
 function SessionFooter({ session }: { session: Session }) {
   const [licenses, setLicenses] = useState(false);
   return <footer class="session-footer"><span>Connected to Alpaca · {session.environment === 'paper' ? 'Paper account' : 'Live account'}</span>
-    <ApiActivityView activity={session.apiActivity} />
+    <ApiActivityView activity={session.apiActivity} candles={session.market.candles} />
     <span class="chart-attribution"><a href="https://github.com/keptaduona/wickline" target="_blank" rel="noreferrer">Wickline indicators</a> · <a href="https://www.tradingview.com/" target="_blank" rel="noreferrer">TradingView Lightweight Charts™</a> · <button onClick={() => setLicenses(true)}>Licenses</button></span>{licenses && <div class="modal-backdrop"><section class="panel license-dialog" role="dialog" aria-modal="true" aria-label="Third-party licenses"><div class="dialog-heading"><h2>Third-party licenses</h2><button onClick={() => setLicenses(false)}>Close</button></div><pre>{THIRD_PARTY_NOTICES}</pre></section></div>}</footer>;
 }
 
