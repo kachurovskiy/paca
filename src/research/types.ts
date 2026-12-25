@@ -1,8 +1,9 @@
 import type { Candle } from '../core/types';
+import type { PendingTrade, TradeOpinion } from './opinion-types';
 
 export const AI_SCAN_VERSION = 1;
 export const AI_SCAN_BARS = 120;
-export interface AiSettings { apiKey: string; model: string; count: number }
+export interface AiSettings { apiKey: string; model: string; count: number; scanEnabled: boolean; opinionsEnabled: boolean }
 export interface AiModel { id: string; name: string; inputPrice: number | null; outputPrice: number | null }
 export interface TradeIdea {
   direction: 'long' | 'short' | 'none'; pattern: string; summary: string; trigger: string; invalidation: string;
@@ -14,12 +15,12 @@ export interface AiFinding {
 }
 export interface AiScanRow { symbol: string; rank: number; state: 'pending' | 'loading' | 'done' | 'error'; finding?: AiFinding; reused?: boolean; error?: string }
 export interface AiScanState {
-  configured: boolean; model: string; count: number; loading: boolean; saving: boolean;
+  loading: boolean;
   phase: 'idle' | 'running' | 'done' | 'stopped' | 'error'; rows: AiScanRow[]; volumeDate: string; error: string;
-  models: AiModel[]; loadingModels: boolean;
 }
 export interface AiProvider {
   models(signal: AbortSignal): Promise<AiModel[]>;
+  review(apiKey: string, model: string, trade: PendingTrade, bars: readonly Candle[], image: string, signal: AbortSignal): Promise<{opinion: TradeOpinion; cost: number | null}>;
   analyze(apiKey: string, model: string, symbol: string, bars: readonly Candle[], image: string, signal: AbortSignal): Promise<{idea: TradeIdea; cost: number | null}>;
 }
 export const rewardRisk = (idea: TradeIdea): number | null => idea.direction === 'none' || idea.entry === null || idea.stop === null || idea.target === null

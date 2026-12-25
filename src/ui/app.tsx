@@ -16,6 +16,9 @@ import { Segmented, Pnl } from './controls';
 import { ApiActivityView } from './api-activity';
 import THIRD_PARTY_NOTICES from '../../THIRD_PARTY_NOTICES.md?raw';
 import type { Vault } from '../core/vault';
+import { AiIntegration } from '../research/integration';
+import { OpenRouter } from '../research/openrouter';
+import { SettingsView } from './settings';
 
 function Connection({ vault, connecting, error, connect, cancel }: { vault: Vault; connecting: boolean; error: string; connect: (credentials: Credentials) => void; cancel: () => void }) {
   const [saved, setSaved] = useState(() => savedCredentials(vault)), [storageError, setStorageError] = useState(''), [forgetting, setForgetting] = useState(false);
@@ -72,10 +75,11 @@ function SessionFooter({ session }: { session: Session }) {
     <span class="chart-attribution"><a href="https://github.com/keptaduona/wickline" target="_blank" rel="noreferrer">Wickline indicators</a> · <a href="https://www.tradingview.com/" target="_blank" rel="noreferrer">TradingView Lightweight Charts™</a> · <button onClick={() => setLicenses(true)}>Licenses</button></span>{licenses && <div class="modal-backdrop"><section class="panel license-dialog" role="dialog" aria-modal="true" aria-label="Third-party licenses"><div class="dialog-heading"><h2>Third-party licenses</h2><button onClick={() => setLicenses(false)}>Close</button></div><pre>{THIRD_PARTY_NOTICES}</pre></section></div>}</footer>;
 }
 
-const pages = ['terminal', 'explore', 'portfolio', 'performance', 'history', 'taxes'] as const;
+const pages = ['terminal', 'explore', 'portfolio', 'performance', 'history', 'taxes', 'settings'] as const;
 type Page = typeof pages[number];
 const currentPage = (): Page => pages.find(page => location.hash === `#${page}`) ?? 'terminal';
 export function App({ vault }: { vault: Vault }) {
+  const [ai] = useState(() => new AiIntegration(vault, new OpenRouter()));
   const [initialCredentials] = useState(() => savedCredentials(vault));
   const [session, setSession] = useState<Session | null>(null), [page, setPage] = useState<Page>(currentPage);
   const [symbols, setSymbols] = useState(() => watchlist(vault));
@@ -91,7 +95,7 @@ export function App({ vault }: { vault: Vault }) {
   useLayoutEffect(() => {
     const navigate = () => setPage(currentPage()); addEventListener('hashchange', navigate);
     if (initialCredentials) void connect(initialCredentials);
-    return () => { removeEventListener('hashchange', navigate); request.current?.abort(); void current.current?.dispose(); };
+    return () => { removeEventListener('hashchange', navigate); request.current?.abort(); ai.dispose(); void current.current?.dispose(); };
   }, []);
   const disconnect = async () => {
     request.current?.abort(); request.current = null; const prior = current.current;
@@ -128,7 +132,7 @@ export function App({ vault }: { vault: Vault }) {
     setConnecting(true); setError('');
     try {
       const prior = current.current; current.current = null; setSession(null); await prior?.dispose();
-      const next = await Session.connect(vault, credentials, symbols, controller.signal);
+      const next = await Session.connect(vault, credentials, symbols, controller.signal, ai);
       if (controller.signal.aborted || request.current !== controller) { await next.dispose(); return; }
       try { await saveCredentials(vault, credentials); setStorageNotice(''); }
       catch { setStorageNotice('Keys could not be saved in this browser. You will need to enter them again next time.'); }
@@ -155,11 +159,12 @@ export function App({ vault }: { vault: Vault }) {
       {vault.rememberError && <p class="notice" role="alert">{vault.rememberError}</p>}
       {session && <Status session={session} />}
     </div></header>
-    <main aria-label="Trading terminal">{!session ? connecting && !dialog ? <section class="panel welcome" aria-busy="true"><span class="eyebrow">ALPACA CONNECTION</span><h1>Connecting to your account</h1><p role="status">Reconnecting to your saved {initialCredentials?.environment} account…</p><button onClick={cancelConnection}>Cancel connection</button></section>
+    <main aria-label="Trading terminal">{!session ? page === 'settings' ? <SettingsView ai={ai}/> : connecting && !dialog ? <section class="panel welcome" aria-busy="true"><span class="eyebrow">ALPACA CONNECTION</span><h1>Connecting to your account</h1><p role="status">Reconnecting to your saved {initialCredentials?.environment} account…</p><button onClick={cancelConnection}>Cancel connection</button></section>
       : <section class="panel welcome"><span class="eyebrow">YOUR MARKETS. ONE WORKSPACE.</span><h1>Your trading workspace</h1><p>Six charts. One trading workspace. Connect Alpaca for live market data and fast long and short execution.</p><div class="welcome-features"><span>Live market data</span><span>Portfolio insights</span><span>100 indicators</span></div><button class="primary" disabled={connecting} onClick={() => setDialog(true)}>Connect account</button><p>Account values and market evidence remain unavailable until connected.</p><small>Watchlist: {symbols.join(', ') || 'Empty'}</small></section>
       : <TradingWorkspace key={session.id} session={session} symbols={symbols}>{page === 'terminal' ? <TerminalView session={session} symbols={symbols} changeWatchlist={changeWatchlist} openChart={explorerSelection} chartOpened={()=>setExplorerSelection(undefined)} />
           : page === 'explore' ? <ExplorerView session={session} symbols={symbols} changeWatchlist={changeWatchlist} view={explorerView} changeView={setExplorerView} position={explorerPosition.current} openChart={selection=>{setExplorerSelection(selection);location.hash='#terminal';}} />
           : page === 'portfolio' ? <TradingPortfolio session={session} />
+          : page === 'settings' ? <SettingsView ai={ai}/>
           : page === 'taxes' ? <TaxesView key={session.id} controller={session.taxReport} vault={vault} />
           : <PortfolioView session={session} history={page === 'history'} />}</TradingWorkspace>}</main>
     {session && <SessionFooter session={session} />}

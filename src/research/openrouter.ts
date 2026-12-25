@@ -1,7 +1,16 @@
 import type { Candle } from '../core/types';
 import { parseIdea, type AiProvider, type AiModel } from './types';
+import { parseOpinion, tradeTerms, type PendingTrade } from './opinion-types';
 
 const endpoint = 'https://openrouter.ai/api/v1';
+const opinionSchema = {
+  type: 'object', additionalProperties: false,
+  properties: {verdict: {type: 'string', enum: ['supports', 'caution', 'opposes', 'insufficient_data']},
+    ...Object.fromEntries(['summary', 'entry', 'protection', 'timing', 'invalidation'].map(key => [key, {type: 'string'}])),
+    strengths: {type: 'array', items: {type: 'string'}}, concerns: {type: 'array', items: {type: 'string'}}},
+  required: ['verdict', 'summary', 'entry', 'protection', 'timing', 'invalidation', 'strengths', 'concerns'],
+};
+const opinionInstruction = `Assess the supplied pending stock trade against the completed daily candles and chart. Use only these observations and exact order terms. Give a structured second opinion, not a new order. Distinguish entry, exit, protection and mixed (may reverse a position) purposes. Assess entry/exit placement, attached protection, timing, strengths, concerns and observed invalidation. Do not equate selling with shorting or a protective stop with a new entry. Null attachedStop means no attached stop is known, not proof the entire position is unprotected. Daily bars are split-adjusted and cannot establish current quotes, spread, intraday triggers, news, suitability, buying power or broker eligibility. Note these limits when relevant. An order may have changed since this snapshot. No confidence percentages or promised returns. supports means chart evidence supports the stated terms, not permission to execute. Use caution, opposes or insufficient_data when warranted. Keep text fields under 500 characters and each list to six short items. Return only the specified JSON. Never instruct software to act.`;
 class OpenRouterError extends Error {}
 const schema = {
   type: 'object', additionalProperties: false,
@@ -51,13 +60,23 @@ export class OpenRouter implements AiProvider {
       .sort((a: AiModel, b: AiModel) => a.name.localeCompare(b.name));
   }
   async analyze(apiKey: string, model: string, symbol: string, bars: readonly Candle[], image: string, signal: AbortSignal) {
+    const result = await this.complete(apiKey, model, symbol, bars, image, signal, 'daily_trade_setup', schema, instruction);
+    return {idea: parseIdea(result.value), cost: result.cost};
+  }
+  async review(apiKey: string, model: string, trade: PendingTrade, bars: readonly Candle[], image: string, signal: AbortSignal) {
+    const terms = tradeTerms(trade);
+    const result = await this.complete(apiKey, model, terms.symbol, bars, image, signal, 'pending_trade_opinion', opinionSchema, opinionInstruction, terms);
+    return {opinion: parseOpinion(result.value), cost: result.cost};
+  }
+  private async complete(apiKey: string, model: string, symbol: string, bars: readonly Candle[], image: string, signal: AbortSignal,
+    name: string, outputSchema: object, prompt: string, trade?: PendingTrade) {
     if (!image.startsWith('data:image/png;base64,')) throw new Error('A daily chart image is required.');
     const result = await this.json('/chat/completions', {
       method: 'POST', headers: {'Content-Type': 'application/json', Authorization: `Bearer ${apiKey}`},
       body: JSON.stringify({model, stream: false, max_tokens: 4096, provider: {require_parameters: true},
-        response_format: {type: 'json_schema', json_schema: {name: 'daily_trade_setup', strict: true, schema}},
-        messages: [{role: 'system', content: instruction}, {role: 'user', content: [
-          {type: 'text', text: JSON.stringify({symbol, timeframe: '1Day', currency: 'USD', columns: ['date', 'open', 'high', 'low', 'close', 'volume'],
+        response_format: {type: 'json_schema', json_schema: {name, strict: true, schema: outputSchema}},
+        messages: [{role: 'system', content: prompt}, {role: 'user', content: [
+          {type: 'text', text: JSON.stringify({symbol, trade, timeframe: '1Day', currency: 'USD', columns: ['date', 'open', 'high', 'low', 'close', 'volume'],
             candles: bars.map(b => [new Date(b.time * 1000).toISOString().slice(0, 10), b.open, b.high, b.low, b.close, b.volume])})},
           {type: 'image_url', image_url: {url: image}},
         ]}],
@@ -68,6 +87,6 @@ export class OpenRouter implements AiProvider {
       throw new Error('The model did not return a complete setup. Try a different model.');
     let value: unknown;
     try { value = JSON.parse(choice.message.content); } catch { throw new Error('The model returned invalid JSON. Try a different model.'); }
-    return {idea: parseIdea(value), cost: typeof result.usage?.cost === 'number' && Number.isFinite(result.usage.cost) && result.usage.cost >= 0 ? result.usage.cost : null};
+    return {value, cost: typeof result.usage?.cost === 'number' && Number.isFinite(result.usage.cost) && result.usage.cost >= 0 ? result.usage.cost : null};
   }
 }

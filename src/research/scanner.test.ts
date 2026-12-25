@@ -1,5 +1,6 @@
 import { describe, expect, it, vi } from 'vitest';
 import { AiScanner } from './scanner';
+import { AiIntegration } from './integration';
 import { AiScanStore, type AiArchive } from './store';
 import type { AiSettings, TradeIdea } from './types';
 import type { ExplorerData } from '../explorer/types';
@@ -17,21 +18,22 @@ function setup(count = 3) {
       rows: Array.from({length: 15}, (_, i) => ({symbol: `S${i}`, name: `Stock ${i}`, rank: i + 1, state: 'pending', dollarVolume: 1000 - i, snapshot: fixture.snapshot}))})),
     bars: vi.fn<ExplorerData['bars']>(async symbols => Object.fromEntries(symbols.map(symbol => [symbol, history[symbol]]))),
   };
-  const provider = {models: vi.fn(async () => []), analyze: vi.fn(async () => ({idea, cost: .001}))};
+  const provider = {review: vi.fn(), models: vi.fn(async () => []), analyze: vi.fn(async () => ({idea, cost: .001}))};
   const store = {load: vi.fn(async () => archive), save: vi.fn(async (value: AiArchive) => {archive = structuredClone(value);})};
   const vault = {get: vi.fn(() => saved), set: vi.fn(async (_key: string, value: unknown) => {saved = value as AiSettings | undefined;}), assertUnlocked: vi.fn()};
   const render = vi.fn(() => 'data:image/png;base64,chart');
-  const create = () => new AiScanner(data, provider, store, vault, render, () => at, async () => {});
+  const integration = new AiIntegration(vault, provider, async () => {});
+  const create = () => new AiScanner(data, integration, store, render, () => at);
   const scanner = create();
-  const configure = () => scanner.configure({apiKey: 'synthetic-key', model: 'vendor/vision', count});
-  return {scanner, configure, data, provider, store, vault, render, create, history, fixture, setNow: (value: number) => {at = value;}};
+  const configure = () => integration.configure({apiKey: 'synthetic-key', model: 'vendor/vision', count});
+  return {scanner, integration, configure, data, provider, store, vault, render, create, history, fixture, setNow: (value: number) => {at = value;}};
 }
 describe('optional AI scanning', () => {
   it('does no market/provider work until explicitly started and never puts keys in observable state', async () => {
     const s = setup(); await vi.waitFor(() => expect(s.scanner.model.loading).toBe(false));
     expect(s.data.ranking).not.toHaveBeenCalled(); expect(s.provider.analyze).not.toHaveBeenCalled(); expect(s.provider.models).not.toHaveBeenCalled();
     await s.configure(); expect(JSON.stringify(s.scanner.model)).not.toContain('synthetic-key'); expect(s.provider.analyze).not.toHaveBeenCalled();
-    expect(s.vault.set).toHaveBeenCalledWith('openrouter', {apiKey: 'synthetic-key', model: 'vendor/vision', count: 3});
+    expect(s.vault.set).toHaveBeenCalledWith('openrouter', {apiKey: 'synthetic-key', model: 'vendor/vision', count: 3, scanEnabled: true, opinionsEnabled: true});
   });
   it('scans only the selected top volume symbols, uses shared daily reads and persists each result', async () => {
     const s = setup(12); await s.configure(); await s.scanner.start();
@@ -48,7 +50,7 @@ describe('optional AI scanning', () => {
     await next.start(); expect(s.provider.analyze).toHaveBeenCalledTimes(2); expect(next.model.rows.every(r => r.reused)).toBe(true);
     s.history.S0.bars = s.history.S0.bars.map((bar, i) => i === 0 ? {...bar, v: bar.v + 1} : bar);
     await next.start(); expect(s.provider.analyze).toHaveBeenCalledTimes(3);
-    await next.configure({model: 'other/vision', count: 2}); await next.start(); expect(s.provider.analyze).toHaveBeenCalledTimes(5);
+    await s.integration.configure({model: 'other/vision', count: 2}); await next.start(); expect(s.provider.analyze).toHaveBeenCalledTimes(5);
   });
   it('excludes the incomplete current session and rejects missing or stale daily history before inference', async () => {
     const s = setup(); s.setNow(EXPLORER_NOW - 3600_000); await s.configure();
@@ -80,9 +82,9 @@ describe('optional AI scanning', () => {
   });
   it('removing the key disables further paid work while retaining readable results', async () => {
     const s = setup(1); await s.configure(); await s.scanner.start();
-    await s.scanner.configure({model: '', count: 10}, true); await s.scanner.start();
+    await s.integration.configure({model: '', count: 10}, true); await s.scanner.start();
     expect(s.provider.analyze).toHaveBeenCalledTimes(1); expect(s.vault.set).toHaveBeenLastCalledWith('openrouter', undefined);
-    expect(s.scanner.model.configured).toBe(false);
+    expect(s.integration.model.configured).toBe(false);
   });
   it('does not proceed to another charged request when result persistence fails', async () => {
     const s = setup(); await s.configure(); s.store.save.mockResolvedValueOnce().mockRejectedValueOnce(new Error('Storage full'));

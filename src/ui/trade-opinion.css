@@ -1,0 +1,16 @@
+.trade-opinion { white-space: normal; min-width: 190px; max-width: 520px; font-size: .85rem; }
+.trade-opinion summary { cursor: pointer; color: var(--accent); font-weight: 600; }
+.trade-opinion p { margin: .55rem 0; }
+.trade-opinion .muted { color: var(--muted); font-size: .75rem; }
+.trade-opinion dl { margin: .6rem 0; }
+.trade-opinion dt { font-weight: 600; }
+.trade-opinion dd { margin: .15rem 0 .6rem; }
+.trade-opinion ul { padding-left: 1.2rem; margin: .3rem 0 .7rem; }
+.opinion-status { display: flex; gap: .6rem; align-items: center; flex-wrap: wrap; font-size: .85rem; }
+.opinion-status [role=alert] { max-width: 650px; }
+.order-opinion-row .trade-opinion { max-width: none; }
+.order-opinion-row .trade-opinion dl { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: .4rem 1.5rem; }
+.order-opinion-row td { background: var(--surface); }
+.ticket-opinion { border-top: 1px solid var(--border); padding-top: .7rem; margin-bottom: .8rem; }
+.opinion-actions { display: flex; flex-wrap: wrap; gap: .4rem; }
+.opinion-actions button { flex: 1; font-size: .85rem; }

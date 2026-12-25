@@ -16,6 +16,7 @@ import { suggestedManualLimit, type ManualOrder } from '../trading/manual-order'
 import { hasOrderConflict, stopsForFullClose } from '../trading/order-conflicts';
 import { chartPrice, money, number, useFeature } from './hooks';
 import { Pnl } from './controls';
+import { TicketOpinion } from './trade-opinion';
 
 function ReferencePanel({symbol,session}:{symbol:string; session:Session}) {
   const ref=reference(symbol)!;
@@ -144,6 +145,10 @@ export function QuickTrade({session,chart,setup,replaying,notice}:{
     <div class="trade-estimate"><span>Est. value</span><strong>{money(Number(quantity)*(type==='limit'&&limit?Number(limit):quote?.price??NaN))}</strong></div>
     {type==='limit'&&stopEnabled&&Number(quantity)>0&&Number(limit)>0&&Number(stopPrice)>0&&
       <div class="ticket-risk"><span>Ticket risk to stop</span><strong>{money(Math.abs(Number(limit)-Number(stopPrice))*Number(quantity))}</strong></div>}
+    <TicketOpinion service={session.tradeOpinions} disabled={replaying || busy} side={planSide ?? (position?.side === 'long' ? 'buy' : position?.side === 'short' ? 'sell' : undefined)}
+      inputKey={JSON.stringify([symbol, quantity, type, limit, duration, extended, stopEnabled, stopPrice, planSide, position?.side, replaying])}
+      trade={side => ({symbol, side, purpose: 'entry', type, quantity: Number(quantity), limitPrice: type === 'limit' ? Number(limit) : null,
+        stopPrice: null, attachedStop: stopEnabled ? Number(stopPrice) : null, takeProfit: null, timeInForce: duration, extendedHours: extended})}/>
     <div class="quick-sides"><button class="buy-button" disabled={entryDisabled||planSide==='sell'||position?.side==='short'} onClick={()=>void send('open_long')}>Buy / Long <small title={type==='market'?'Estimated order total':'Order total'}>{money(orderTotal('buy'))}</small></button><button class="sell-button" disabled={entryDisabled||planSide==='buy'||position?.side==='long'} onClick={()=>void send('open_short')}>Sell / Short <small title={type==='market'?'Estimated order total':'Order total'}>{money(orderTotal('sell'))}</small></button></div>
     {replaying&&<p class="notice">Replay active · trading disabled</p>}
     {working&&(entryWorking&&!protectedClose?<p class="trade-help">Working entry or exit order for {symbol}. Wait for it to complete, or manage it in Orders.</p>

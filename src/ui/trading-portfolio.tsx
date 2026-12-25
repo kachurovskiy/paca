@@ -63,7 +63,7 @@ export function TradingPortfolio({session}:{session:Session}) {
     </section>
     <section class="portfolio-panel" id="portfolio-orders" aria-label="Orders">
       <h2 id="portfolio-orders-heading" tabIndex={-1}>Orders <span>{counts.orders} working</span></h2>
-      <OrdersPanel history={session.orderHistory} current={portfolio.orders} symbol={symbol} filter={orderFilter} changeFilter={setOrderFilter}
+      <OrdersPanel history={session.orderHistory} current={portfolio.orders} opinions={session.tradeOpinions} symbol={symbol} filter={orderFilter} changeFilter={setOrderFilter}
         locked={locked||busy} choose={openStockChart} reconcile={()=>void act(()=>session.trading.reconcile())}
         cancel={id=>void act(async()=>{const result=await session.trading.cancelManual(crypto.randomUUID(),id);setNotice(result.error??'Cancellation requested. Waiting for broker confirmation.');})}/>
     </section>

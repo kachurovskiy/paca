@@ -27,8 +27,11 @@ import { AlertService } from './alerts';
 import { TaxReportController } from '../taxes/report-controller';
 import { AiScanner } from '../research/scanner';
 import { AiScanStore } from '../research/store';
-import { OpenRouter } from '../research/openrouter';
+import type { AiIntegration } from '../research/integration';
 import { dailyChartImage } from '../research/chart-image';
+import { TradeOpinions } from '../research/opinions';
+import { OpinionStore } from '../research/opinion-store';
+import { pendingTrades } from '../research/opinion-types';
 
 /** Composition and lifetime only. Services own their state, policy and subscriptions. */
 export class Session {
@@ -40,6 +43,7 @@ export class Session {
   readonly charts: ChartServices;
   readonly taxReport: TaxReportController;
   readonly aiScanner: AiScanner;
+  readonly tradeOpinions: TradeOpinions;
   get apiActivity() { return this.broker.activity; }
   readonly id = crypto.randomUUID();
   private disposed = false;
@@ -52,13 +56,14 @@ export class Session {
   private constructor(readonly environment: 'paper' | 'live', readonly accountId: string,
     readonly market: Market, readonly portfolio: Portfolio, readonly trading: Trading, readonly taxInstruments: TaxInstruments, readonly taxInterest: TaxInterest, readonly taxCash: TaxCashActivities,
     readonly taxNameChanges: TaxNameChanges, private readonly broker: ReturnType<typeof createBroker>, private readonly db: Database,
-    vault: Vault, symbols: string[]) {
+    vault: Vault, symbols: string[], readonly ai: AiIntegration) {
     this.charts=chartServices(this.id,market,portfolio);
     this.taxReport=new TaxReportController({portfolio,instruments:taxInstruments,interest:taxInterest,cash:taxCash,nameChanges:taxNameChanges},vault,{broker:'alpaca',id:accountId,environment});
     this.scanData=new ScanData(market.batch!,market.history,market.calendar!,Date.now,
       new VolumeRankingStore(db,{broker:'alpaca',accountId,environment}));
     this.explorer=new VolumeExplorer(this.scanData);
-    this.aiScanner=new AiScanner(this.scanData,new OpenRouter(),new AiScanStore(db,{broker:'alpaca',accountId,environment}),vault,dailyChartImage);
+    this.aiScanner=new AiScanner(this.scanData,ai,new AiScanStore(db,{broker:'alpaca',accountId,environment}),dailyChartImage);
+    this.tradeOpinions=new TradeOpinions(this.scanData,ai,new OpinionStore(db,{broker:'alpaca',accountId,environment}),dailyChartImage);
     this.schedule=new MarketSchedule((start,end,signal)=>market.calendar!.get(start,end,signal));
     this.orderHistory=new OrderHistory(broker.orderHistory);
     this.workspace = new WorkspaceStore(vault, symbols);
@@ -66,9 +71,12 @@ export class Session {
     this.unwatchWorkspace = this.workspace.subscribe(() => this.watch(this.watched));
     void this.schedule.refresh();
     this.timer = setInterval(() => { void trading.tick().catch(() => {}); void this.schedule.refresh(); }, 5000);
-    this.unwatchPositions = portfolio.subscribe(() => this.watch(this.watched));
+    this.unwatchPositions = portfolio.subscribe(() => {
+      this.watch(this.watched);
+      this.tradeOpinions.update(pendingTrades(portfolio.model.orders, portfolio.model.positions));
+    });
   }
-  static async connect(vault: Vault, credentials: Credentials, symbols: string[], signal: AbortSignal): Promise<Session> {
+  static async connect(vault: Vault, credentials: Credentials, symbols: string[], signal: AbortSignal, ai: AiIntegration): Promise<Session> {
     const feed = isOvernightTime() ? 'boats' : 'sip';
     const broker = createBroker(credentials, feed);
     let owner: AccountOwnership | null = null, db: Database | null = null, session: Session | null = null;
@@ -87,7 +95,7 @@ export class Session {
       const taxInterest = new TaxInterest(broker.interest, vault, credentials.environment, account.id);
       const taxCash = new TaxCashActivities(broker.taxCash, vault, credentials.environment, account.id);
       const taxNameChanges = new TaxNameChanges(broker.nameChanges, vault, credentials.environment, account.id);
-      session = new Session(credentials.environment, account.id, market, portfolio, trading, taxInstruments, taxInterest, taxCash, taxNameChanges, broker, db, vault, symbols);
+      session = new Session(credentials.environment, account.id, market, portfolio, trading, taxInstruments, taxInterest, taxCash, taxNameChanges, broker, db, vault, symbols, ai);
       await trading.initialize(); active();
       session.watch(symbols.length ? symbols : ['SPY']);
       await broker.connect(); active();
@@ -115,9 +123,10 @@ export class Session {
     const workspaceSaved = this.workspace.dispose();
     const taxReportSaved = this.taxReport.dispose();
     const aiSaved = this.aiScanner.dispose();
+    const opinionsSaved = this.tradeOpinions.dispose();
     const settled = this.trading.dispose();
     clearInterval(this.timer); this.unwatchPositions(); this.portfolio.dispose(); this.market.dispose(); this.taxInstruments.dispose(); this.taxInterest.dispose(); this.taxCash.dispose();
     this.taxNameChanges.dispose(); this.explorer.dispose(); this.scanData.dispose(); this.schedule.dispose(); this.orderHistory.dispose(); this.broker.stopReads();
-    await Promise.all([settled, workspaceSaved, taxReportSaved, aiSaved]); this.broker.dispose(); this.db.close();
+    await Promise.all([settled, workspaceSaved, taxReportSaved, aiSaved, opinionsSaved]); this.broker.dispose(); this.db.close();
   }
 }

@@ -1,6 +1,7 @@
 import { describe, expect, it, vi } from 'vitest';
 import { OpenRouter } from './openrouter';
 import { parseIdea, rewardRisk } from './types';
+import type { PendingTrade } from './opinion-types';
 
 const idea = {direction: 'long', pattern: 'Range breakout', summary: 'Price consolidates below resistance.', trigger: 'Close above 100 with volume.', invalidation: 'Below 95.', entry: 100, stop: 95, target: 110};
 const bars = [{time: 1789473600, open: 98, high: 100, low: 97, close: 99, volume: 1000}];
@@ -8,6 +9,19 @@ const image = 'data:image/png;base64,cHVibGljLWNoYXJ0';
 const success = (content = JSON.stringify(idea), finish = 'stop') => ({choices: [{finish_reason: finish, message: {content}}], usage: {cost: .002}});
 const response = (value: unknown, status = 200) => new Response(JSON.stringify(value), {status, headers: {'Content-Type': 'application/json'}});
 describe('OpenRouter boundary', () => {
+  it('whitelists trade terms and validates structured opinions before returning them', async () => {
+    const trade = {symbol: 'SPY', side: 'sell', purpose: 'exit', type: 'limit', quantity: 2, limitPrice: 100, stopPrice: null,
+      attachedStop: null, takeProfit: null, timeInForce: 'day', extendedHours: false, accountId: 'private-account', clientOrderId: 'private-order'};
+    const opinion = {verdict: 'caution', summary: 'Near support.', entry: 'Exit placement.', protection: 'No linked stop is supplied.', timing: 'Daily only.', invalidation: 'Below support.', strengths: [], concerns: ['No live quote']};
+    const request = vi.fn<typeof fetch>().mockResolvedValue(response(success(JSON.stringify(opinion))));
+    expect(await new OpenRouter(request).review('synthetic-key', 'vendor/vision', trade as PendingTrade, bars, image, new AbortController().signal)).toEqual({opinion, cost: .002});
+    const body = JSON.parse(request.mock.calls[0][1]!.body as string);
+    expect(body.response_format.json_schema.name).toBe('pending_trade_opinion');
+    expect(JSON.parse(body.messages[1].content[0].text).trade).toMatchObject({side: 'sell', purpose: 'exit'});
+    expect(JSON.stringify(body)).not.toContain('private-'); expect(body.tools).toBeUndefined();
+    request.mockResolvedValue(response(success(JSON.stringify({...opinion, verdict: 'buy_now'}))));
+    await expect(new OpenRouter(request).review('key', 'vendor/vision', trade as PendingTrade, bars, image, new AbortController().signal)).rejects.toThrow('invalid trade opinion');
+  });
   it('sends only public daily data with a vision image, bounded output and strict structured format', async () => {
     const request = vi.fn<typeof fetch>().mockResolvedValue(response(success()));
     const result = await new OpenRouter(request).analyze('synthetic-key', 'vendor/vision', 'SPY', bars, image, new AbortController().signal);
