@@ -3,14 +3,14 @@ import { openDB } from 'idb';
 import { describe,expect,it,vi } from 'vitest';
 import { openDatabase } from '../core/database';
 import { testCipher } from '../core/vault-test-fixtures';
-import { VolumeRankings,VolumeRankingStore,VOLUME_RANKING_TTL } from './volume-ranking';
-import { explorerBars,EXPLORER_NOW } from '../../e2e/support/explorer-bars';
+import { VolumeRankings,VolumeRankingStore } from './volume-ranking';
+import { explorerBars } from '../../e2e/support/explorer-bars';
 import type { ExplorerSnapshot } from '../explorer/types';
 
 const fixture=explorerBars(),session=fixture.sessions.at(-1)!;
 const signal=()=>new AbortController().signal;
 function setup(count=250){
-  let now=session.open+3600_000;
+  let now=session.open+86400_000+3600_000;
   const reads={assets:vi.fn(async()=>Array.from({length:count},(_,i)=>({symbol:'S'+i,name:'Stock '+i}))),
     snapshots:vi.fn(async(symbols:string[]):Promise<Record<string,ExplorerSnapshot>>=>Object.fromEntries(symbols.map(symbol=>[symbol,
       {...fixture.snapshot,daily:{...fixture.snapshot.daily!,v:count-Number(symbol.slice(1))}}])))};
@@ -18,24 +18,37 @@ function setup(count=250){
   return {cache,reads,setNow:(value:number)=>{now=value;},now:()=>now};
 }
 describe('shared USD volume rankings',()=>{
-  it('reuses complete rankings for fifteen minutes, then refreshes and supports an explicit bypass',async()=>{
+  it('reuses a completed day throughout the following session and supports an explicit correction',async()=>{
     const {cache,reads,setNow,now}=setup(),at=now();
     const original=await cache.get(session,signal());
     expect(original).toMatchObject({reused:false,covered:250,universe:250,rankedAt:at});
-    setNow(at+VOLUME_RANKING_TTL-1);expect(await cache.get(session,signal())).toMatchObject({reused:true,rankedAt:at});
+    setNow(at+6*3600_000);expect(await cache.get(session,signal())).toMatchObject({reused:true,rankedAt:at});
     expect(reads.snapshots).toHaveBeenCalledTimes(2);
-    setNow(at+VOLUME_RANKING_TTL);await cache.get(session,signal());expect(reads.snapshots).toHaveBeenCalledTimes(4);
-    await cache.get(session,signal(),true);expect(reads.snapshots).toHaveBeenCalledTimes(6);
+    setNow(at+9*3600_000);await cache.get(session,signal());expect(reads.snapshots).toHaveBeenCalledTimes(2);
+    await cache.get(session,signal(),true);expect(reads.snapshots).toHaveBeenCalledTimes(4);
   });
-  it.each([session.close,session.open+3.5*3600_000])('replaces an intraday ranking at close %i and reuses final volume across nights and holidays',async close=>{
+  it.each([session.close,session.open+3.5*3600_000])('caches a completed day with close %i across nights and holidays, then changes source days',async close=>{
     const {cache,reads,setNow}=setup(),day={...session,close};
-    setNow(close-60_000);await cache.get(day,signal());
-    setNow(close);expect((await cache.get(day,signal())).reused).toBe(false);
+    expect((await cache.get(day,signal())).reused).toBe(false);
     setNow(close+3*86400_000);expect((await cache.get(day,signal())).reused).toBe(true);
-    expect(reads.assets).toHaveBeenCalledTimes(2);
+    expect(reads.assets).toHaveBeenCalledOnce();
     const next={date:'2026-09-21',open:close+4*86400_000,close:close+4*86400_000+6.5*3600_000};
-    setNow(next.open);expect((await cache.get(next,signal())).reused).toBe(false);
-    expect(reads.assets).toHaveBeenCalledTimes(3);
+    setNow(next.close+86400_000);expect((await cache.get(next,signal())).reused).toBe(false);
+    expect(reads.assets).toHaveBeenCalledTimes(2);
+  });
+  it('rejects unfinished days and discards persisted partial-day rankings from the old policy',async()=>{
+    const {cache,reads,setNow,now}=setup(1),at=now();
+    for(const time of [session.open+3600_000,session.close+3600_000]){
+      setNow(time);await expect(cache.get(session,signal())).rejects.toThrow('completed trading day');
+    }
+    expect(reads.assets).not.toHaveBeenCalled();setNow(at);
+    const complete=await cache.get(session,signal());
+    for(const rankedAt of [session.open+3600_000,session.close+3600_000]){
+      const store={load:vi.fn(async()=>({...complete,rankedAt})),save:vi.fn(async()=>{})};
+      const restored=new VolumeRankings(reads,now,store as unknown as VolumeRankingStore);
+      expect((await restored.get(session,signal())).reused).toBe(false);
+      expect(store.save).toHaveBeenCalledOnce();
+    }
   });
   it('rejects future-dated cache entries after a clock rollback',async()=>{
     const {cache,reads,setNow,now}=setup(),at=now();await cache.get(session,signal());
@@ -79,10 +92,11 @@ describe('shared USD volume rankings',()=>{
   it('persists encrypted rankings across reopen, isolates accounts and replaces the same record on refresh',async()=>{
     const name=crypto.randomUUID(),cipher=await testCipher(),account={broker:'alpaca',accountId:'ranking-account',environment:'paper'} as const;
     let db=await openDatabase(cipher,name);
-    const {reads}=setup(2),clock=()=>EXPLORER_NOW;
+    const {reads,setNow,now:clock}=setup(2);
     const original=await new VolumeRankings(reads,clock,new VolumeRankingStore(db,account)).get(session,signal());
     db.close();db=await openDatabase(cipher,name);const raw=await openDB(name);
     try{
+      setNow(clock()+6*3600_000);
       const restored=new VolumeRankings(reads,clock,new VolumeRankingStore(db,account));
       expect(await restored.get(session,signal())).toMatchObject({...original,reused:true});expect(reads.assets).toHaveBeenCalledOnce();
       await restored.get(session,signal(),true);expect(await raw.count('research')).toBe(1);

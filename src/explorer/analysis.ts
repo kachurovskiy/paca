@@ -4,12 +4,16 @@ import { pivothigh } from '../charting/indicators';
 import { analyzeTrend, setupStop } from '../charting/trade-plan';
 import { trendlinePrice } from '../charting/trendline-alerts';
 import type { Bar } from '../core/types';
+import { tradingDate } from '../core/exchange-session';
 import type { ExplorerAnalysis, ExplorerAsset, ExplorerOptions, ExplorerRow, ExplorerSession, ExplorerSnapshot, ExplorerTimeframe } from './types';
 import { eligibleExplorerPrice } from './types';
 
 export const barDate=(bar:Bar)=>bar.t.slice(0,10);
 export function scanContext(sessions:ExplorerSession[],at:number){
-  const volume=sessions.filter(s=>s.open<=at).at(-1),closed=sessions.filter(s=>s.close<=at).at(-1);
+  const date=tradingDate(at),latest=sessions.filter(s=>s.open<=at).at(-1),closed=sessions.filter(s=>s.close<=at).at(-1);
+  // Keep the rank fixed for the trading day, including after-hours. Snapshot daily
+  // bars can still accumulate volume after the regular close.
+  const volume=sessions.filter(s=>s.date<date&&s.close<=at).at(-1);
   if(!volume||!closed)throw new Error('Need the latest completed market session to scan.');
   let hourly=0;
   for(const session of sessions){
@@ -17,7 +21,7 @@ export function scanContext(sessions:ExplorerSession[],at:number){
     const last=Math.floor(Math.min(at,session.close)/3600_000)*3600_000-3600_000;
     if(last>=first)hourly=Math.max(hourly,last/1000);
   }
-  return {volume,closed,hourly,open:at>=volume.open&&at<volume.close};
+  return {volume,closed,hourly,open:!!latest&&at>=latest.open&&at<latest.close};
 }
 export function volumeRanking(assets:ExplorerAsset[],snapshots:Record<string,ExplorerSnapshot>,date:string,count:number):ExplorerRow[]{
   return assets.flatMap(asset=>{
@@ -52,7 +56,7 @@ export function analyzeBreakout(raw:Bar[],snapshot:ExplorerSnapshot,options:Expl
   const times=bars.map(b=>b.time),highs=pivothigh(bars.map(b=>b.high),3,3);
   const results=lines.map(({line,barsAgo}):ExplorerAnalysis=>{
     const base={line,barsAgo,qualifies:false},price=snapshot.price,priceAt=snapshot.priceAt;
-    const fresh=priceAt!==null&&priceAt<=quoteNow+5000&&(context.open?quoteNow-priceAt<=120_000:priceAt>=context.volume.close-1800_000);
+    const fresh=priceAt!==null&&priceAt<=quoteNow+5000&&(context.open?quoteNow-priceAt<=120_000:priceAt>=context.closed.close-1800_000);
     if(price===null||price<=0||!fresh)return {...base,reason:'Price snapshot is stale'};
     const quoted=snapshot.quoteAt!==null&&quoteNow-snapshot.quoteAt>=-5000&&quoteNow-snapshot.quoteAt<=60_000&&snapshot.ask!==null&&snapshot.bid!==null&&snapshot.ask>=snapshot.bid;
     const entry=quoted?snapshot.ask!:price;

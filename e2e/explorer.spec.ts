@@ -22,10 +22,11 @@ async function setup(page:Page,standalone=false,filterPrices=false){
     return route.fulfill({json:Object.fromEntries(query.get('symbols')!.split(',').map(symbol=>{
       const snapshot=(symbol==='BRKX'?hourly:flat).snapshot,index=broker.assetCatalog.findIndex(a=>a.symbol===symbol);
       const price=filterPrices&&index<5?[.99,1000.01,null,1,1000][index]:snapshot.price;
-      const factor=filterPrices?(symbol==='V003'?.01:symbol==='V004'?10:1):1,day=snapshot.daily!;
+      const factor=filterPrices?(symbol==='V003'?.01:symbol==='V004'?10:1):1,day=snapshot.daily!,previous=snapshot.previous!;
       return [symbol,{latestTrade:price===null?null:{p:price,t:new Date(snapshot.priceAt!).toISOString()},
         latestQuote:{bp:snapshot.bid,ap:snapshot.ask,bs:100,as:100,t:new Date(snapshot.quoteAt!).toISOString()},
-        dailyBar:{...day,o:day.o*factor,h:day.h*factor,l:day.l*factor,c:day.c*factor,vw:day.c*factor,v:(110-Math.max(index,0))*10000},prevDailyBar:snapshot.previous}];
+        dailyBar:{...day,o:day.o*factor,h:day.h*factor,l:day.l*factor,c:day.c*factor,vw:day.c*factor,v:(Math.max(index,0)+1)*10000},
+        prevDailyBar:{...previous,o:previous.o*factor,h:previous.h*factor,l:previous.l*factor,c:previous.c*factor,vw:previous.c*factor,v:(110-Math.max(index,0))*10000}}];
     }))});
   });
   await page.route('**/v2/stocks/bars?*',route=>{
@@ -58,6 +59,36 @@ test('Explore displays active alerts on the matching stock without fetching sepa
   expect(await other.evaluate(p=>[...p].some(t=>t.startsWith('Alert ')))).toBe(false);
   expect(requests()).toBe(1);
   await page.screenshot({path:info.outputPath('explore-alert.png')});
+  expect(broker.errors).toEqual([]);expect(broker.writes).toEqual([]);
+});
+
+test('previous-day rankings survive hours, refresh and reload while selected prices are fetched again',async({page})=>{
+  test.setTimeout(60_000);
+  const {broker}=await setup(page);
+  const snapshots:number[]=[];
+  await page.route('**/v2/stocks/snapshots?*',async route=>{
+    const symbols=new URL(route.request().url()).searchParams.get('symbols')!.split(',');
+    if(symbols.includes('V000')&&symbols.includes('V001'))snapshots.push(symbols.length);
+    await route.fallback();
+  });
+  await page.getByRole('link',{name:'explore',exact:true}).click();
+  const explorer=page.getByRole('region',{name:'Volume explorer'});
+  await expect(explorer.getByRole('status')).toHaveText('110 ranked · 1 match',{timeout:30_000});
+  await expect(explorer.locator('.explorer-caption').first()).toContainText('2026-09-16 · previous trading day');
+  // Today's volume has the opposite ordering; yesterday's leader must remain first.
+  await expect(explorer.locator('.explorer-card').first()).toHaveAttribute('aria-label','V000 USD volume rank 1');
+  const catalogs=broker.requests.filter(request=>request.pathname==='/v2/assets').length;
+  await broker.advance(page,3*3600_000);
+  await explorer.getByLabel('Top instruments by USD volume').fill('100');
+  await explorer.getByRole('button',{name:'Refresh scan',exact:true}).click();
+  await expect(explorer.getByRole('status')).toHaveText('100 ranked · 0 matches',{timeout:30_000});
+  await expect(explorer.locator('.explorer-caption').first()).toContainText('Ranking reused from');
+  expect(snapshots).toEqual([110,100]);
+  await page.reload();await unlock(page);await broker.ready(page);
+  await expect(explorer.getByRole('status')).toHaveText('110 ranked · 1 match',{timeout:30_000});
+  await expect(explorer.locator('.explorer-caption').first()).toContainText('Ranking reused from');
+  expect(snapshots).toEqual([110,100,110]);
+  expect(broker.requests.filter(request=>request.pathname==='/v2/assets').length).toBe(catalogs);
   expect(broker.errors).toEqual([]);expect(broker.writes).toEqual([]);
 });
 
@@ -131,7 +162,7 @@ for(const standalone of [false,true])test(`${standalone?'standalone':'developmen
   const catalogReads=broker.requests.filter(request=>request.pathname==='/v2/assets').length,rankingReads=rankings();
   await explorer.getByRole('button',{name:'Refresh scan',exact:true}).click();
   await expect(explorer.getByRole('status')).toHaveText('110 ranked · 1 match',{timeout:10_000});
-  expect(requests()).toBe(completedRequests);expect(rankings()).toBe(rankingReads+1);
+  expect(requests()).toBe(completedRequests);expect(rankings()).toBe(rankingReads);
   expect(broker.requests.filter(request=>request.pathname==='/v2/assets').length).toBe(catalogReads);
   expect(broker.errors).toEqual([]);expect(broker.writes).toEqual([]);
 });

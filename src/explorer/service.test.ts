@@ -11,7 +11,7 @@ const fixture=explorerBars(),flat=explorerBars('1Hour',true).bars;
 function data(reads:ExplorerReads,now:()=>number){const rankings=new VolumeRankings(reads,now);return {...reads,ranking:rankings.get.bind(rankings)};}
 function setup(count=250){
   const assets=Array.from({length:count},(_,i)=>({symbol:'S'+i,name:'Instrument '+i}));
-  const snapshots:Record<string,ExplorerSnapshot>=Object.fromEntries(assets.map((a,i)=>[a.symbol,{...fixture.snapshot,daily:{...fixture.snapshot.daily!,v:count-i}}]));
+  const snapshots:Record<string,ExplorerSnapshot>=Object.fromEntries(assets.map((a,i)=>[a.symbol,{...fixture.snapshot,previous:{...fixture.snapshot.previous!,v:count-i}}]));
   const reads={assets:vi.fn(async()=>assets),calendar:vi.fn(async()=>fixture.sessions),
     snapshots:vi.fn(async(symbols:string[])=>Object.fromEntries(symbols.map(s=>[s,snapshots[s]]))),
     bars:vi.fn(async(symbols:string[])=>Object.fromEntries(symbols.map(s=>[s,s==='S104'?fixture.bars:flat])))};
@@ -23,7 +23,7 @@ describe('volume scan lifecycle',()=>{
   it('ranks the whole universe beyond the top 100, then only downloads the requested top N',async()=>{
     const {explorer,reads}=setup();
     await explorer.scan({...DEFAULT_EXPLORER,count:200});
-    expect(explorer.model).toMatchObject({phase:'done',universe:250,covered:250,total:200,progress:200,volumeDate:'2026-09-17'});
+    expect(explorer.model).toMatchObject({phase:'done',universe:250,covered:250,total:200,progress:200,volumeDate:'2026-09-16'});
     expect(reads.snapshots.mock.calls.map(c=>c[0].length)).toEqual([200,50]);
     expect(reads.bars.mock.calls.flatMap(c=>c[0])).toEqual(Array.from({length:200},(_,i)=>'S'+i));
     expect(explorer.model.rows[104]).toMatchObject({symbol:'S104',rank:105,analysis:{qualifies:true}});
@@ -31,8 +31,8 @@ describe('volume scan lifecycle',()=>{
   });
   it('selects and downloads the top N by USD turnover instead of number of shares',async()=>{
     const {explorer,reads,snapshots}=setup(110);
-    snapshots.S0.daily={...snapshots.S0.daily!,o:1,h:1,l:1,c:1,vw:1};
-    snapshots.S109.daily={...snapshots.S109.daily!,o:1000,h:1000,l:1000,c:1000,v:50,vw:1000};
+    snapshots.S0.previous={...snapshots.S0.previous!,o:1,h:1,l:1,c:1,vw:1};
+    snapshots.S109.previous={...snapshots.S109.previous!,o:1000,h:1000,l:1000,c:1000,v:50,vw:1000};
     await explorer.scan({...DEFAULT_EXPLORER,count:100});
     expect(reads.bars.mock.calls.flatMap(call=>call[0])).toEqual(['S109',...Array.from({length:99},(_,i)=>'S'+(i+1))]);
     expect(explorer.model.rows[0]).toMatchObject({symbol:'S109',rank:1,dollarVolume:50000});
@@ -131,7 +131,7 @@ describe('volume scan lifecycle',()=>{
     const {explorer,reads,snapshots}=setup(110);
     await explorer.scan(DEFAULT_EXPLORER);
     const historyReads=reads.bars.mock.calls.length,snapshotReads=reads.snapshots.mock.calls.length;
-    snapshots.S109={...snapshots.S109,daily:{...snapshots.S109.daily!,v:1000}};
+    snapshots.S109={...snapshots.S109,previous:{...snapshots.S109.previous!,v:1000}};
     await explorer.scan({...DEFAULT_EXPLORER,minRewardRisk:3},true);
     expect(reads.assets).toHaveBeenCalledOnce();expect(reads.calendar).toHaveBeenCalledOnce();
     expect(reads.bars).toHaveBeenCalledTimes(historyReads);expect(reads.snapshots).toHaveBeenCalledTimes(snapshotReads+1);
@@ -143,13 +143,30 @@ describe('volume scan lifecycle',()=>{
     const assets=Array.from({length:110},(_,i)=>({symbol:'S'+i,name:'Instrument '+i}));
     const reads:ExplorerReads={assets:vi.fn(async()=>assets),calendar:async()=>fixture.sessions,bars:async()=>({}),
       snapshots:vi.fn(async(symbols:string[])=>Object.fromEntries(symbols.map((symbol,i)=>[symbol,{...fixture.snapshot,
-        price:now>EXPLORER_NOW&&symbol==='S0'?.5:100,priceAt:now,daily:{...fixture.snapshot.daily!,v:110-i}}])))};
+        price:now>EXPLORER_NOW&&symbol==='S0'?.5:100,priceAt:now,previous:{...fixture.snapshot.previous!,v:110-i}}])))};
     const explorer=new VolumeExplorer(data(reads,()=>now),()=>now);
-    await explorer.scan({...DEFAULT_EXPLORER,count:100});now+=5*60_000;
+    await explorer.scan({...DEFAULT_EXPLORER,count:100});now+=3*3600_000;
     await explorer.scan({...DEFAULT_EXPLORER,count:100,timeframe:'1Day'});
     expect(reads.assets).toHaveBeenCalledOnce();
     expect(vi.mocked(reads.snapshots).mock.calls.map(call=>call[0].length)).toEqual([110,100]);
     expect(explorer.model).toMatchObject({phase:'done',rankedAt:EXPLORER_NOW,rankingReused:true,covered:110});
     expect(explorer.model.rows).toHaveLength(99);expect(explorer.model.rows[0]).toMatchObject({symbol:'S1',rank:1,snapshot:{priceAt:now}});
+  });
+  it('switches the cached ranking to the new completed day after extended trading ends',async()=>{
+    let now=EXPLORER_NOW;
+    const reads:ExplorerReads={assets:vi.fn(async()=>[{symbol:'AAA',name:'Alpha'},{symbol:'BBB',name:'Beta'}]),
+      calendar:async()=>fixture.sessions,bars:async()=>({}),snapshots:async()=>({
+        AAA:{...fixture.snapshot,daily:{...fixture.snapshot.daily!,v:10},previous:{...fixture.snapshot.previous!,v:100}},
+        BBB:{...fixture.snapshot,daily:{...fixture.snapshot.daily!,v:100},previous:{...fixture.snapshot.previous!,v:10}},
+      })};
+    const explorer=new VolumeExplorer(data(reads,()=>now),()=>now);
+    await explorer.scan(DEFAULT_EXPLORER);
+    expect(explorer.model).toMatchObject({volumeDate:'2026-09-16',rankingReused:false});
+    expect(explorer.model.rows[0].symbol).toBe('AAA');
+    now=Date.parse('2026-09-18T00:01:00Z');await explorer.scan(DEFAULT_EXPLORER);
+    expect(explorer.model).toMatchObject({volumeDate:'2026-09-17',rankingReused:false});
+    expect(explorer.model.rows[0].symbol).toBe('BBB');
+    now+=3600_000;await explorer.scan(DEFAULT_EXPLORER);
+    expect(explorer.model.rankingReused).toBe(true);expect(reads.assets).toHaveBeenCalledTimes(2);
   });
 });

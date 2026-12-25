@@ -4,8 +4,26 @@ import { DEFAULT_EXPLORER } from './types';
 import { EXPLORER_NOW,explorerBars } from '../../e2e/support/explorer-bars';
 import { longTrendline } from '../../e2e/support/long-trendline';
 import { recentTrendline } from '../../e2e/support/recent-trendline';
+import { calendarTimeToUtc } from '../core/exchange-session';
 
 describe('volume explorer analysis',()=>{
+  it('keeps yesterday’s volume through regular and extended hours, then skips holidays and weekends',()=>{
+    const sessions=['2026-12-23','2026-12-24','2026-12-28'].map(date=>({date,open:calendarTimeToUtc(date,'09:30'),close:calendarTimeToUtc(date,date==='2026-12-24'?'13:00':'16:00')}));
+    for(const [date,time,volume,closed,open] of [
+      ['2026-12-24','08:00','2026-12-23','2026-12-23',false],
+      ['2026-12-24','10:00','2026-12-23','2026-12-23',true],
+      ['2026-12-24','13:01','2026-12-23','2026-12-24',false],
+      ['2026-12-24','19:59','2026-12-23','2026-12-24',false],
+      ['2026-12-24','20:00','2026-12-24','2026-12-24',false],
+      ['2026-12-25','12:00','2026-12-24','2026-12-24',false],
+      ['2026-12-27','12:00','2026-12-24','2026-12-24',false],
+      ['2026-12-28','10:00','2026-12-24','2026-12-24',true],
+      ['2026-12-28','16:01','2026-12-24','2026-12-28',false],
+      ['2026-12-28','20:00','2026-12-28','2026-12-28',false],
+    ] as const){
+      expect(scanContext(sessions,calendarTimeToUtc(date,time)),`${date} ${time}`).toMatchObject({volume:{date:volume},closed:{date:closed},open});
+    }
+  });
   it('uses the recent daily resistance in Explorer too, without forcing a qualifying reward/risk',()=>{
     const {snapshot,sessions}=explorerBars(),history=recentTrendline(),price=history.at(-1)!.close;
     const bars=history.map(b=>({t:new Date(b.time*1000).toISOString(),o:b.open,h:b.high,l:b.low,c:b.close,v:b.volume}));

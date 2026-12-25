@@ -1,17 +1,17 @@
 import { accountKey, type AccountScope } from '../core/account';
 import { validatedBarTime } from '../core/bar-history';
 import type { Database } from '../core/database';
+import { tradingDate } from '../core/exchange-session';
 import { validSymbol } from '../core/stock';
 import { volumeRanking } from '../explorer/analysis';
 import { eligibleExplorerPrice, type ExplorerRanking, type ExplorerReads, type ExplorerSession, type ExplorerSnapshot } from '../explorer/types';
 import { SharedRequest } from './shared-request';
 
-export const VOLUME_RANKING_TTL = 15 * 60_000;
 const sameSession = (a: ExplorerSession, b: ExplorerSession) => a.date === b.date && a.open === b.open && a.close === b.close;
 function current(value: ExplorerRanking, session: ExplorerSession, now: number) {
-  if (!sameSession(value.session, session) || now < value.rankedAt || value.rankedAt < session.open) return false;
-  // An intraday snapshot cannot stand in for the final volume after a regular or early close.
-  return now < session.close ? now-value.rankedAt < VOLUME_RANKING_TTL : value.rankedAt >= session.close;
+  // No short TTL for a completed day's volume. Reject older intraday/after-hours
+  // cache entries from the previous policy, and refresh when the source day changes.
+  return sameSession(value.session,session)&&now>=value.rankedAt&&value.rankedAt>=session.close&&tradingDate(value.rankedAt)>session.date;
 }
 function valid(value: ExplorerRanking): boolean {
   if (!value || !value.session || !/^\d{4}-\d{2}-\d{2}$/.test(value.session.date) ||
@@ -59,6 +59,7 @@ export class VolumeRankings {
   async get(session: ExplorerSession, signal: AbortSignal, refresh = false, progress: (checked:number,total:number)=>void = ()=>{}): Promise<ExplorerRanking & {reused:boolean}> {
     signal.throwIfAborted();
     if (this.disposed) throw new DOMException('Market data closed.','AbortError');
+    if(session.close>this.now()||session.date>=tradingDate(this.now()))throw new Error('Volume ranking requires a completed trading day.');
     const pending = this.pending;
     if (pending && !pending.request.controller.signal.aborted && sameSession(pending.session,session)) {
       // An explicit refresh must not accidentally join a cache-only load.
