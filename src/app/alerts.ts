@@ -58,7 +58,7 @@ export class AlertService {
       required.set(JSON.stringify([symbol, alert.line.timeframe]), [symbol, alert.line.timeframe]);
     for (const [key, history] of this.histories) if (!required.has(key)) { history.stop(); this.histories.delete(key); }
     for (const [key, [symbol, timeframe]] of required) if (!this.histories.has(key))
-      this.histories.set(key, this.market.candles.subscribe(symbol, timeframe, this.schedule));
+      this.histories.set(key, this.market.candles.subscribe(symbol, timeframe, this.schedule, 'alert'));
     this.crossings.retain(ids);
     for (const id of this.prices.keys()) if (!ids.has(id)) this.prices.delete(id);
     const now = this.now(), statuses: Record<string, string> = {}, timelines: Record<string, AlertTimelines[string]> = {};

@@ -1,3 +1,6 @@
+import { marketRefreshDue } from './refresh-policy';
+import type { ReadPriority } from './read-scheduler';
+import { chartFeed } from '../core/chart-symbol';
 import { chartSymbol } from '../core/chart-symbol';
 import { candles, liveCandle } from '../core/candles';
 import { isObservation } from '../core/reference';
@@ -16,7 +19,7 @@ export interface CandleSubscription {
 type Listener = (state: CandleState) => void;
 type Read = (symbol: string, timeframe: Timeframe, signal: AbortSignal, older: boolean, cached?: (bars: Bar[]) => void) => Promise<Bar[]>;
 interface Entry {
-  symbol: string; timeframe: Timeframe; model: CandleState; listeners: Set<Listener>; controller: AbortController;
+  symbol: string; timeframe: Timeframe; model: CandleState; listeners: Map<Listener,ReadPriority>; refreshedAt: number; retryAt: number; failures: number; controller: AbortController;
   history?: Bar[];
   timer?: ReturnType<typeof setInterval>; refreshing?: Promise<void>; extending?: Promise<void>;
 }
@@ -31,21 +34,22 @@ export class CandleSubscriptions {
   private joins = 0;
   constructor(private readonly read: Read, readonly source: (symbol: string, timeframe: Timeframe) => string,
     private readonly quote: (symbol: string) => Quote | undefined = () => undefined,
-    private readonly calendar?: (symbol: string, bars: Bar[], signal: AbortSignal) => Promise<SessionCalendar | undefined>) {}
+    private readonly calendar?: (symbol: string, bars: Bar[], signal: AbortSignal) => Promise<SessionCalendar | undefined>,
+    private readonly now: () => number = Date.now) {}
 
-  subscribe(ticker: string, timeframe: Timeframe, listener: Listener): CandleSubscription {
+  subscribe(ticker: string, timeframe: Timeframe, listener: Listener, priority: ReadPriority = 'visible'): CandleSubscription {
     if (this.disposed) throw new Error('This candle session is closed.');
     const symbol = chartSymbol(ticker), key = JSON.stringify([symbol, timeframe]);
     let entry = this.entries.get(key);
     if (!entry) {
-      entry = {symbol, timeframe, model: initial(this.source(symbol, timeframe), symbol), listeners: new Set(), controller: new AbortController()};
+      entry = {symbol, timeframe, model: initial(this.source(symbol, timeframe), symbol), listeners: new Map(), refreshedAt:0, retryAt:0, failures:0, controller: new AbortController()};
       this.entries.set(key, entry);
       entry.timer = setInterval(() => void this.refresh(entry!, 'poll'), isObservation(symbol) ? 3600_000 : 30_000);
       void this.refresh(entry, 'initial');
     } else this.joins++;
     // Each consumer owns its subscription, even if it supplies the same callback.
     const notify: Listener = state => listener(state);
-    entry.listeners.add(notify);
+    entry.listeners.set(notify,priority);
     listener(entry.model);
     const selected = entry;
     let stopped = false;
@@ -60,6 +64,10 @@ export class CandleSubscriptions {
     };
   }
 
+  priority(symbol: string, timeframe: Timeframe): ReadPriority {
+    const priorities=[...(this.entries.get(JSON.stringify([symbol,timeframe]))?.listeners.values() ?? [])];
+    return priorities.includes('visible')?'visible':priorities.includes('alert')?'alert':'background';
+  }
   /** Apply quotes once per series; feed changes and invalidation reset every consumer together. */
   sync() {
     for (const entry of this.entries.values()) {
@@ -71,6 +79,7 @@ export class CandleSubscriptions {
       }
       entry.controller.abort(); entry.controller = new AbortController();
       entry.refreshing = entry.extending = entry.history = undefined;
+      entry.refreshedAt=entry.retryAt=entry.failures=0;
       this.publish(entry, initial(source, entry.symbol));
       void this.refresh(entry, 'initial');
     }
@@ -82,7 +91,7 @@ export class CandleSubscriptions {
   private publish(entry: Entry, patch: Partial<CandleState>) {
     if (entry.controller.signal.aborted || this.disposed) return;
     entry.model = {...entry.model, ...patch};
-    for (const listener of entry.listeners) listener(entry.model);
+    for (const listener of entry.listeners.keys()) listener(entry.model);
   }
   private history(entry: Entry, history: Bar[], patch: Partial<CandleState> = {}) {
     // A changed broker response is authoritative, including corrections. Reusing the
@@ -95,6 +104,8 @@ export class CandleSubscriptions {
     if (entry.refreshing || entry.extending) return entry.refreshing ?? entry.extending!;
     if (entry.controller.signal.aborted) return Promise.resolve();
     const {signal} = entry.controller;
+    if (reason==='poll' && (this.now()<entry.retryAt || (!entry.model.error && !!entry.model.bars.length && !marketRefreshDue(entry.model.calendar,
+      chartFeed(entry.symbol,entry.model.source.includes('/boats/')?'boats':'sip'),entry.refreshedAt,this.now())))) return Promise.resolve();
     const pending = Promise.resolve().then(async () => {
       if (signal.aborted) return;
       this.reads[reason]++;
@@ -107,7 +118,10 @@ export class CandleSubscriptions {
         } : undefined);
         if (!signal.aborted) this.history(entry,bars);
         const calendar = await this.loadCalendar(entry,bars,signal);
-        if (!signal.aborted) this.history(entry, bars, {loading: false, error: '',calendar});
+        if (!signal.aborted) {
+          entry.refreshedAt=this.now(); entry.retryAt=entry.failures=0;
+          this.history(entry, bars, {loading: false, error: '',calendar});
+        }
       } catch (error) { if (!signal.aborted) this.failed(entry, error); }
     }).finally(() => { if (entry.refreshing === pending) entry.refreshing = undefined; });
     entry.refreshing = pending;
@@ -145,6 +159,7 @@ export class CandleSubscriptions {
     return calendar;
   }
   private failed(entry: Entry, error: unknown) {
+    entry.retryAt=this.now()+Math.min(300_000,30_000*2**Math.min(entry.failures++,4));
     this.publish(entry, {loading: false, error: (entry.model.bars.length ? 'Showing cached candles. ' : '') +
       (error instanceof Error ? error.message : 'Chart history unavailable.')});
   }

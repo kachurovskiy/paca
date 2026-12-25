@@ -1,3 +1,4 @@
+import { SessionCalendar } from '../core/session-calendar';
 import { nextDate } from '../core/exchange-session';
 import type { MarketSession } from '../core/types';
 import { SharedRequest } from './shared-request';
@@ -10,6 +11,8 @@ export class MarketCalendar {
   private windows: Window[] = [];
   private pending = new Set<{start:string; end:string; request:SharedRequest<MarketSession[]>}>();
   private disposed = false;
+  private view?: SessionCalendar;
+  get current() { return this.view; }
   constructor(private readonly read: Read, private readonly now = Date.now) {}
   async get(start: string, end: string, signal: AbortSignal): Promise<MarketSession[]> {
     signal.throwIfAborted();
@@ -31,6 +34,7 @@ export class MarketCalendar {
         const values = await this.read(first,last,requestSignal);
         requestSignal.throwIfAborted();
         this.windows.push({start:first,end:last,values,checkedAt:this.now()});
+        this.view = new SessionCalendar([...new Map(this.windows.flatMap(window=>window.values.map(session=>[session.date,session] as const))).values()]);
         if (this.windows.length > 64) this.windows.shift();
         return values;
       });

@@ -153,3 +153,16 @@ it('retains downloaded candles if their calendar is temporarily unavailable',asy
   expect(subscription.model.bars).toHaveLength(1);
   expect(subscription.model.error).toContain('Calendar offline');
 });
+
+it('stops closed-session polls, resumes at the next open, and gives a joined chart priority over an alert',async()=>{
+  const date='2026-09-17',next='2026-09-18';
+  const calendar=new SessionCalendar([date,next].map(date=>({date,open:Date.parse(date+'T13:30Z'),close:Date.parse(date+'T20:00Z'),extendedOpen:Date.parse(date+'T08:00Z'),extendedClose:Date.parse(date+'T23:59Z')})));
+  vi.setSystemTime(Date.parse('2026-09-18T00:05Z'));
+  const read=vi.fn(async()=>[bar(17)]),store=new CandleSubscriptions(read,source,undefined,async()=>calendar);stores.push(store);
+  const alert=store.subscribe('SPY','1Hour',vi.fn(),'alert');await settle();
+  const chart=store.subscribe('SPY','1Hour',vi.fn());expect(store.priority('SPY','1Hour')).toBe('visible');
+  chart.stop();expect(store.priority('SPY','1Hour')).toBe('alert');
+  await vi.advanceTimersByTimeAsync(60_000);expect(read).toHaveBeenCalledOnce();
+  vi.setSystemTime(Date.parse('2026-09-18T08:00Z'));await vi.advanceTimersByTimeAsync(30_000);expect(read).toHaveBeenCalledTimes(2);
+  alert.stop();
+});

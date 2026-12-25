@@ -43,7 +43,7 @@ export class Session {
     readonly market: Market, readonly portfolio: Portfolio, readonly trading: Trading, readonly taxInstruments: TaxInstruments, readonly taxInterest: TaxInterest, readonly taxCash: TaxCashActivities,
     readonly taxNameChanges: TaxNameChanges, private readonly broker: ReturnType<typeof createBroker>, private readonly db: Database,
     vault: Vault, symbols: string[]) {
-    this.scanData=new ScanData(broker.stockData,market.history,market.calendar!,Date.now,
+    this.scanData=new ScanData(market.batch!,market.history,market.calendar!,Date.now,
       new VolumeRankingStore(db,{broker:'alpaca',accountId,environment}));
     this.explorer=new VolumeExplorer(this.scanData);
     this.schedule=new MarketSchedule((start,end,signal)=>market.calendar!.get(start,end,signal));

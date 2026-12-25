@@ -44,7 +44,7 @@ export class ChartHistory {
   private readonly batches?: BarBatches;
   constructor(private readonly read: MarketReads['getBars'], private readonly now: () => number = Date.now,
     private readonly store?: Stored, private readonly storageError?: (symbol: string) => void,
-    batchRead?: BatchMarketReads['bars']) { if (batchRead) this.batches = new BarBatches(batchRead); }
+    batchRead?: BatchMarketReads['bars'], private readonly settledSince?: (series: Series, now: number, signal: AbortSignal) => Promise<number | undefined>) { if (batchRead) this.batches = new BarBatches(batchRead); }
 
   async range(symbols: string[], timeframe: BatchTimeframe, start: string, end: string,
     completedThrough: number, current: Range['current'], signal: AbortSignal,
@@ -131,6 +131,11 @@ export class ChartHistory {
       if (range && cached && (cached.exhausted || (cached.coverageStart ?? time(cached.bars[0])) <= range.start) &&
           freshRange(cached,range,now)) {
         this.remember(key,cached); return cached.bars;
+      }
+      if (this.settledSince && !range && !options.older && cached?.refreshedAt && cached.bars.length &&
+          (cached.exhausted || cached.bars.length>=CHART_PAGE_BARS || (cached.coverageStart ?? Infinity)<=now-CHART_LOOKBACK[timeframe]*86_400_000)) {
+        const settled=await this.settledSince?.(series,now,requestSignal); alive();
+        if (settled!==undefined && now>=cached.refreshedAt && cached.refreshedAt>=settled && (cached.fetchedThrough ?? 0)>=settled) return cached.bars;
       }
       if (feed === 'index' && !options.older && cached?.loadedAt && now - cached.loadedAt < 14_000) return cached.bars;
       if (feed === 'reference' && cached && now >= cached.checkedAt && now - cached.checkedAt < refreshInterval(symbol)) return cached.bars;

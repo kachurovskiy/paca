@@ -13,6 +13,8 @@ import { CandleSubscriptions } from './candle-subscriptions';
 import { isOvernightTime } from '../core/trading-session';
 import type { BatchMarketReads } from './contracts';
 import { MarketCalendar } from './calendar';
+import { ReadScheduler } from './read-scheduler';
+import { marketRefreshDue, settledMarketSince } from './refresh-policy';
 import { SessionCalendar } from '../core/session-calendar';
 
 export interface MarketModel { quotes: Readonly<Record<string, Quote>>; status: string; error: string; feed: StockFeed;
@@ -39,15 +41,37 @@ export class Market {
   private readonly charts: ChartHistory;
   readonly candles: CandleSubscriptions;
   readonly calendar?: MarketCalendar;
+  readonly batch?: BatchMarketReads;
+  private readonly scheduler = new ReadScheduler();
+  private snapshotsAt = 0;
   readonly history: Pick<ChartHistory, 'range'>;
   model: MarketModel;
   constructor(private readonly reads: MarketReads, private readonly stream: MarketStream, private readonly routeFeed: (feed: StockFeed) => void,
     private readonly now: () => number = Date.now, store?: CandleStore, batchReads?: BatchMarketReads) {
+    this.reads = Object.freeze<MarketReads>({
+      getBars:(symbol,timeframe,options)=>this.scheduler.run(signal=>reads.getBars(symbol,timeframe,{...options,signal}),()=>this.candles?.priority(symbol,timeframe)??'visible',options?.signal),
+      getSnapshots:symbols=>this.scheduler.run(()=>reads.getSnapshots(symbols),'alert'),
+      getTradingDates:(start,end,signal)=>this.scheduler.run(s=>reads.getTradingDates(start,end,s),'visible',signal),
+      getPortfolioHistory:period=>this.scheduler.run(()=>reads.getPortfolioHistory(period),'visible'),
+      getCryptoPairs:reads.getCryptoPairs?()=>this.scheduler.run(()=>reads.getCryptoPairs!(),'background'):undefined,
+      getOptionSnapshots:reads.getOptionSnapshots?(symbol,price,signal)=>this.scheduler.run(s=>reads.getOptionSnapshots!(symbol,price,s),'visible',signal):undefined,
+    });
+    if(batchReads) this.batch=Object.freeze<BatchMarketReads>({
+      assets:signal=>this.scheduler.run(s=>batchReads.assets(s),'background',signal),
+      snapshots:(symbols,signal)=>this.scheduler.run(s=>batchReads.snapshots(symbols,s),'background',signal),
+      calendar:(start,end,signal)=>this.scheduler.run(s=>batchReads.calendar(start,end,s),'visible',signal),
+      bars:(symbols,timeframe,start,end,signal)=>this.scheduler.run(s=>batchReads.bars(symbols,timeframe,start,end,s),
+        ()=>symbols.some(symbol=>this.candles?.priority(symbol,timeframe)==='visible')?'visible':symbols.some(symbol=>this.candles?.priority(symbol,timeframe)==='alert')?'alert':'background',signal),
+    });
     this.model = { quotes: {}, status: 'connecting', error: '', feed: this.expectedFeed(), historyVersion: {} };
-    this.charts = new ChartHistory(reads.getBars.bind(reads), now, store, symbol => {
+    this.charts = new ChartHistory(this.reads.getBars.bind(this.reads), now, store, symbol => {
       this.model = {...this.model, cacheWarning: 'Could not save candles for ' + symbol + '. Check browser storage.'};
       this.publish();
-    },batchReads?.bars.bind(batchReads));
+    },this.batch?.bars.bind(this.batch),async(series,at,signal)=>{
+      if(!this.calendar || (series.feed!=='sip' && series.feed!=='boats'))return undefined;
+      await this.calendar.get(nextDate(new Date(at).toISOString().slice(0,10),-14),nextDate(new Date(at).toISOString().slice(0,10),7),signal);
+      return settledMarketSince(this.calendar.current,series.feed,at);
+    });
     this.history = Object.freeze({range:this.charts.range.bind(this.charts)});
     this.candles = new CandleSubscriptions(this.bars.bind(this), (symbol, timeframe) => {
       const intraday = timeframe.endsWith('Min') || timeframe.endsWith('Hour');
@@ -56,8 +80,8 @@ export class Market {
       if(chartOnly(symbol)||!this.calendar||!bars.length)return undefined;
       const from=nextDate(bars[0].t.slice(0,10),-1),to=nextDate(new Date(Math.max(this.now(),Date.parse(bars.at(-1)!.t))).toISOString().slice(0,10),7);
       return new SessionCalendar(await this.calendar.get(from,to,signal));
-    });
-    if (batchReads) this.calendar = new MarketCalendar(batchReads.calendar.bind(batchReads),now);
+    },now);
+    if (this.batch) this.calendar = new MarketCalendar(this.batch.calendar.bind(this.batch),now);
     this.unsubscribe = stream.addListener({
       onStatus: (status, error) => {
         if (this.disposed) return;
@@ -93,11 +117,12 @@ export class Market {
     this.displayTimer = setInterval(() => { if (this.dirty) { this.model = { ...this.model, quotes: { ...this.quotes } }; this.dirty = false; this.publish(); } }, 250);
     this.pollTimer = setInterval(() => { this.syncFeed(); void this.refresh(); }, 15_000);
   }
+  readDiagnostics() { return this.scheduler.diagnostics(); }
   get feed(): StockFeed { return this.model.feed; }
   private expectedFeed(): StockFeed { return isOvernightTime(this.now()) ? 'boats' : 'sip'; }
   private syncFeed(): void {
     const feed = this.expectedFeed(); if (this.disposed || feed === this.feed) return;
-    this.generation++; this.authenticated = false; this.facts.clear();
+    this.generation++; this.authenticated = false; this.facts.clear(); this.snapshotsAt=0;
     // Historical requests have explicit feed keys; switching the live feed must not discard an ongoing SIP scan.
     for (const symbol of Object.keys(this.quotes)) if (!chartOnly(symbol)) delete this.quotes[symbol];
     this.pending = new Set(this.symbols);
@@ -237,6 +262,7 @@ export class Market {
     this.refreshReferences();
     void this.refreshCrypto();
     if (this.polling || this.disposed) return;
+    if (!marketRefreshDue(this.calendar?.current,this.feed,this.snapshotsAt,this.now())) return;
     for (const symbol of this.symbols) this.pending.add(symbol);
     await this.drainSnapshots();
   }
@@ -244,6 +270,7 @@ export class Market {
     if (this.polling || !this.pending.size) return;
     this.polling = true;
     try {
+      let complete=true;
       // Drain additions that arrive during a request without restarting the watchlist.
       while (this.pending.size && !this.disposed) {
         const generation = this.generation, batch: string[] = [];
@@ -253,7 +280,8 @@ export class Market {
           if (batch.length === 100) break;
         }
         const values = await this.reads.getSnapshots(batch);
-        if (this.disposed || generation !== this.generation) continue;
+        if (this.disposed || generation !== this.generation) {complete=false;continue;}
+        if(batch.some(symbol=>!values[symbol]))complete=false;
         for (const [symbol, snapshot] of Object.entries(values)) {
           if (!this.symbols.has(symbol)) continue;
           // REST supplies session statistics. A newer trade and the current live
@@ -267,6 +295,7 @@ export class Market {
         }
         this.dirty = true;
       }
+      this.snapshotsAt=complete?this.now():0;
       if (this.model.status === 'ready') this.model = { ...this.model, error: '' };
     } catch (error) {
       if (!this.disposed) {
@@ -320,6 +349,7 @@ export class Market {
     this.candles.dispose();
     this.charts.dispose();
     this.calendar?.dispose();
+    this.scheduler.dispose();
 
     this.cryptoSubscription?.stop();
     this.unsubscribe(); this.stream.removeOwner('market'); this.listeners.clear(); this.facts.clear();

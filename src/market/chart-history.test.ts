@@ -169,3 +169,12 @@ it('invalidates pending reads only for the cleared symbol and waits for deletion
   expect(store.clear).toHaveBeenCalledWith('SPY');
   history.dispose();
 });
+
+it('reuses a settled full chart across subscriptions but still loads explicit older history',async()=>{
+  const now=NOW, stored:CandleWindow={bars:[{t:'2026-09-16T04:00Z',o:10,h:11,l:9,c:10,v:100}],checkedAt:now,exhausted:false,
+    coverageStart:Date.parse('2000-01-01'),fetchedThrough:now,refreshedAt:now};
+  const store={load:vi.fn(async()=>stored),save:vi.fn(async()=>{}),clear:vi.fn(async()=>{})};
+  const read=vi.fn<MarketReads['getBars']>(async()=>[]),history=new ChartHistory(read,()=>now,store,undefined,undefined,async()=>now-60_000);
+  expect(await history.getBars('SPY','1Day')).toEqual(stored.bars);expect(read).not.toHaveBeenCalled();
+  await history.getBars('SPY','1Day',{older:true});expect(read).toHaveBeenCalled();history.dispose();
+});
