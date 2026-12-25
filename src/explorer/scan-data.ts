@@ -1,13 +1,13 @@
-import type { ExplorerAsset, ExplorerData, ExplorerReads } from '../explorer/types';
-import { scanContext } from '../explorer/analysis';
+import type { ExplorerAsset, ExplorerData, ExplorerReads } from './types';
+import { scanContext } from './analysis';
 import { nextDate, tradingDate } from '../core/exchange-session';
 import { lowerBound } from '../core/bar-history';
 import type { Bar } from '../core/types';
-import { ChartHistory } from './chart-history';
-import { MarketCalendar } from './calendar';
-import { SharedRequest } from './shared-request';
+import type { ChartHistory } from '../market/chart-history';
+import { MarketCalendar } from '../market/calendar';
+import { SharedRequest } from '../market/shared-request';
 import { VolumeRankings, type VolumeRankingStore } from './volume-ranking';
-import { settledHistorySince } from './history-freshness';
+import { settledHistorySince } from '../market/history-freshness';
 
 /** Scan reads use the same raw candle repository as full charts. Filtering happens only in analysis. */
 export class ScanData implements ExplorerData {
@@ -15,7 +15,7 @@ export class ScanData implements ExplorerData {
   private pending?: SharedRequest<ExplorerAsset[]>;
   private disposed = false;
   private readonly rankings: VolumeRankings;
-  constructor(private readonly reads: ExplorerReads, private readonly history: ChartHistory,
+  constructor(private readonly reads: ExplorerReads, private readonly history: Pick<ChartHistory, 'range'>,
     private readonly sessions: MarketCalendar, private readonly now = Date.now, store?: VolumeRankingStore) {
     this.rankings = new VolumeRankings({assets:signal=>this.assets(signal),snapshots:reads.snapshots.bind(reads)},now,store);
   }

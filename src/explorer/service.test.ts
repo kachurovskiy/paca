@@ -4,8 +4,8 @@ import { DEFAULT_EXPLORER,type ExplorerData,type ExplorerReads,type ExplorerSnap
 import { EXPLORER_NOW,explorerBars } from '../../e2e/support/explorer-bars';
 import { ChartHistory } from '../market/chart-history';
 import { MarketCalendar } from '../market/calendar';
-import { ScanData } from '../market/scan-data';
-import { VolumeRankings } from '../market/volume-ranking';
+import { ScanData } from './scan-data';
+import { VolumeRankings } from './volume-ranking';
 
 const fixture=explorerBars(),flat=explorerBars('1Hour',true).bars;
 function data(reads:ExplorerReads,now:()=>number):ExplorerData{const rankings=new VolumeRankings(reads,now);return {...reads,ranking:rankings.get.bind(rankings),

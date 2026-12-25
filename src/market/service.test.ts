@@ -1,5 +1,6 @@
 import { expect, it, vi } from 'vitest';
 import { Market } from './service';
+import { ScanData } from '../explorer/scan-data';
 import type { MarketReads, MarketStream } from '../broker/reads';
 import type { StreamHandlers } from '../core/stream';
 import type { Quote } from '../core/types';
@@ -33,19 +34,20 @@ it('keeps scan candles when the live quote feed changes and shares calendar read
     bars:vi.fn(async()=>({AAA:fixture.bars}))};
   const market=new Market({getSnapshots:vi.fn(async()=>({})),getBars:vi.fn(),getTradingDates,getPortfolioHistory:vi.fn()},
     {addListener:()=>()=>{},setOwnerSubscriptions:vi.fn(),removeOwner:vi.fn()},routeFeed,()=>at,undefined,reads);
+  const scans=new ScanData(reads,market.history,market.calendar!,()=>at);
   try {
     const from='2026-03-17T20:01:00.000Z',end=new Date(at).toISOString(),signal=new AbortController().signal;
-    await market.scans!.bars(['AAA'],'1Hour',from,end,signal);
+    await scans.bars(['AAA'],'1Hour',from,end,signal);
     at=Date.parse('2026-09-18T00:01:00Z');await vi.advanceTimersByTimeAsync(15_000);
     expect(routeFeed).toHaveBeenCalledWith('boats');
     at=EXPLORER_NOW; // Query the same completed scan after the live feed switch.
-    await market.scans!.bars(['AAA'],'1Hour',from,end,signal);
+    await scans.bars(['AAA'],'1Hour',from,end,signal);
     expect(reads.bars).toHaveBeenCalledOnce();
     await market.calendar!.get('2026-09-18','2027-04-15',signal);
     const calls=reads.calendar.mock.calls.length;
     await market.futureSessions('2026-09-17',signal);
     expect(reads.calendar).toHaveBeenCalledTimes(calls);expect(getTradingDates).not.toHaveBeenCalled();
-  } finally {market.dispose();vi.useRealTimers();}
+  } finally {scans.dispose();market.dispose();vi.useRealTimers();}
 });
 
 it('keeps crypto subscriptions, snapshots and reconnects out of stock execution quotes', async () => {

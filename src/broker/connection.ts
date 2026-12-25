@@ -5,14 +5,14 @@ import { type AccountReads, type AssetReads, type BrokerMutations, type Interest
 import type { MarketReads, MarketStream } from './reads';
 import { AlpacaStream } from './stream';
 import { ApiActivity } from '../core/api-activity';
-import type { ExplorerReads } from '../explorer/types';
+import type { BatchMarketReads } from '../market/contracts';
 
 /** Credentials and concrete clients never leave this adapter. Facades are actual objects. */
 export function createBroker(credentials: Credentials, feed: StockFeed = 'sip') {
   const activity = new ApiActivity();
   const api = new AlpacaApi(credentials, activity);
-  const explorer:ExplorerReads=Object.freeze({assets:api.explorer.assets.bind(api.explorer),snapshots:api.explorer.snapshots.bind(api.explorer),
-    calendar:api.explorer.calendar.bind(api.explorer),bars:api.explorer.bars.bind(api.explorer)});
+  const stockData:BatchMarketReads=Object.freeze({assets:api.stockData.assets.bind(api.stockData),snapshots:api.stockData.snapshots.bind(api.stockData),
+    calendar:api.stockData.calendar.bind(api.stockData),bars:api.stockData.bars.bind(api.stockData)});
   const handlers = { onStatus: () => {}, onTrade: () => {}, onQuote: () => {} };
   const socket = new AlpacaStream(credentials, handlers, feed);
   const crypto = new AlpacaStream(credentials, handlers, 'crypto');
@@ -41,7 +41,7 @@ export function createBroker(credentials: Credentials, feed: StockFeed = 'sip') 
     },
     addListener: socket.addListener.bind(socket),
     setOwnerSubscriptions: socket.setOwnerSubscriptions.bind(socket), removeOwner: socket.removeOwner.bind(socket) });
-  return { activity, account, assets, orderHistory, interest, taxCash, nameChanges, market, explorer, mutations, stream,
+  return { activity, account, assets, orderHistory, interest, taxCash, nameChanges, market, stockData, mutations, stream,
     routeFeed: socket.setFeed.bind(socket),
     connect: () => socket.connect(),
     stopReads: () => { api.abortReads(); socket.dispose(); crypto.dispose(); },

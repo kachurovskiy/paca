@@ -2,24 +2,16 @@ import type { Bar, MarketSession } from '../core/types';
 import type { AutoTrendline } from '../charting/auto-trendlines';
 import type { Candle } from '../charting/types';
 import type { BarHistoryResult } from '../core/bar-history';
+import type { BatchTimeframe, MarketAsset, StockSnapshot, BatchMarketReads } from '../market/contracts';
 
-export type ExplorerTimeframe = '1Hour' | '1Day';
-export interface ExplorerAsset { symbol: string; name: string }
-export interface ExplorerSnapshot {
-  price: number | null; priceAt: number | null;
-  bid: number | null; ask: number | null; quoteAt: number | null;
-  daily?: Bar; previous?: Bar;
-}
+export type ExplorerTimeframe = BatchTimeframe;
+export type ExplorerAsset = MarketAsset;
+export type ExplorerSnapshot = StockSnapshot;
 export type ExplorerSession = MarketSession;
 export interface ExplorerOptions { count: number; timeframe: ExplorerTimeframe; minRewardRisk: number; recentBars: number }
 export const DEFAULT_EXPLORER: ExplorerOptions = {count:300,timeframe:'1Hour',minRewardRisk:2,recentBars:3};
 export const eligibleExplorerPrice=(price:number|null|undefined):price is number=>price!=null&&Number.isFinite(price)&&price>=1&&price<=1000;
-export interface ExplorerReads {
-  assets(signal: AbortSignal): Promise<ExplorerAsset[]>;
-  snapshots(symbols: string[], signal: AbortSignal): Promise<Record<string,ExplorerSnapshot>>;
-  calendar(start: string, end: string, signal: AbortSignal): Promise<ExplorerSession[]>;
-  bars(symbols: string[], timeframe: ExplorerTimeframe, start: string, end: string, signal: AbortSignal): Promise<Record<string,Bar[]>>;
-}
+export type ExplorerReads = BatchMarketReads;
 export interface ExplorerRanking {
   session: ExplorerSession; rankedAt: number; universe: number; covered: number; rows: ExplorerRow[];
 }

@@ -18,7 +18,8 @@ import { TaxNameChanges } from '../taxes/name-change-import';
 import { VolumeExplorer } from '../explorer/service';
 import { MarketSchedule } from '../market/schedule';
 import { OrderHistory } from '../portfolio/orders';
-import { VolumeRankingStore } from '../market/volume-ranking';
+import { VolumeRankingStore } from '../explorer/volume-ranking';
+import { ScanData } from '../explorer/scan-data';
 import { WorkspaceStore } from './workspace-store';
 import { AlertService } from './alerts';
 
@@ -37,11 +38,14 @@ export class Session {
   private readonly unwatchWorkspace: () => void;
   private watched: string[] = [];
   private subscriptionKey?: string;
+  private readonly scanData: ScanData;
   private constructor(readonly environment: 'paper' | 'live', readonly accountId: string,
     readonly market: Market, readonly portfolio: Portfolio, readonly trading: Trading, readonly taxInstruments: TaxInstruments, readonly taxInterest: TaxInterest, readonly taxCash: TaxCashActivities,
     readonly taxNameChanges: TaxNameChanges, private readonly broker: ReturnType<typeof createBroker>, private readonly db: Database,
     vault: Vault, symbols: string[]) {
-    this.explorer=new VolumeExplorer(market.scans!);
+    this.scanData=new ScanData(broker.stockData,market.history,market.calendar!,Date.now,
+      new VolumeRankingStore(db,{broker:'alpaca',accountId,environment}));
+    this.explorer=new VolumeExplorer(this.scanData);
     this.schedule=new MarketSchedule((start,end,signal)=>market.calendar!.get(start,end,signal));
     this.orderHistory=new OrderHistory(broker.orderHistory);
     this.workspace = new WorkspaceStore(vault, symbols);
@@ -63,7 +67,7 @@ export class Session {
       const scope = { broker: 'alpaca', accountId: account.id, environment: credentials.environment };
       owner = await AccountOwnership.acquire(scope); active(); db = await openDatabase(vault.cipher, vault.databaseName); active();
       const storage = new ExecutionStore(db);
-      const market = new Market(broker.market, broker.stream, broker.routeFeed, Date.now, new CandleStore(db, scope), broker.explorer, new VolumeRankingStore(db, scope));
+      const market = new Market(broker.market, broker.stream, broker.routeFeed, Date.now, new CandleStore(db, scope), broker.stockData);
       const trading = new Trading(owner, broker.account, broker.mutations, market, storage, Date.now, () => vault.assertUnlocked());
       const portfolio = new Portfolio(broker.account, broker.market, trading, new HistoryStore(db, scope));
       const taxInstruments = new TaxInstruments(broker.assets, vault, credentials.environment, account.id);
@@ -98,7 +102,7 @@ export class Session {
     const workspaceSaved = this.workspace.dispose();
     const settled = this.trading.dispose();
     clearInterval(this.timer); this.unwatchPositions(); this.portfolio.dispose(); this.market.dispose(); this.taxInstruments.dispose(); this.taxInterest.dispose(); this.taxCash.dispose();
-    this.taxNameChanges.dispose(); this.explorer.dispose(); this.schedule.dispose(); this.orderHistory.dispose(); this.broker.stopReads();
+    this.taxNameChanges.dispose(); this.explorer.dispose(); this.scanData.dispose(); this.schedule.dispose(); this.orderHistory.dispose(); this.broker.stopReads();
     await Promise.all([settled, workspaceSaved]); this.broker.dispose(); this.db.close();
   }
 }

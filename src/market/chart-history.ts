@@ -7,7 +7,7 @@ import type { StockFeed } from '../core/stream';
 import { CHART_LOOKBACK, CHART_PAGE_BARS, CHART_HISTORY_START, orderedBars, type BarHistoryResult } from '../core/bar-history';
 import type { CandleStore, CandleWindow, Series } from './candle-store';
 import { tradingDate } from '../core/exchange-session';
-import type { ExplorerReads, ExplorerTimeframe } from '../explorer/types';
+import type { BatchMarketReads, BatchTimeframe } from './contracts';
 import { BarBatches } from './bar-batches';
 import { SharedRequest } from './shared-request';
 
@@ -44,9 +44,9 @@ export class ChartHistory {
   private readonly batches?: BarBatches;
   constructor(private readonly read: MarketReads['getBars'], private readonly now: () => number = Date.now,
     private readonly store?: Stored, private readonly storageError?: (symbol: string) => void,
-    batchRead?: ExplorerReads['bars']) { if (batchRead) this.batches = new BarBatches(batchRead); }
+    batchRead?: BatchMarketReads['bars']) { if (batchRead) this.batches = new BarBatches(batchRead); }
 
-  async range(symbols: string[], timeframe: ExplorerTimeframe, start: string, end: string,
+  async range(symbols: string[], timeframe: BatchTimeframe, start: string, end: string,
     completedThrough: number, current: Range['current'], signal: AbortSignal,
     onCached?: (symbol: string, bars: Bar[]) => void, settledSince?: number): Promise<Record<string,BarHistoryResult>> {
     const range = {start:Date.parse(start),end:Date.parse(end),completedThrough,current,settledSince};
@@ -207,7 +207,7 @@ export class ChartHistory {
     const read = async (start: number, limit: number, end?: number) => {
       const from = new Date(start).toISOString(), through = end ?? range?.end;
       const bars = range && this.batches
-        ? (await this.batches.get(symbol,timeframe as ExplorerTimeframe,from,new Date(through!).toISOString(),signal)).slice(-limit)
+        ? (await this.batches.get(symbol,timeframe as BatchTimeframe,from,new Date(through!).toISOString(),signal)).slice(-limit)
         : await this.read(symbol, timeframe, {extendedHistory: true, signal, limit, feed:feed === 'boats' ? 'boats' : 'sip',
           start:from, end:through === undefined ? undefined : new Date(through).toISOString()});
       if (signal.aborted) throw cancelled();

@@ -1,7 +1,7 @@
 import { describe,expect,it,vi } from 'vitest';
 import { ScanData } from './scan-data';
-import { ChartHistory } from './chart-history';
-import { MarketCalendar } from './calendar';
+import { ChartHistory } from '../market/chart-history';
+import { MarketCalendar } from '../market/calendar';
 import { completedBars, scanContext } from '../explorer/analysis';
 import { EXPLORER_NOW,explorerBars } from '../../e2e/support/explorer-bars';
 import type { Bar, MarketSession } from '../core/types';

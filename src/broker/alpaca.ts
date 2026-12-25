@@ -14,7 +14,7 @@ import type { Account, AssetReference, Bar, Credentials, MarketClock, Order, Ord
 import { AlpacaRequestError, BrokerTransport } from './http';
 import type { OrderHistoryPage, OrderHistoryQuery, TradeActivityQuery } from './capabilities';
 import type { ApiActivity } from '../core/api-activity';
-import { ExplorerApi } from './explorer';
+import { StockDataApi } from './stock-data';
 export { AlpacaRequestError } from './http';
 
 type JsonObject = Record<string, unknown>;
@@ -94,7 +94,7 @@ function mapBar(value: unknown): Bar {
 
 /** Direct browser REST adapter. Credentials live only in this instance and are cleared on dispose. */
 export class AlpacaApi {
-  readonly explorer = new ExplorerApi((path,options)=>this.request(path,options));
+  readonly stockData = new StockDataApi((path,options)=>this.request(path,options));
   readonly environment: 'paper' | 'live';
   private readonly baseUrl: string;
   private readonly transport: BrokerTransport;

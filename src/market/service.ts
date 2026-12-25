@@ -11,10 +11,8 @@ import type { CandleStore } from './candle-store';
 import { ChartHistory } from './chart-history';
 import { CandleSubscriptions } from './candle-subscriptions';
 import { isOvernightTime } from '../core/trading-session';
-import type { ExplorerReads } from '../explorer/types';
+import type { BatchMarketReads } from './contracts';
 import { MarketCalendar } from './calendar';
-import { ScanData } from './scan-data';
-import type { VolumeRankingStore } from './volume-ranking';
 
 export interface MarketModel { quotes: Readonly<Record<string, Quote>>; status: string; error: string; feed: StockFeed;
   historyVersion: Readonly<Record<string, number>>; cacheWarning?: string; cryptoLive?: boolean; cryptoPairs?: readonly string[] }
@@ -40,23 +38,21 @@ export class Market {
   private readonly charts: ChartHistory;
   readonly candles: CandleSubscriptions;
   readonly calendar?: MarketCalendar;
-  readonly scans?: ScanData;
+  readonly history: Pick<ChartHistory, 'range'>;
   model: MarketModel;
   constructor(private readonly reads: MarketReads, private readonly stream: MarketStream, private readonly routeFeed: (feed: StockFeed) => void,
-    private readonly now: () => number = Date.now, store?: CandleStore, scanReads?: ExplorerReads, rankingStore?: VolumeRankingStore) {
+    private readonly now: () => number = Date.now, store?: CandleStore, batchReads?: BatchMarketReads) {
     this.model = { quotes: {}, status: 'connecting', error: '', feed: this.expectedFeed(), historyVersion: {} };
     this.charts = new ChartHistory(reads.getBars.bind(reads), now, store, symbol => {
       this.model = {...this.model, cacheWarning: 'Could not save candles for ' + symbol + '. Check browser storage.'};
       this.publish();
-    },scanReads?.bars.bind(scanReads));
+    },batchReads?.bars.bind(batchReads));
+    this.history = Object.freeze({range:this.charts.range.bind(this.charts)});
     this.candles = new CandleSubscriptions(this.bars.bind(this), (symbol, timeframe) => {
       const intraday = timeframe.endsWith('Min') || timeframe.endsWith('Hour');
       return `${symbol}/${timeframe}/${chartFeed(symbol, intraday ? this.feed : 'sip')}/${this.model.historyVersion[symbol] ?? 0}`;
     }, symbol => this.model.quotes[symbol]);
-    if (scanReads) {
-      this.calendar = new MarketCalendar(scanReads.calendar.bind(scanReads),now);
-      this.scans = new ScanData(scanReads,this.charts,this.calendar,now,rankingStore);
-    }
+    if (batchReads) this.calendar = new MarketCalendar(batchReads.calendar.bind(batchReads),now);
     this.unsubscribe = stream.addListener({
       onStatus: (status, error) => {
         if (this.disposed) return;
@@ -318,7 +314,7 @@ export class Market {
     this.disposed = true; clearInterval(this.displayTimer); clearInterval(this.pollTimer);
     this.candles.dispose();
     this.charts.dispose();
-    this.scans?.dispose(); this.calendar?.dispose();
+    this.calendar?.dispose();
 
     this.cryptoSubscription?.stop();
     this.unsubscribe(); this.stream.removeOwner('market'); this.listeners.clear(); this.facts.clear();

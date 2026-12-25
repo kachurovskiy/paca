@@ -1,16 +1,16 @@
 import type { Bar } from '../core/types';
-import type { ExplorerReads, ExplorerTimeframe } from '../explorer/types';
+import type { BatchMarketReads, BatchTimeframe } from './contracts';
 
 interface Pending {
-  symbol: string; timeframe: ExplorerTimeframe; start: string; end: string; signal: AbortSignal;
+  symbol: string; timeframe: BatchTimeframe; start: string; end: string; signal: AbortSignal;
   resolve: (bars: Bar[]) => void; reject: (error: unknown) => void;
 }
 
 /** Coalesce range reads without giving any one symbol ownership of a whole batch. */
 export class BarBatches {
   private pending: Pending[] = [];
-  constructor(private readonly read: ExplorerReads['bars']) {}
-  get(symbol: string, timeframe: ExplorerTimeframe, start: string, end: string, signal: AbortSignal): Promise<Bar[]> {
+  constructor(private readonly read: BatchMarketReads['bars']) {}
+  get(symbol: string, timeframe: BatchTimeframe, start: string, end: string, signal: AbortSignal): Promise<Bar[]> {
     return new Promise((resolve, reject) => {
       this.pending.push({symbol,timeframe,start,end,signal,resolve,reject});
       if (this.pending.length === 1) queueMicrotask(() => this.flush());

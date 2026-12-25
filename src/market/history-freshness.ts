@@ -1,13 +1,13 @@
 import type { MarketSession } from '../core/types';
 import { calendarTimeToUtc } from '../core/exchange-session';
-import type { ExplorerTimeframe } from '../explorer/types';
+import type { BatchTimeframe } from './contracts';
 
 /** Explore uses regular-session hourly candles, but daily volume includes extended hours.
  * Only a successful fetch after the close plus a late-data allowance can outlive the usual TTL.
  * Calendar dates preserve holidays, early closes and DST. Missing extended bounds use the
  * wider 04:00–20:00 SIP window; BOATS and crypto are not covered by this policy.
  */
-export function settledHistorySince(sessions: readonly MarketSession[], timeframe: ExplorerTimeframe, at: number): number | undefined {
+export function settledHistorySince(sessions: readonly MarketSession[], timeframe: BatchTimeframe, at: number): number | undefined {
   // MarketCalendar returns sessions in order. Only the latest started session
   // matters; avoid converting months of NY timestamps for every scan batch.
   for (let i = sessions.length-1; i >= 0; i--) {
