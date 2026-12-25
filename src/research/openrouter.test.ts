@@ -1,0 +1,57 @@
+import { describe, expect, it, vi } from 'vitest';
+import { OpenRouter } from './openrouter';
+import { parseIdea, rewardRisk } from './types';
+
+const idea = {direction: 'long', pattern: 'Range breakout', summary: 'Price consolidates below resistance.', trigger: 'Close above 100 with volume.', invalidation: 'Below 95.', entry: 100, stop: 95, target: 110};
+const bars = [{time: 1789473600, open: 98, high: 100, low: 97, close: 99, volume: 1000}];
+const image = 'data:image/png;base64,cHVibGljLWNoYXJ0';
+const success = (content = JSON.stringify(idea), finish = 'stop') => ({choices: [{finish_reason: finish, message: {content}}], usage: {cost: .002}});
+const response = (value: unknown, status = 200) => new Response(JSON.stringify(value), {status, headers: {'Content-Type': 'application/json'}});
+describe('OpenRouter boundary', () => {
+  it('sends only public daily data with a vision image, bounded output and strict structured format', async () => {
+    const request = vi.fn<typeof fetch>().mockResolvedValue(response(success()));
+    const result = await new OpenRouter(request).analyze('synthetic-key', 'vendor/vision', 'SPY', bars, image, new AbortController().signal);
+    const [url, init] = request.mock.calls[0], body = JSON.parse(init!.body as string);
+    expect(url).toBe('https://openrouter.ai/api/v1/chat/completions');
+    expect(init).toMatchObject({credentials: 'omit', redirect: 'error', referrerPolicy: 'no-referrer', headers: {Authorization: 'Bearer synthetic-key'}});
+    expect(body).toMatchObject({model: 'vendor/vision', stream: false, max_tokens: 4096, provider: {require_parameters: true}, response_format: {type: 'json_schema', json_schema: {strict: true}}});
+    expect(body.messages[1].content[1]).toEqual({type: 'image_url', image_url: {url: image}});
+    expect(JSON.parse(body.messages[1].content[0].text)).toEqual({symbol: 'SPY', timeframe: '1Day', currency: 'USD', columns: ['date','open','high','low','close','volume'], candles: [['2026-09-15',98,100,97,99,1000]]});
+    expect(init!.body).not.toContain('synthetic-key'); expect(body.tools).toBeUndefined();
+    expect(result).toEqual({idea, cost: .002}); expect(rewardRisk(result.idea)).toBe(2);
+  });
+  it('filters the catalog for vision and structured output without sending a key', async () => {
+    const model = {id: 'vendor/vision', name: 'Vision', architecture: {input_modalities: ['text','image'], output_modalities: ['text']}, supported_parameters: ['structured_outputs'], pricing: {prompt: '0.000001', completion: '0.000002'}};
+    const request = vi.fn<typeof fetch>().mockResolvedValue(response({data: [model, {...model, id: 'text-only', architecture: {input_modalities: ['text']}}, {...model, id: 'no-schema', supported_parameters: []}, null]}));
+    expect(await new OpenRouter(request).models(new AbortController().signal)).toEqual([{id: 'vendor/vision', name: 'Vision', inputPrice: .000001, outputPrice: .000002}]);
+    expect(request.mock.calls[0][1]?.headers).toBeUndefined();
+  });
+  it.each([401, 402, 429, 500])('does not retry or expose provider bodies for HTTP %s', async status => {
+    const request = vi.fn<typeof fetch>().mockResolvedValue(response({error: {message: 'secret-key provider debug'}}, status));
+    const error = await new OpenRouter(request).analyze('secret-key', 'vendor/vision', 'SPY', bars, image, new AbortController().signal).catch(e => e);
+    expect(error.message).toMatch(/OpenRouter/); expect(error.message).not.toContain('secret-key'); expect(request).toHaveBeenCalledTimes(1);
+  });
+  it('does not echo network exceptions, including ones prefixed with the provider name', async () => {
+    const request = vi.fn<typeof fetch>().mockRejectedValue(new Error('OpenRouter secret-key request failed'));
+    await expect(new OpenRouter(request).models(new AbortController().signal)).rejects.toThrow('OpenRouter could not be reached');
+  });
+  it.each([success('{'), success(JSON.stringify(idea), 'length'), success(JSON.stringify({...idea, stop: 101})), {error: {code: 429, message: 'do not echo'}}])('rejects unusable results', async body => {
+    const request = vi.fn<typeof fetch>().mockResolvedValue(response(body));
+    await expect(new OpenRouter(request).analyze('key', 'vendor/vision', 'SPY', bars, image, new AbortController().signal)).rejects.toThrow();
+  });
+  it('propagates cancellation and cleans up the request', async () => {
+    const request = vi.fn<typeof fetch>().mockImplementation((_url, init) => new Promise((_resolve, reject) => init!.signal!.addEventListener('abort', () => reject(new DOMException('Aborted', 'AbortError')))));
+    const abort = new AbortController(), task = new OpenRouter(request).models(abort.signal);
+    abort.abort(); await expect(task).rejects.toMatchObject({name: 'AbortError'}); expect(request).toHaveBeenCalledTimes(1);
+  });
+});
+describe('trade ideas', () => {
+  it('allows abstention and short setups and computes R/R independently', () => {
+    const none = parseIdea({...idea, direction: 'none', entry: null, stop: null, target: null});
+    expect(rewardRisk(none)).toBeNull();
+    expect(rewardRisk(parseIdea({...idea, direction: 'short', stop: 105, target: 90}))).toBe(2);
+  });
+  it.each([{entry: '100'}, {target: Infinity}, {stop: 100}, {summary: 'x'.repeat(1601)}, {direction: 'none'}, {direction: 'short'}])('rejects invalid price or text fields', patch => {
+    expect(() => parseIdea({...idea, ...patch})).toThrow('invalid trade setup');
+  });
+});

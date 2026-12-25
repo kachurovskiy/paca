@@ -7,6 +7,7 @@ import { ExplorerChart } from './explorer-chart';
 import { ChartViewport } from './chart-viewport';
 import { useExplorerScroll, type ExplorerPosition } from './explorer-scroll';
 import './explorer.css';
+import { AiScanPanel } from './ai-scan';
 
 const compact=new Intl.NumberFormat('en-US',{style:'currency',currency:'USD',notation:'compact',maximumFractionDigits:2});
 const stamp=(time:number)=>new Date(time).toLocaleString();
@@ -42,6 +43,7 @@ export function ExplorerView({session,symbols,changeWatchlist,openChart,view,cha
   return <section ref={root} class={`feature-page explorer-page${mode==='grid'?' explorer-grid-view':''}`} aria-label="Volume explorer">
     <div class="page-heading"><div><h1>Volume explorer</h1><p>High-volume US equities · $1–$1,000 · recent upside resistance breaks</p></div>
       <button class={onlyMatches?'primary':''} disabled={!hasResults} onClick={()=>updateView({onlyMatches:!onlyMatches})}>{onlyMatches?'Show all instruments':`Show ${matches} ${matches===1?'match':'matches'}`}</button></div>
+    <AiScanPanel scanner={session.aiScanner} openChart={symbol=>{remember(symbol);openChart({symbol,timeframe:'1Day'});}}/>
     <form class="explorer-controls" onSubmit={event=>{event.preventDefault();scan();}}>
       <label>Top instruments<input aria-label="Top instruments by USD volume" type="number" min="100" max="1000" step="100" required value={settings.count} disabled={running} onInput={e=>setSettings({...settings,count:Number(e.currentTarget.value)})}/></label>
       <label>Timeframe<select aria-label="Explorer timeframe" value={settings.timeframe} disabled={running} onChange={e=>setSettings({...settings,timeframe:e.currentTarget.value as ExplorerTimeframe})}><option value="1Hour">1H · hourly</option><option value="1Day">1D · daily</option></select></label>

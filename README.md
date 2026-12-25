@@ -60,6 +60,16 @@ Green highlights require two completed closes above a resistance trendline, a re
 
 Search by symbol or name, sort by USD volume, reward/risk or breakout age, or select **Matches only**. **Chart** opens the instrument on the scanned timeframe with its resistance line, while **+ Watch** adds it to the watchlist. Opening charts preserves manual drawings and respects drawing sync. Scanning starts when first visiting Explore and continues in the background when opening a chart or switching tabs, so remaining cards finish loading. **Stop scan**, disconnecting or locking the app cancels outstanding work. Results remain until refreshed or disconnected; explicitly stopped cards say **Scan stopped** and can be loaded with **Refresh scan**.
 
+### Optional AI daily chart scan
+
+In **Explore → AI daily chart scan**, add an [OpenRouter API key](https://openrouter.ai/settings/keys), load the compatible vision-model catalog (or enter a model ID), and choose **1–100 top stocks** (default 10). Save settings, then click **Scan daily charts**. The integration is optional: opening the app, saving settings, and returning to Explore never start paid AI requests.
+
+The scan shares Explore's previous-trading-day USD-volume ranking and encrypted candle repository. It sends a dedicated daily candlestick/volume PNG and up to 120 completed, split-adjusted OHLCV rows per stock, requiring at least 60 candles and the latest completed session. Images contain only public market data, without account details, orders, alerts, or user drawings. OpenRouter and the selected model provider process that data under their respective policies. Choose a model supporting [image input](https://openrouter.ai/docs/guides/overview/multimodal/image-understanding) and [structured output](https://openrouter.ai/docs/guides/features/structured-outputs).
+
+Results describe a long/short candidate or no setup, with entry trigger, invalidation, entry/stop/target levels, and a locally calculated reward/risk ratio. Prices are research estimates from the displayed candle date, not live executable quotes. **Review daily chart** opens the stock in Terminal; AI results never place orders. Review every proposed level yourself.
+
+The key uses the existing password-encrypted vault. **Remove API key** disables scanning and deletes the saved key. Findings are encrypted per Alpaca account, survive reloads, and are reused when the model, analysis version and completed candles are unchanged. The archive retains up to 200 symbol/model results. Scans issue one model request at a time and pause on provider errors, with no automatic paid retries. Successful results are saved before the next request. Navigation preserves the running scan; **Stop AI scan**, locking, and disconnecting cancel it. A provider may still charge an already submitted request after cancellation or timeout. OpenRouter spending limits are managed on the key's settings page. Tests mock all provider calls and do not spend credits.
+
 ### Index, forex and economic charts
 
 Use symbol search, Add ticker or Compare. These chart-only symbols have no stock order ticket or trading hotkeys. For a daily or monthly comparison, Paca automatically uses a common interval and matches values by calendar period. Removing the comparison restores your original interval unless you changed it.

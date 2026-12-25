@@ -52,6 +52,7 @@ describe('checked production architecture', () => {
       if (from.startsWith('src/analysis/') && !/^src\/(core|analysis)\//.test(to)) return true;
       if (/^src\/ui\/(chart-pane|chart-history|chart-projection|implied-moves|taxes)\./.test(from) && to==='src/app/session.ts') return true;
       if (from.startsWith('src/core/') && !to.startsWith('src/core/')) return true;
+      if (from.startsWith('src/research/') && /^src\/(app|broker|portfolio|trading|ui)\//.test(to)) return true;
       if (from.startsWith('src/market/') && to.startsWith('src/charting/')) return true;
       if (/^src\/(market|broker)\//.test(from) && to.startsWith('src/explorer/')) return true;
       if (/^src\/(charting|market|portfolio)\//.test(from) && /^src\/broker\/(alpaca|stream|http|connection)\.ts$/.test(to)) return true;

@@ -5,6 +5,89 @@ import { chartLabels } from './support/chart-labels';
 import { alertBells } from './support/alert-bells';
 import { VaultCipher } from '../src/core/vault';
 import { initialWorkspace } from '../src/charting/workspace';
+import { writeFile } from 'node:fs/promises';
+
+for(const standalone of [false,true])test(`${standalone?'standalone':'development'} optional AI daily scan uses vision, stays manual and reuses encrypted results after reload`,async({page},info)=>{
+  const {broker,rankings}=await setup(page,standalone);
+  broker.assetCatalog=broker.assetCatalog.slice(0,2);
+  // Full charts and batch scans must describe the same daily series. Changed prices intentionally invalidate AI findings.
+  await page.route('**/v2/stocks/V000/bars?*',route=>route.fulfill({json:{bars:explorerBars('1Day',true).bars,next_page_token:null}}));
+  const requests:{symbol:string;model:string;image:string}[]=[];
+  let catalogs=0,active=0,peak=0;
+  await page.route('https://openrouter.ai/api/v1/**',async route=>{
+    if(route.request().url().includes('/models')){
+      catalogs++;
+      expect(route.request().headers().authorization).toBeUndefined();
+      await route.fulfill({json:{data:[{id:'test/vision',name:'Test vision',architecture:{input_modalities:['text','image'],output_modalities:['text']},supported_parameters:['structured_outputs'],pricing:{prompt:'0.000001',completion:'0.000002'}}]}});
+      return;
+    }
+    const body=route.request().postDataJSON(),data=JSON.parse(body.messages[1].content[0].text),image=body.messages[1].content[1].image_url.url;
+    expect(route.request().headers().authorization).toBe('Bearer synthetic-openrouter-key');
+    expect(data.timeframe).toBe('1Day');expect(data.candles.length).toBeGreaterThanOrEqual(60);
+    expect(data.candles.at(-1)[0]).toBe('2026-09-17');expect(image).toMatch(/^data:image\/png;base64,/);
+    requests.push({symbol:data.symbol,model:body.model,image});active++;peak=Math.max(peak,active);
+    await route.fulfill({json:{choices:[{finish_reason:'stop',message:{content:JSON.stringify({direction:data.symbol==='V000'?'long':'none',pattern:data.symbol==='V000'?'Range breakout':'No clear setup',summary:'Synthetic chart research.',trigger:'Close above resistance with volume.',invalidation:'A close below support.',entry:data.symbol==='V000'?100:null,stop:data.symbol==='V000'?95:null,target:data.symbol==='V000'?110:null})}}],usage:{cost:.002}}});
+    active--;
+  });
+  await page.getByRole('link',{name:'explore',exact:true}).click();
+  const panel=page.getByLabel('AI daily chart scanner');
+  await panel.locator(':scope > summary').click();
+  expect(requests).toEqual([]);expect(catalogs).toBe(0);
+  await expect(panel.getByRole('button',{name:'Scan daily charts',exact:true})).toBeDisabled();
+  await panel.getByRole('button',{name:'Load vision models'}).click();
+  await expect(panel.locator('datalist option')).toHaveCount(1);
+  await panel.getByLabel('OpenRouter API key',{exact:true}).fill('synthetic-openrouter-key');
+  await panel.getByLabel('OpenRouter model',{exact:true}).fill('test/vision');
+  await panel.getByLabel('AI stock count').fill('2');
+  await panel.getByRole('button',{name:'Save AI settings'}).click();
+  await expect(panel.getByLabel('OpenRouter API key',{exact:true})).toHaveValue('');
+  await expect(page.locator('.explorer-progress')).toContainText('2 ranked');
+  const ranked=rankings();
+  await panel.getByRole('button',{name:'Scan daily charts',exact:true}).click();
+  await expect(panel.getByRole('status')).toContainText('Scan complete · 2 reviewed · 1 potential setup');
+  expect(requests.map(r=>r.symbol)).toEqual(['V000','V001']);expect(peak).toBe(1);expect(rankings()).toBe(ranked);
+  await expect(panel.getByLabel('V000 AI review')).toContainText('2.00:1 reward/risk');
+  await expect(panel.getByLabel('V001 AI review')).toContainText('No setup');
+  await panel.getByLabel('Potential setups only').check();await expect(panel.locator('.ai-result')).toHaveCount(1);
+  await writeFile(info.outputPath('ai-chart-input.png'),Buffer.from(requests[0].image.split(',')[1],'base64'));
+  await page.screenshot({path:info.outputPath('ai-scan.png'),fullPage:true});
+  expect(await page.evaluate(()=>JSON.stringify(localStorage))).not.toContain('synthetic-openrouter-key');
+  const persisted=await page.evaluate(()=>JSON.parse(localStorage.getItem('paca.vault.1.openrouter')!));
+  expect(persisted.ciphertext).toBeTruthy();expect(persisted.apiKey).toBeUndefined();
+  await panel.getByRole('button',{name:'Review V000 daily chart'}).click();
+  await expect(page.getByLabel('Chart ticker',{exact:true})).toHaveValue('V000');
+  await page.getByRole('link',{name:'explore',exact:true}).click();expect(requests).toHaveLength(2);
+  await page.reload();await unlock(page);await broker.ready(page);
+  await page.getByRole('link',{name:'explore',exact:true}).click();
+  await panel.locator(':scope > summary').click();
+  await expect(panel.getByLabel('V000 AI review')).toContainText('Saved result');
+  await panel.getByRole('button',{name:'Scan daily charts',exact:true}).click();
+  await expect(panel.getByRole('status')).toContainText('Scan complete · 2 reviewed');
+  expect(requests).toHaveLength(2);expect(catalogs).toBe(1);
+  await panel.locator('.ai-settings > summary').click();
+  await panel.getByRole('button',{name:'Remove API key'}).click();
+  await expect(panel.getByRole('button',{name:'Scan daily charts',exact:true})).toBeDisabled();
+  expect(await page.evaluate(()=>localStorage.getItem('paca.vault.1.openrouter'))).toBeNull();
+  expect(broker.errors).toEqual([]);expect(broker.writes).toEqual([]);
+});
+
+test('an OpenRouter rate limit pauses the scan without an automatic retry',async({page})=>{
+  const {broker}=await setup(page);broker.assetCatalog=broker.assetCatalog.slice(0,2);
+  let calls=0;
+  await page.route('https://openrouter.ai/api/v1/chat/completions',route=>{calls++;return route.fulfill({status:429,json:{error:{message:'sensitive provider diagnostics'}}});});
+  await page.getByRole('link',{name:'explore',exact:true}).click();
+  const panel=page.getByLabel('AI daily chart scanner');await panel.locator(':scope > summary').click();
+  await panel.getByLabel('OpenRouter API key',{exact:true}).fill('synthetic-openrouter-key');
+  await panel.getByLabel('OpenRouter model',{exact:true}).fill('test/vision');
+  await panel.getByLabel('AI stock count').fill('2');
+  await panel.getByRole('button',{name:'Save AI settings'}).click();
+  await panel.getByRole('button',{name:'Scan daily charts',exact:true}).click();
+  await expect(panel.getByRole('alert')).toContainText('OpenRouter rate limit reached');
+  await expect(panel.getByRole('status')).toContainText('Scan paused');
+  expect(calls).toBe(1);await expect(panel).not.toContainText('sensitive provider diagnostics');
+  await expect(panel.getByLabel('V001 AI review')).toContainText('Waiting');
+  expect(broker.errors).toEqual([]);expect(broker.writes).toEqual([]);
+});
 
 async function setup(page:Page,standalone=false,filterPrices=false){
   const broker=new BrokerFixture();broker.now=EXPLORER_NOW;
