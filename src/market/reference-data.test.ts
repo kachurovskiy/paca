@@ -3,7 +3,8 @@ import { chartFeed, chartOnly, chartSymbol, isCryptoPair, validChartSymbol } fro
 import { availableInterval, references } from '../core/reference';
 import { ChartHistory } from './chart-history';
 import { dollarIndex, parseM2, ReferenceData, resample } from './reference-data';
-import { matchPeriods, candles } from '../charting/data';
+import { matchPeriods } from '../charting/data';
+import { candles } from '../core/candles';
 
 const now = Date.parse('2026-01-05T00:00:00Z');
 const ok = (body:unknown) => new Response(JSON.stringify(body));

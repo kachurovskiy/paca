@@ -1,4 +1,4 @@
-import { candles } from '../charting/data';
+import { candles } from '../core/candles';
 import { autoTrendlines, AUTO_TRENDLINE_BARS } from '../charting/auto-trendlines';
 import { pivothigh } from '../charting/indicators';
 import { analyzeTrend, setupStop } from '../charting/trade-plan';

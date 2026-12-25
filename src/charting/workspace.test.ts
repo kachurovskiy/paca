@@ -1,6 +1,7 @@
 import { describe, expect, it } from 'vitest';
 import { crossed, initialWorkspace, readWorkspace, newIndicator } from './workspace';
-import { candles, liveCandle, exchangeCalendarBars, regularCandle } from './data';
+import { exchangeCalendarBars, regularCandle } from './data';
+import { candles, liveCandle } from '../core/candles';
 import type { Quote } from '../core/types';
 
 describe('chart workspace',()=>{

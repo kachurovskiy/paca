@@ -5,7 +5,7 @@ import type { Credentials } from '../core/types';
 import type { MarketReads } from './reads';
 import { Market } from '../market/service';
 import { freshQuote } from '../core/quote';
-import { liveCandle } from '../charting/data';
+import { liveCandle } from '../core/candles';
 
 class MockSocket extends EventTarget {
   static readonly CONNECTING = 0;

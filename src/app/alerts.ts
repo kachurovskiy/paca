@@ -1,13 +1,11 @@
 import type { Quote, Timeframe } from '../core/types';
-import { candles, liveCandle, regularCandle } from '../charting/data';
-import type { Candle } from '../charting/types';
+import { regularCandle } from '../charting/data';
 import { crossed, type ChartAlert, type PriceAlert } from '../charting/workspace';
 import { alertBarTime, freshAlertQuote, trendlineData, trendlinePrice, TrendlineCrossings, type AlertTimelines } from '../charting/trendline-alerts';
 import type { Market } from '../market/service';
-import type { CandleState, CandleSubscription } from '../market/candle-subscriptions';
+import type { CandleSubscription } from '../market/candle-subscriptions';
 import type { WorkspaceStore } from './workspace-store';
 
-interface History { subscription: CandleSubscription; state?: CandleState; bars: Candle[] }
 export interface AlertModel {
   statuses: Record<string, string>; timelines: AlertTimelines;
   notification?: {id: number; alert: ChartAlert; price: number};
@@ -20,7 +18,7 @@ const samePaths = (a: AlertTimelines, b: AlertTimelines) => Object.keys(a).lengt
 export class AlertService {
   model: AlertModel = {statuses: {}, timelines: {}};
   private listeners = new Set<() => void>();
-  private histories = new Map<string, History>();
+  private histories = new Map<string, CandleSubscription>();
   private prices = new Map<string, {alert: PriceAlert; quote: Quote}>();
   private crossings = new TrendlineCrossings();
   private disposed = false;
@@ -49,22 +47,19 @@ export class AlertService {
   };
   private history(symbol: string, timeframe: Timeframe, oldest: number) {
     const history = this.histories.get(JSON.stringify([symbol, timeframe]))!;
-    const state = history.subscription.model;
-    if (history.state?.bars !== state.bars || history.state?.source !== state.source) history.bars = candles(state.bars);
-    history.state = state;
-    history.bars = liveCandle(history.bars, this.market.model.quotes[symbol], timeframe);
-    if (!state.loading && !state.loadingOlder && !state.error && state.moreHistory && history.bars[0]?.time > oldest)
-      void history.subscription.loadOlder();
-    return {...state, history: history.bars, ready: !state.loading && !state.error};
+    const state = history.model;
+    if (!state.loading && !state.loadingOlder && !state.error && state.moreHistory && state.bars[0]?.time > oldest)
+      void history.loadOlder();
+    return {...state, history: state.bars, ready: !state.loading && !state.error};
   }
   private evaluate() {
     const active = this.workspace.model.workspace.alerts.filter(alert => !alert.triggeredAt), ids = new Set(active.map(a => a.id));
     const required = new Map<string, [string, Timeframe]>();
     for (const alert of active) if (alert.kind === 'trendline') for (const symbol of [alert.symbol, alert.line.compare].filter(Boolean))
       required.set(JSON.stringify([symbol, alert.line.timeframe]), [symbol, alert.line.timeframe]);
-    for (const [key, history] of this.histories) if (!required.has(key)) { history.subscription.stop(); this.histories.delete(key); }
+    for (const [key, history] of this.histories) if (!required.has(key)) { history.stop(); this.histories.delete(key); }
     for (const [key, [symbol, timeframe]] of required) if (!this.histories.has(key))
-      this.histories.set(key, {subscription: this.market.candles.subscribe(symbol, timeframe, this.schedule), bars: []});
+      this.histories.set(key, this.market.candles.subscribe(symbol, timeframe, this.schedule));
     this.crossings.retain(ids);
     for (const id of this.prices.keys()) if (!ids.has(id)) this.prices.delete(id);
     const now = this.now(), statuses: Record<string, string> = {}, timelines: Record<string, AlertTimelines[string]> = {};
@@ -119,7 +114,7 @@ export class AlertService {
   }
   dispose() {
     this.disposed = true; clearInterval(this.timer); this.unsubscribe.forEach(stop => stop());
-    for (const history of this.histories.values()) history.subscription.stop();
+    for (const history of this.histories.values()) history.stop();
     this.histories.clear(); this.prices.clear(); this.listeners.clear();
   }
 }

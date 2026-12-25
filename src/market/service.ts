@@ -52,7 +52,7 @@ export class Market {
     this.candles = new CandleSubscriptions(this.bars.bind(this), (symbol, timeframe) => {
       const intraday = timeframe.endsWith('Min') || timeframe.endsWith('Hour');
       return `${symbol}/${timeframe}/${chartFeed(symbol, intraday ? this.feed : 'sip')}/${this.model.historyVersion[symbol] ?? 0}`;
-    });
+    }, symbol => this.model.quotes[symbol]);
     if (scanReads) {
       this.calendar = new MarketCalendar(scanReads.calendar.bind(scanReads),now);
       this.scans = new ScanData(scanReads,this.charts,this.calendar,now,rankingStore);

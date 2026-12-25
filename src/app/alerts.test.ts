@@ -25,9 +25,9 @@ function setup(alerts: ChartAlert[], read = vi.fn<ConstructorParameters<typeof C
   const workspace = new WorkspaceStore(vault, ['SPY']), listeners = new Set<() => void>();
   const market = {model: {quotes: {SPY: quote(101)}, status: 'ready', error: '', feed: 'sip', historyVersion: {}} as MarketModel,
     subscribe: (listener: () => void) => { listeners.add(listener); return () => listeners.delete(listener); },
-    candles: new CandleSubscriptions(read, (s, tf) => `${s}/${tf}/sip/0`)};
+    candles: new CandleSubscriptions(read, (s, tf) => `${s}/${tf}/sip/0`, (symbol): Quote | undefined => market.model.quotes[symbol])};
   const service = new AlertService(market, workspace);
-  const publish = () => listeners.forEach(listener => listener());
+  const publish = () => { market.candles.sync(); listeners.forEach(listener => listener()); };
   const send = async (value: number) => {
     vi.setSystemTime(Date.now() + 1000); market.model = {...market.model, quotes: {SPY: quote(value)}}; publish(); await settle();
   };
@@ -56,6 +56,17 @@ it('shares a chart subscription and keeps it alive after the alert is removed', 
   expect(market.candles.diagnostics().subscribers).toBe(1);
   await vi.advanceTimersByTimeAsync(30_000); expect(read).toHaveBeenCalledTimes(2);
   service.dispose(); expect(market.candles.diagnostics().subscribers).toBe(1); chart.stop();
+});
+
+it('keeps the monitored timeline identical to a chart joining after a live candle opens', async () => {
+  const {market, service, send} = setup([line()]);
+  await settle(); vi.setSystemTime(at + 120_000); await send(101);
+  const chart = market.candles.subscribe('SPY', '1Min', vi.fn()), latest = chart.model.bars.at(-1)!;
+  expect(latest.time).toBe(at / 1000 + 120);
+  expect(service.model.timelines.line?.latest).toBe(latest.time);
+  expect(service.model.timelines.line?.times).toEqual(chart.model.bars.map(bar => bar.time));
+  expect(chart.model.bars).toHaveLength(bars.length + 1);
+  chart.stop();
 });
 
 it('does not infer price or trendline crossings across stale quotes or a disconnect', async () => {

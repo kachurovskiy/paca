@@ -1,15 +1,13 @@
-import { useCallback, useEffect, useMemo, useRef, useState } from 'preact/hooks';
+import { useCallback, useEffect, useRef, useState } from 'preact/hooks';
 import type { IChartApi, UTCTimestamp } from 'lightweight-charts';
-import { candles, liveCandle } from '../charting/data';
-import type { Candle } from '../charting/types';
 import type { Timeframe } from '../core/types';
-import type { Market, MarketModel } from '../market/service';
+import type { Market } from '../market/service';
 import type { CandleState, CandleSubscription } from '../market/candle-subscriptions';
 
 const initial: CandleState = {source: '', bars: [], loading: true, loadingOlder: false, moreHistory: true, error: ''};
 
 /** Views select a shared series; the market service owns refresh and cancellation. */
-export function useChartHistory(market: Market, model: MarketModel, symbol: string, timeframe: Timeframe,
+export function useChartHistory(market: Market, symbol: string, timeframe: Timeframe,
   extendComparison?: () => Promise<void> | undefined) {
   const source = market.candles.source(symbol, timeframe);
   const [state, setState] = useState(initial);
@@ -26,16 +24,7 @@ export function useChartHistory(market: Market, model: MarketModel, symbol: stri
     return () => { selected.stop(); subscription.current = undefined; };
   }, [market, symbol, timeframe]);
   const current = state.source === source ? state : initial;
-  const history = useMemo(() => candles(current.bars), [current.bars]);
-  const quote = model.quotes[symbol];
-  const rolling = useRef<{source: string; history: Candle[]; live: Candle[]}>();
-  const live = useMemo(() => {
-    const previous = rolling.current;
-    const live = liveCandle(previous?.source === source && previous.history === history ? previous.live : history, quote, timeframe);
-    rolling.current = {source, history, live};
-    return live;
-  }, [source, history, quote?.price, quote?.timestamp, timeframe]);
-  return {source, history: live, loading: current.loading, loadingOlder: current.loadingOlder, moreHistory: current.moreHistory,
+  return {source, history: current.bars, loading: current.loading, loadingOlder: current.loadingOlder, moreHistory: current.moreHistory,
     error: current.error, loadOlder, ready: !current.loading && !current.error};
 }
 

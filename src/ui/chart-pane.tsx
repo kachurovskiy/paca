@@ -77,8 +77,8 @@ export function ChartPane({ session, config, active, maximized, tool, magnet, li
   const times=useRef<number[]>([]), observed=useRef<number[]>([]);
   const projectionView=useMemo(()=>new ProjectionView(),[config.id,config.type]);
   const [hoverTime,setHoverTime]=useState<number>();
-  const compared = useChartHistory(session.market, market, config.compare, config.timeframe);
-  const primary = useChartHistory(session.market, market, config.symbol, config.timeframe, compared.loadOlder);
+  const compared = useChartHistory(session.market, config.compare, config.timeframe);
+  const primary = useChartHistory(session.market, config.symbol, config.timeframe, compared.loadOlder);
   const {history, loading, loadingOlder, moreHistory, loadOlder, source, ready} = primary;
   const comparison = compared.history;
   const error = primary.error || (compared.error && `Compare ${config.compare}: ${compared.error}`);

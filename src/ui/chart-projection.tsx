@@ -3,7 +3,7 @@ import type { Session } from '../app/session';
 import { isCryptoPair } from '../core/chart-symbol';
 import { chartLabels } from './future-date';
 import { localTimeZone } from './time-zone';
-import { candles } from '../charting/data';
+import { candles } from '../core/candles';
 import { INTERVALS, type ChartConfig, type ProjectionPreferences } from '../charting/workspace';
 import { projectionTimeline, sessionOffsets } from '../charting/projection-timeline';
 import type { Candle } from '../charting/types';

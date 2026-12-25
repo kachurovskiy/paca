@@ -1,13 +1,17 @@
 import { afterEach, beforeEach, expect, it, vi } from 'vitest';
 import { CandleSubscriptions } from './candle-subscriptions';
-import type { Bar } from '../core/types';
+import { candles } from '../core/candles';
+import type { Bar, Quote } from '../core/types';
 
 const bar = (day: number): Bar => ({t: `2026-09-${String(day).padStart(2, '0')}T14:00:00Z`, o: 10, h: 12, l: 9, c: 11, v: 100});
 const source = (symbol: string, timeframe: string) => `${symbol}/${timeframe}/sip/0`;
 const stores: CandleSubscriptions[] = [];
-const create = (read: ConstructorParameters<typeof CandleSubscriptions>[0], key = source) => {
-  const store = new CandleSubscriptions(read, key); stores.push(store); return store;
+const create = (read: ConstructorParameters<typeof CandleSubscriptions>[0], key = source,
+  quote?: (symbol: string) => Quote | undefined) => {
+  const store = new CandleSubscriptions(read, key, quote); stores.push(store); return store;
 };
+const quote = (price: number, timestamp = '2026-09-17T14:05:00Z'): Quote => ({symbol: 'SPY', price, timestamp,
+  previousClose: 11, change: price - 11, changePercent: null, bid: price, ask: price, volume: 100, high: null, low: null});
 const settle = () => vi.advanceTimersByTimeAsync(0);
 beforeEach(() => vi.useFakeTimers());
 afterEach(() => { stores.splice(0).forEach(store => store.dispose()); vi.useRealTimers(); });
@@ -61,7 +65,7 @@ it('resets all subscribers on source changes and ignores old responses and cache
   await settle(); version++; store.sync(); await settle();
   expect(read.mock.calls[0][2].aborted).toBe(true); expect(selected.model.source).toContain('/1');
   read.mock.calls[0][4]?.([bar(16)]); resolve([bar(17)]); await settle();
-  expect(selected.model.bars).toEqual([bar(18)]); expect(selected.model.loading).toBe(false);
+  expect(selected.model.bars).toEqual(candles([bar(18)])); expect(selected.model.loading).toBe(false);
 });
 
 it('keeps restored candles visible after a failed read and recovers on the next poll', async () => {
@@ -69,10 +73,57 @@ it('keeps restored candles visible after a failed read and recovers on the next 
     cached?.([bar(16)]); throw new Error('Offline');
   }).mockResolvedValue([bar(17)]);
   const selected = create(read).subscribe('SPY', '1Hour', vi.fn());
-  await settle(); expect(selected.model.bars).toEqual([bar(16)]);
+  await settle(); expect(selected.model.bars).toEqual(candles([bar(16)]));
   expect(selected.model.error).toBe('Showing cached candles. Offline');
   await vi.advanceTimersByTimeAsync(30_000);
-  expect(selected.model.bars).toEqual([bar(17)]); expect(selected.model.error).toBe('');
+  expect(selected.model.bars).toEqual(candles([bar(17)])); expect(selected.model.error).toBe('');
+});
+
+it('gives late subscribers the same live highs, lows and new candles without altering broker history', async () => {
+  const history = [bar(17)], read = vi.fn(async () => history), quotes: Record<string, Quote> = {SPY: quote(11)};
+  const store = create(read, source, symbol => quotes[symbol]), first = store.subscribe('SPY', '1Hour', vi.fn());
+  await settle();
+  const original = first.model.bars;
+  quotes.SPY = quote(16); store.sync();
+  quotes.SPY = quote(8, '2026-09-17T14:06:00Z'); store.sync();
+  const second = store.subscribe('SPY', '1Hour', vi.fn());
+  expect(second.model.bars).toBe(first.model.bars);
+  expect(second.model.bars.at(-1)).toMatchObject({open: 10, high: 16, low: 8, close: 8, volume: 100});
+  expect(original).toEqual(candles(history)); expect(history).toEqual([bar(17)]);
+  expect(read).toHaveBeenCalledOnce();
+  first.stop(); quotes.SPY = quote(10, '2026-09-17T14:07:00Z'); store.sync();
+  expect(second.model.bars.at(-1)).toMatchObject({high: 16, low: 8, close: 10});
+  quotes.SPY = quote(10, '2026-09-17T16:01:00Z'); store.sync();
+  expect(second.model.bars).toHaveLength(2); // No invented 15:00 candle or traded volume.
+  expect(second.model.bars.at(-1)).toEqual({time: Date.parse('2026-09-17T16:00:00Z') / 1000, open: 10, high: 10, low: 10, close: 10, volume: 0});
+});
+
+it('does not publish live series changes for other tickers or bid/ask-only updates', async () => {
+  let latest = quote(11);
+  const store = create(async () => [bar(17)], source, symbol => symbol === 'SPY' ? latest : undefined);
+  const spy = vi.fn(), qqq = vi.fn();
+  const selected = store.subscribe('SPY', '1Hour', spy); store.subscribe('QQQ', '1Hour', qqq);
+  await settle(); spy.mockClear(); qqq.mockClear(); const before = selected.model;
+  latest = {...latest, bid: 10.9, ask: 11.1}; store.sync();
+  expect(selected.model).toBe(before); expect(spy).not.toHaveBeenCalled(); expect(qqq).not.toHaveBeenCalled();
+  latest = quote(13); store.sync();
+  expect(spy).toHaveBeenCalledOnce(); expect(qqq).not.toHaveBeenCalled();
+});
+
+it('retains live extrema when history is reused, honors corrections and resets on feed changes', async () => {
+  let latest = quote(11), version = 0;
+  const original = [bar(17)], corrected = [{...bar(17), h: 13, v: 150}];
+  const read = vi.fn(async () => original), store = create(read, (s, tf) => `${source(s, tf)}/${version}`, () => latest);
+  const selected = store.subscribe('SPY', '1Hour', vi.fn());
+  await settle(); latest = quote(16); store.sync(); latest = quote(10); store.sync();
+  const live = selected.model.bars;
+  await vi.advanceTimersByTimeAsync(30_000);
+  expect(selected.model.bars).toBe(live); expect(selected.model.bars.at(-1)?.high).toBe(16);
+  read.mockResolvedValue(corrected); await vi.advanceTimersByTimeAsync(30_000);
+  expect(selected.model.bars.at(-1)).toMatchObject({high: 13, close: 10, volume: 150});
+  latest = quote(18); store.sync(); latest = quote(10); store.sync();
+  version++; store.sync(); expect(selected.model.bars).toEqual([]);
+  await settle(); expect(selected.model.bars.at(-1)).toMatchObject({high: 13, close: 10});
 });
 
 it('uses a slower observation schedule and prevents reads after disposal', async () => {

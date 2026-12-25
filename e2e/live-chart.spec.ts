@@ -7,6 +7,31 @@ type ObservedWindow = Window & {
   chartWrites: { setData: number; update: number; milliseconds: number };
 };
 
+for (const standalone of [false, true]) test(`${standalone ? 'standalone' : 'development'} a later chart shares the live wick already observed for its ticker`, async ({page}) => {
+  const broker = new BrokerFixture(); await broker.install(page, standalone); await broker.connected(page);
+  await page.getByRole('button', {name: '1 chart', exact: true}).click();
+  const first = page.locator('[data-chart-id="chart-1"]');
+  await expect(first.locator('.chart-overlay')).toHaveCount(0);
+  for (const price of [105, 100, 101]) {
+    broker.tradePrice = price; await broker.advance(page, 1000);
+    await expect(first.locator('.chart-ohlc')).toContainText(`C ${price.toFixed(2)}`);
+  }
+  await expect(first.locator('.chart-ohlc')).toContainText('H 105.00');
+  await expect(first.locator('.chart-ohlc')).toContainText('L 100.00');
+  const reads = () => broker.requests.filter(url => url.pathname === '/v2/stocks/SPY/bars').length;
+  const before = reads();
+  await page.getByRole('button', {name: '2 charts', exact: true}).click();
+  const second = page.locator('[data-chart-id="chart-2"]');
+  await second.locator('.chart-symbol').click();
+  const ticker = page.getByLabel('Chart ticker'); await ticker.fill('SPY'); await ticker.press('Enter');
+  await expect(second).toHaveAccessibleName('SPY chart');
+  await expect(second.locator('.chart-ohlc')).toContainText('H 105.00');
+  await expect(second.locator('.chart-ohlc')).toContainText('L 100.00');
+  await expect(second.locator('.chart-ohlc')).toContainText('C 101.00');
+  expect(reads()).toBe(before);
+  expect(broker.errors).toEqual([]); expect(broker.writes).toEqual([]);
+});
+
 test('six charts stream long histories without replacing every series', async ({ page }) => {
   test.setTimeout(60_000);
   const broker = new BrokerFixture(); await broker.install(page);

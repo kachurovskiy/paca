@@ -50,6 +50,7 @@ describe('checked production architecture', () => {
     const forbidden = (from: string, to: string): boolean => {
       if (!from.startsWith('src/ui/') && from !== 'src/main.ts' && to.startsWith('src/ui/')) return true;
       if (from.startsWith('src/core/') && !to.startsWith('src/core/')) return true;
+      if (from.startsWith('src/market/') && to.startsWith('src/charting/')) return true;
       if (/^src\/(charting|market|portfolio)\//.test(from) && /^src\/broker\/(alpaca|stream|http|connection)\.ts$/.test(to)) return true;
       if (/^src\/(charting|market)\//.test(from) && to.startsWith('src/trading/')) return true;
       if (from.startsWith('src/portfolio/') && to.startsWith('src/trading/') && to !== 'src/trading/records.ts') return true;
@@ -75,7 +76,7 @@ describe('checked production architecture', () => {
     expect(source).not.toMatch(/\bas\s+(?:unknown|AccountReads|DataReads|MarketReads)|\bPick</);
   });
   it('keeps numerical kernels free of ambient time, storage, DOM and network', () => {
-    const kernels = files.filter(file => file === 'src/charting/indicators.ts' || file === 'src/portfolio/trades.ts'
+    const kernels = files.filter(file => file === 'src/core/candles.ts' || file === 'src/charting/indicators.ts' || file === 'src/portfolio/trades.ts'
       || file === 'src/taxes/ledger.ts' || file === 'src/taxes/calculation.ts' || file === 'src/taxes/classification.ts');
     const violations: string[] = [];
     for (const file of kernels) {
