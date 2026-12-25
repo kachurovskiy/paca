@@ -50,4 +50,14 @@ jobs:
         run: npx playwright install --with-deps chromium
 
       - name: Run mocked browser tests
+        id: browser
         run: npm run test:e2e -- --reporter=list,github
+
+      - name: Upload browser failure traces and screenshots
+        if: ${{ failure() && steps.browser.outcome == 'failure' }}
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: playwright-failures
+          path: test-results/
+          retention-days: 14
+          if-no-files-found: ignore
