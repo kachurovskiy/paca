@@ -1,3 +1,4 @@
+import { SessionCalendar } from '../core/session-calendar';
 import { candles } from '../core/candles';
 import { autoTrendlines, AUTO_TRENDLINE_BARS } from '../charting/auto-trendlines';
 import { pivothigh } from '../charting/indicators';
@@ -15,12 +16,7 @@ export function scanContext(sessions:ExplorerSession[],at:number){
   // bars can still accumulate volume after the regular close.
   const volume=sessions.filter(s=>s.date<date&&s.close<=at).at(-1);
   if(!volume||!closed)throw new Error('Need the latest completed market session to scan.');
-  let hourly=0;
-  for(const session of sessions){
-    const first=Math.ceil(session.open/3600_000)*3600_000;
-    const last=Math.floor(Math.min(at,session.close)/3600_000)*3600_000-3600_000;
-    if(last>=first)hourly=Math.max(hourly,last/1000);
-  }
+  const hourly=new SessionCalendar(sessions).latestCompleted(3600,at);
   return {volume,closed,hourly,open:!!latest&&at>=latest.open&&at<latest.close};
 }
 export function volumeRanking(assets:ExplorerAsset[],snapshots:Record<string,ExplorerSnapshot>,date:string,count:number):ExplorerRow[]{
@@ -34,10 +30,9 @@ export function volumeRanking(assets:ExplorerAsset[],snapshots:Record<string,Exp
     return Number.isFinite(dollarVolume)&&dollarVolume>0?[{...asset,dollarVolume,snapshot,state:'pending' as const,rank:0}]:[];
   }).sort((a,b)=>b.dollarVolume-a.dollarVolume||a.symbol.localeCompare(b.symbol)).slice(0,count).map((row,i)=>({...row,rank:i+1}));
 }
-export function completedBars(raw:Bar[],timeframe:ExplorerTimeframe,context:ReturnType<typeof scanContext>,at:number,sessions:ExplorerSession[]){
-  const calendar=new Map(sessions.map(s=>[s.date,s]));
-  return candles(raw).filter(b=>timeframe==='1Day'?new Date(b.time*1000).toISOString().slice(0,10)<=context.closed.date
-    :(()=>{const session=calendar.get(new Date(b.time*1000).toISOString().slice(0,10));return !!session&&b.time*1000>=session.open&&b.time*1000+3600_000<=Math.min(at,session.close);})());
+export function completedBars(raw:Bar[],timeframe:ExplorerTimeframe,_context:ReturnType<typeof scanContext>,at:number,sessions:ExplorerSession[]){
+  const calendar=new SessionCalendar(sessions);
+  return candles(raw).filter(b=>calendar.completed(b,timeframe==='1Day'?86400:3600,at));
 }
 
 /** Levels are estimates from observed prices, never a manufactured target chosen to meet R/R. */

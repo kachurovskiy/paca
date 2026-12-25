@@ -13,6 +13,7 @@ import { CandleSubscriptions } from './candle-subscriptions';
 import { isOvernightTime } from '../core/trading-session';
 import type { BatchMarketReads } from './contracts';
 import { MarketCalendar } from './calendar';
+import { SessionCalendar } from '../core/session-calendar';
 
 export interface MarketModel { quotes: Readonly<Record<string, Quote>>; status: string; error: string; feed: StockFeed;
   historyVersion: Readonly<Record<string, number>>; cacheWarning?: string; cryptoLive?: boolean; cryptoPairs?: readonly string[] }
@@ -51,7 +52,11 @@ export class Market {
     this.candles = new CandleSubscriptions(this.bars.bind(this), (symbol, timeframe) => {
       const intraday = timeframe.endsWith('Min') || timeframe.endsWith('Hour');
       return `${symbol}/${timeframe}/${chartFeed(symbol, intraday ? this.feed : 'sip')}/${this.model.historyVersion[symbol] ?? 0}`;
-    }, symbol => this.model.quotes[symbol]);
+    }, symbol => this.model.quotes[symbol],async(symbol,bars,signal)=>{
+      if(chartOnly(symbol)||!this.calendar||!bars.length)return undefined;
+      const from=nextDate(bars[0].t.slice(0,10),-1),to=nextDate(new Date(Math.max(this.now(),Date.parse(bars.at(-1)!.t))).toISOString().slice(0,10),7);
+      return new SessionCalendar(await this.calendar.get(from,to,signal));
+    });
     if (batchReads) this.calendar = new MarketCalendar(batchReads.calendar.bind(batchReads),now);
     this.unsubscribe = stream.addListener({
       onStatus: (status, error) => {

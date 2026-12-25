@@ -1,5 +1,5 @@
 import type { MarketClock, MarketSession } from './types';
-import { calendarTimeToUtc, nextDate } from './exchange-session';
+import { sessionBounds } from './session-calendar';
 
 export interface MarketStatus {
   status: string;
@@ -56,7 +56,7 @@ export function extendedMarketStatus(sessions: readonly MarketSession[] | null, 
   const windows=sessions.flatMap(session=>{
     const premarket=session.extendedOpen!,afterhours=session.extendedClose!;
     return [
-      {name:'Overnight',open:calendarTimeToUtc(nextDate(session.date,-1),'20:00'),close:premarket},
+      {name:'Overnight',...sessionBounds(session,'overnight')},
       {name:'Pre-market',open:premarket,close:session.open},
       {name:'After-hours',open:session.close,close:afterhours},
     ];

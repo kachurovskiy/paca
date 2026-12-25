@@ -1,3 +1,4 @@
+import type { SessionCalendar } from '../core/session-calendar';
 import type { IChartApi, ISeriesApi, Logical, SeriesType } from 'lightweight-charts';
 import type { Candle } from '../charting/types';
 import type { ChartConfig, ChartPoint, Drawing, DrawingTool } from '../charting/workspace';
@@ -32,19 +33,20 @@ interface DrawingInput {
   bars: () => Candle[];
   times: () => number[];
   interval: () => number;
+  calendar?: () => SessionCalendar | undefined;
   lead: () => void;
   select: (id?: string) => void;
   annotate: (drawing: Drawing) => void;
 }
 
-export function attachDrawingInput({element, chart, main, layer, state, bars, times, interval, lead, select, annotate}:DrawingInput) {
+export function attachDrawingInput({element, chart, main, layer, state, bars, times, interval, calendar, lead, select, annotate}:DrawingInput) {
   const scale=chart.timeScale();
   // Shift borrows the two-point gesture without changing the toolbar or drawing history.
   let ruler: {readout:HTMLOutputElement; fixed:boolean} | undefined;
   const activeTool=():DrawingTool=>ruler?'Measure':state().tool;
   const inSession=(point:ChartPoint)=>{
     const {symbol,extended}=state().config;
-    return drawingPoint(point,symbol,interval(),extended);
+    return drawingPoint(point,symbol,interval(),extended,calendar?.());
   };
   const coordinates=(event:PointerEvent)=>{
     const rect=element.getBoundingClientRect();

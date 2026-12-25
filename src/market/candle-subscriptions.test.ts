@@ -1,5 +1,6 @@
 import { afterEach, beforeEach, expect, it, vi } from 'vitest';
 import { CandleSubscriptions } from './candle-subscriptions';
+import { SessionCalendar } from '../core/session-calendar';
 import { candles } from '../core/candles';
 import type { Bar, Quote } from '../core/types';
 
@@ -133,4 +134,22 @@ it('uses a slower observation schedule and prevents reads after disposal', async
   await vi.advanceTimersByTimeAsync(1000); expect(read).toHaveBeenCalledTimes(2);
   store.dispose(); await selected.loadOlder(); await vi.advanceTimersByTimeAsync(3600_000);
   expect(read).toHaveBeenCalledTimes(2); expect(() => store.subscribe('SPY', '1Day', vi.fn())).toThrow('closed');
+});
+
+it('keeps restored candles and their session calendar when the network refresh fails',async()=>{
+  const calendar=new SessionCalendar([{date:'2026-09-17',open:Date.parse('2026-09-17T13:30Z'),close:Date.parse('2026-09-17T20:00Z')}]);
+  const store=new CandleSubscriptions(async(_symbol,_tf,_signal,_older,cached)=>{
+    cached?.([bar(17)]); throw new Error('Offline');
+  },source,undefined,async()=>calendar); stores.push(store);
+  const subscription=store.subscribe('SPY','1Hour',vi.fn()); await settle();
+  expect(subscription.model.bars).toHaveLength(1);
+  expect(subscription.model.calendar).toBe(calendar);
+  expect(subscription.model.calendar?.regularCandle(subscription.model.bars[0])).toBe(true);
+  expect(subscription.model.error).toContain('Showing cached candles');
+});
+it('retains downloaded candles if their calendar is temporarily unavailable',async()=>{
+  const store=new CandleSubscriptions(async()=>[bar(17)],source,undefined,async()=>{throw new Error('Calendar offline');}); stores.push(store);
+  const subscription=store.subscribe('SPY','1Hour',vi.fn()); await settle();
+  expect(subscription.model.bars).toHaveLength(1);
+  expect(subscription.model.error).toContain('Calendar offline');
 });

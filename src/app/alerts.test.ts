@@ -1,6 +1,7 @@
 import { afterEach, beforeEach, expect, it, vi } from 'vitest';
 import type { Bar, Quote } from '../core/types';
 import { initialWorkspace, type ChartAlert, type PriceAlert, type TrendlineAlert } from '../charting/workspace';
+import { SessionCalendar } from '../core/session-calendar';
 import { CandleSubscriptions } from '../market/candle-subscriptions';
 import type { MarketModel } from '../market/service';
 import { WorkspaceStore } from './workspace-store';
@@ -19,13 +20,13 @@ const cleanup: (() => Promise<void>)[] = [];
 const settle = () => vi.advanceTimersByTimeAsync(0);
 beforeEach(() => { vi.useFakeTimers(); vi.setSystemTime(at); });
 afterEach(async () => { for (const stop of cleanup.splice(0)) await stop(); vi.useRealTimers(); });
-function setup(alerts: ChartAlert[], read = vi.fn<ConstructorParameters<typeof CandleSubscriptions>[0]>(async () => bars)) {
+function setup(alerts: ChartAlert[], read = vi.fn<ConstructorParameters<typeof CandleSubscriptions>[0]>(async () => bars), close=open+6.5*3600_000) {
   const initial = initialWorkspace(['SPY']); initial.alerts = alerts;
   const vault = {get: () => initial, set: vi.fn(async (_key: string, _value: unknown) => {})};
   const workspace = new WorkspaceStore(vault, ['SPY']), listeners = new Set<() => void>();
   const market = {model: {quotes: {SPY: quote(101)}, status: 'ready', error: '', feed: 'sip', historyVersion: {}} as MarketModel,
     subscribe: (listener: () => void) => { listeners.add(listener); return () => listeners.delete(listener); },
-    candles: new CandleSubscriptions(read, (s, tf) => `${s}/${tf}/sip/0`, (symbol): Quote | undefined => market.model.quotes[symbol])};
+    candles: new CandleSubscriptions(read, (s, tf) => `${s}/${tf}/sip/0`, (symbol): Quote | undefined => market.model.quotes[symbol], async () => new SessionCalendar([{date: '2026-09-17', open, close}]))};
   const service = new AlertService(market, workspace);
   const publish = () => { market.candles.sync(); listeners.forEach(listener => listener()); };
   const send = async (value: number) => {
@@ -96,4 +97,13 @@ it('loads earlier anchors once and reports candle failures without firing', asyn
   expect(service.model.statuses.line).toBe('Candle data unavailable'); expect(workspace.model.workspace.alerts[0].triggeredAt).toBeUndefined();
   service.dispose(); expect(market.candles.diagnostics().series).toBe(0);
   await vi.advanceTimersByTimeAsync(60_000); expect(read).toHaveBeenCalledTimes(3);
+});
+
+it('stops regular-session trendline monitoring at the exchange early close',async()=>{
+  const alert=line(); alert.line.extended=false;
+  const {service,workspace,send}=setup([alert],undefined,Date.parse('2026-09-17T17:00Z'));
+  await settle(); expect(service.model.statuses.line).toBe('Watching');
+  vi.setSystemTime(Date.parse('2026-09-17T17:00Z')); await send(110);
+  expect(service.model.statuses.line).toBe('Outside regular session');
+  expect(workspace.model.workspace.alerts[0].triggeredAt).toBeUndefined();
 });

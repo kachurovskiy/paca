@@ -2,7 +2,10 @@ import { expect, test, vi } from 'vitest';
 import type { CanvasRenderingTarget2D } from 'fancy-canvas';
 import type { MouseEventParams, SeriesAttachedParameter } from 'lightweight-charts';
 import { AlertLayer, alertPoint } from './alert-layer';
-import { trendlineData } from './trendline-alerts';
+import { trendlineData as sourceData } from './trendline-alerts';
+import { SessionCalendar } from '../core/session-calendar';
+const calendar = new SessionCalendar(['2026-09-11','2026-09-14'].map(date=>({date,open:Date.parse(date+'T13:30Z'),close:Date.parse(date+'T20:00Z')})));
+const trendlineData = (alert: TrendlineAlert, bars: Candle[], comparison: Candle[]) => sourceData(alert,bars,comparison,calendar.regularCandle);
 import type { Candle } from './types';
 import type { ChartAlert, TrendlineAlert } from './workspace';
 

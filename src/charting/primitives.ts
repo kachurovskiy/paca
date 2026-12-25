@@ -1,3 +1,4 @@
+import type { SessionCalendar } from '../core/session-calendar';
 import { PriceScaleMode } from 'lightweight-charts';
 import type { ISeriesPrimitive, SeriesAttachedParameter, IPrimitivePaneView, Logical, UTCTimestamp } from 'lightweight-charts';
 import type { CanvasRenderingTarget2D } from 'fancy-canvas';
@@ -50,11 +51,12 @@ export class DrawingLayer implements ISeriesPrimitive {
   private times: number[] = [];
   private interval = 60;
   private anchorBars: Candle[];
+  private calendar?: SessionCalendar;
   private projected = new WeakMap<Drawing, Drawing>();
   displayed(drawing: Drawing): Drawing {
     let value = this.projected.get(drawing);
     if (!value) {
-      value = drawingAtInterval(drawing,this.anchorBars,this.interval);
+      value = drawingAtInterval(drawing,this.anchorBars,this.interval,this.calendar);
       this.projected.set(drawing,value);
     }
     return value;
@@ -88,9 +90,9 @@ export class DrawingLayer implements ISeriesPrimitive {
   attached(value: SeriesAttachedParameter) { this.api=value; }
   detached() { this.api=undefined; }
   paneViews() { return this.views; }
-  update(drawings: Drawing[], bars: Candle[], times: number[], interval: number, anchorBars = bars) {
-    if (anchorBars!==this.anchorBars || interval!==this.interval) this.projected = new WeakMap();
-    this.hits=[]; this.positionHits=[];
+  update(drawings: Drawing[], bars: Candle[], times: number[], interval: number, anchorBars = bars, calendar?: SessionCalendar) {
+    if (calendar!==this.calendar || anchorBars!==this.anchorBars || interval!==this.interval) this.projected = new WeakMap();
+    this.hits=[]; this.positionHits=[]; this.calendar=calendar;
     this.drawings=drawings; this.bars=bars; this.times=times; this.interval=interval; this.anchorBars=anchorBars;
     this.api?.requestUpdate();
   }

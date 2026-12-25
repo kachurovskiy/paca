@@ -1,5 +1,4 @@
 import type { Quote, Timeframe } from '../core/types';
-import { regularCandle } from '../charting/data';
 import { crossed, type ChartAlert, type PriceAlert } from '../charting/workspace';
 import { alertBarTime, freshAlertQuote, trendlineData, trendlinePrice, TrendlineCrossings, type AlertTimelines } from '../charting/trendline-alerts';
 import type { Market } from '../market/service';
@@ -84,12 +83,13 @@ export class AlertService {
       else if (primary.history[0]?.time > earliest) state = primary.moreHistory ? 'Loading earlier anchors' : 'Earlier anchors unavailable';
       else if (comparison && comparison.moreHistory && comparison.history[0]?.time > earliest) state = 'Loading earlier anchors';
       else {
-        const {bars, times, regularOnly} = trendlineData(alert, primary.history, comparison?.history ?? []);
+        const regular = primary.calendar?.regularCandle ?? (()=>false);
+        const {bars, times, regularOnly} = trendlineData(alert, primary.history, comparison?.history ?? [],regular);
         if (earliest < (times[0] ?? Infinity)) state = primary.moreHistory ? 'Loading earlier anchors' : 'Earlier anchors unavailable';
         else {
           if (bars.length) timelines[alert.id] = {times, latest: bars.at(-1)!.time};
           if (!live) state = 'Waiting for live price';
-          else if (regularOnly && !regularCandle({time: Date.parse(quote.timestamp) / 1000})) state = 'Outside regular session';
+          else if (regularOnly && !regular({time: Date.parse(quote.timestamp) / 1000})) state = 'Outside regular session';
           else if (alertBarTime(quote, timeframe, bars) === undefined) state = 'Waiting for current bar';
           else {
             priceAt = sample => { const time = alertBarTime(sample, timeframe, bars); return time === undefined ? undefined : trendlinePrice(alert.line, times, time); };

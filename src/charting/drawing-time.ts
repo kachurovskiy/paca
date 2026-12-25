@@ -2,19 +2,20 @@ import { lowerBound } from '../core/bar-history';
 import { isCryptoPair } from '../core/chart-symbol';
 import { calendarTimeToUtc, tradingDate } from '../core/exchange-session';
 import { isObservation, reference } from '../core/reference';
-import { regularCandle } from './data';
+import { estimatedRegularCandle, type SessionCalendar } from '../core/session-calendar';
 import { freehand, positionTool } from './tools';
 import type { Candle, ChartPoint } from './types';
 import type { Drawing } from './workspace';
 
+const regularCandle = (point: ChartPoint, calendar?: SessionCalendar) => calendar ? calendar.regularCandle(point) : estimatedRegularCandle(point);
 const day = 86400;
 const at = (bars: Candle[], time: number) => lowerBound(bars,time,b=>b.time);
 const dateOf = (time:number) => new Date(time*1000).toISOString().slice(0,10);
 
 /** Remember where an intraday anchor was placed, including extrapolated empty space.
  * Recompute on a time edit; price-only edits retain the original session context. */
-export function drawingPoint(point: ChartPoint, symbol: string, interval: number, extended: boolean): ChartPoint {
-  const regularSpace = !extended && interval < day && !isCryptoPair(symbol) && !reference(symbol) && !regularCandle(point);
+export function drawingPoint(point: ChartPoint, symbol: string, interval: number, extended: boolean, calendar?: SessionCalendar): ChartPoint {
+  const regularSpace = !extended && interval < day && !isCryptoPair(symbol) && !reference(symbol) && !regularCandle(point,calendar);
   if (!!point.regularSpace === regularSpace) return point;
   const {regularSpace: _regularSpace, ...value} = point;
   return regularSpace ? {...value, regularSpace:true} : value;
@@ -44,17 +45,19 @@ function legacyDaily(time: number, us: boolean) {
 // Visit one regular session at a time for weekly/monthly stock anchors. Do the
 // time zone conversion per day, never per minute on a long intraday chart.
 function finerTime(point: ChartPoint, bars: Candle[], interval: number, start: number, end: number,
-  regular: boolean, matchPrice: boolean) {
+  regular: boolean, matchPrice: boolean, calendar?: SessionCalendar) {
   const field = matchPrice ? point.snap : undefined;
   const extremes = matchPrice && (field==='high' || field==='low' || !point.interval);
   let first: Candle | undefined, last: Candle | undefined, high: Candle | undefined, low: Candle | undefined;
   const step = regular ? day : end-start;
   for (let date=start; date<end; date+=step) {
     if (date+step<=bars[0].time || date>bars.at(-1)!.time) continue;
-    const open = regular ? calendarTimeToUtc(dateOf(date),'09:30')/1000 : date;
+    const session = calendar?.session(dateOf(date));
+    if (regular && calendar && !session) continue;
+    const open = regular ? (session?.open ?? calendarTimeToUtc(dateOf(date),'09:30'))/1000 : date;
     // Include a bucket starting before 09:30 if it contains the opening trade.
     const from = at(bars,regular ? open-interval+1 : open);
-    const to = at(bars,regular ? open+6.5*3600 : end);
+    const to = at(bars,regular ? (session?.close ? session.close/1000 : open+6.5*3600) : end);
     if (from>=to) continue;
     first ??= bars[from];
     last = bars[to-1];
@@ -73,7 +76,7 @@ function finerTime(point: ChartPoint, bars: Candle[], interval: number, start: n
   return first?.time ?? point.time;
 }
 
-function anchorTime(point: ChartPoint, bars: Candle[], interval: number, us: boolean, matchPrice: boolean) {
+function anchorTime(point: ChartPoint, bars: Candle[], interval: number, us: boolean, matchPrice: boolean, calendar?: SessionCalendar) {
   const {time} = point;
   if (point.interval === interval || !Number.isFinite(new Date(time*1000).getTime())) return time;
   const source = point.interval ?? (legacyDaily(time,us) ? day : 0);
@@ -90,17 +93,17 @@ function anchorTime(point: ChartPoint, bars: Candle[], interval: number, us: boo
     const bar = bars[at(bars,start)];
     return bar && bar.time<end ? bar.time : time;
   }
-  return finerTime(point,bars,interval,start,end,us && interval<day,matchPrice);
+  return finerTime(point,bars,interval,start,end,us && interval<day,matchPrice,calendar);
 }
 
 /** Project onto loaded candles only for painting and gestures. Never rewrite saved points on zoom or interval changes. */
-export function drawingAtInterval(drawing: Drawing, bars: Candle[], interval: number): Drawing {
+export function drawingAtInterval(drawing: Drawing, bars: Candle[], interval: number, calendar?: SessionCalendar): Drawing {
   if (!bars.length || freehand(drawing.tool)) return drawing;
   const us = !isCryptoPair(drawing.symbol) && !isObservation(drawing.symbol);
   const matchPrice = !positionTool(drawing.tool) && drawing.tool!=='Vertical' && drawing.tool!=='Bars pattern';
   let changed = false;
   const points = drawing.points.map(point=>{
-    const time = anchorTime(point,bars,interval,us,matchPrice);
+    const time = anchorTime(point,bars,interval,us,matchPrice,calendar);
     if (time === point.time) return point;
     changed = true;
     return {...point,time};
@@ -109,20 +112,20 @@ export function drawingAtInterval(drawing: Drawing, bars: Candle[], interval: nu
 }
 
 /** Use the unfiltered history for both projection and visibility so Ext cannot choose a different anchor. */
-export function drawingInSession(drawing: Drawing, bars: Candle[], interval: number, extended: boolean): boolean {
+export function drawingInSession(drawing: Drawing, bars: Candle[], interval: number, extended: boolean, calendar?: SessionCalendar): boolean {
   if (interval >= day || isCryptoPair(drawing.symbol) || reference(drawing.symbol)) return true;
   const session = drawing.session ?? 'both';
   if (session !== 'both' && session !== (extended ? 'extended' : 'regular')) return false;
   // A full-width price level has no time dependency, even if placed overnight.
   if (extended || drawing.tool === 'Horizontal') return true;
-  const displayed = drawingAtInterval(drawing,bars,interval);
+  const displayed = drawingAtInterval(drawing,bars,interval,calendar);
   return drawing.points.every((point,i) => {
     if (!Number.isFinite(new Date(point.time*1000).getTime())) return false;
     if (point.regularSpace) return true;
     const source = point.interval ?? (!freehand(drawing.tool) && legacyDaily(point.time,true) ? day : 0);
-    if (source < day && !regularCandle(point)) return false;
+    if (source < day && !regularCandle(point,calendar)) return false;
     const projected = displayed.points[i];
     // Unloaded daily/weekly/monthly anchors remain dates, not midnight intraday candles.
-    return source >= day && projected.time === point.time || regularCandle(projected);
+    return source >= day && projected.time === point.time || regularCandle(projected,calendar);
   });
 }

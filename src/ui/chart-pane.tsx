@@ -5,7 +5,7 @@ import type { Session } from '../app/session';
 import { isWorkingOrder } from '../core/orders';
 import { isObservation, isIndex, reference } from '../core/reference';
 import { chartOnly, chartPrecision, isCryptoPair } from '../core/chart-symbol';
-import { matchPeriods, regularCandle, exchangeCalendarBars } from '../charting/data';
+import { matchPeriods, exchangeCalendarBars } from '../charting/data';
 import { attachHistoryScroll, useChartHistory } from './chart-history';
 import { INDICATORS, UP as up, DOWN as down, heikinAshi, indicatorLabel, plotColor } from '../charting/indicators';
 import type { Candle, IndicatorInstance } from '../charting/types';
@@ -99,7 +99,8 @@ export function ChartPane({ session, config, active, maximized, tool, magnet, li
   const cryptoPair=isCryptoPair(config.symbol);
   const ref=reference(config.symbol), observation=isObservation(config.symbol);
   const studies=useMemo(()=>ref?config.indicators.filter(i=>!['volume','vwap','vwapbands'].includes(i.type)):config.indicators,[ref,config.indicators]);
-  const visibleHistory=useMemo(()=>cryptoPair||ref||config.extended||INTERVALS.find(t=>t.value===config.timeframe)!.seconds>=86400?history:history.filter(regularCandle),[history,config.timeframe,config.extended,cryptoPair,ref]);
+  const calendarRef=useRef(primary.calendar); calendarRef.current=primary.calendar;
+  const visibleHistory=useMemo(()=>cryptoPair||ref||config.extended||INTERVALS.find(t=>t.value===config.timeframe)!.seconds>=86400?history:history.filter(b=>primary.calendar?.regularCandle(b)??false),[history,primary.calendar,config.timeframe,config.extended,cryptoPair,ref]);
   const replayLength=visibleHistory.length;
   const bars=useMemo(()=>replay===null?visibleHistory:visibleHistory.slice(0,replay),[visibleHistory,replay]);
   const drawingBars=useMemo(()=>replay===null?history:history.filter(b=>b.time<=(bars.at(-1)?.time??-Infinity)),[history,bars,replay]);
@@ -221,7 +222,7 @@ export function ChartPane({ session, config, active, maximized, tool, magnet, li
     });
     const handle=attachDrawingInput({
       element:host.current,chart,main,layer,state:()=>current.current,bars:()=>dataRef.current,times:()=>times.current,
-      interval:currentInterval,
+      interval:currentInterval,calendar:()=>calendarRef.current,
       lead:()=>link.views.lead(config.id),select:setSelected,annotate:d=>{setAnchor(d);setNote('');}
     });
     input.current=handle;
@@ -298,7 +299,7 @@ export function ChartPane({ session, config, active, maximized, tool, magnet, li
       if(r.compare && (!config.compare||config.compare!==r.compareSymbol)){r.chart.removeSeries(r.compare);r.compare=undefined;r.chart.applyOptions({leftPriceScale:{visible:false}});}
       let comparisonBars:Candle[]=[];
       if(config.compare && comparison.length){if(!r.compare){r.compare=r.chart.addSeries(LineSeries,{color:'#d65a00',lineWidth:2,title:config.compare,priceScaleId:'left',priceLineVisible:false});r.chart.applyOptions({leftPriceScale:{mode:PriceScaleMode.Percentage,visible:true}});}r.compareSymbol=config.compare;
-        comparisonBars=observation||isObservation(config.compare)?matchPeriods(bars,comparison,config.timeframe):comparison.filter(b=>(isCryptoPair(config.compare)||isIndex(config.compare)||config.extended||interval>=86400||regularCandle(b))&&(!bars.length||b.time<=bars.at(-1)!.time));
+        comparisonBars=observation||isObservation(config.compare)?matchPeriods(bars,comparison,config.timeframe):comparison.filter(b=>(isCryptoPair(config.compare)||isIndex(config.compare)||config.extended||interval>=86400||compared.calendar?.regularCandle(b))&&(!bars.length||b.time<=bars.at(-1)!.time));
         r.data.write(r.compare,comparisonBars.map(b=>({time:timestamp(b.time),value:b.close})));
       }else if(r.compare)r.data.write(r.compare,[]);
       const previousTimes=observed.current, previousReal=previousTimes.length, previousSteps=times.current.length-previousReal;
@@ -373,17 +374,17 @@ export function ChartPane({ session, config, active, maximized, tool, magnet, li
     });
     // Data can advance the time window while range notifications are muted (including rolling history).
     link.views.changed(config.id);
-  },[source,bars,projection,past,future,projectionStart,config.projection,config.type,config.indicators,hideStudies,comparison,config.compare]);
+  },[compared.calendar,source,bars,projection,past,future,projectionStart,config.projection,config.type,config.indicators,hideStudies,comparison,config.compare]);
   const visibleDrawings=useMemo(()=>hidden?[]:config.drawings.filter(d=>d.symbol===config.symbol&&!d.hidden&&drawingInScale(d,config.scale)
-    &&drawingInSession(d,drawingBars,INTERVALS.find(t=>t.value===config.timeframe)!.seconds,config.extended)),
-    [hidden,config.drawings,config.symbol,config.timeframe,config.extended,config.scale,drawingBars]);
+    &&drawingInSession(d,drawingBars,INTERVALS.find(t=>t.value===config.timeframe)!.seconds,config.extended,primary.calendar)),
+    [primary.calendar,hidden,config.drawings,config.symbol,config.timeframe,config.extended,config.scale,drawingBars]);
   useEffect(() => {
     runtime.current?.impliedLayer.update(implied.moves, bars.at(-1)?.time, price => chartPrice(config.symbol, price));
   }, [implied.moves, bars.at(-1)?.time, config.type, config.symbol, session, config.id]);
   useEffect(()=>{
     const interval=INTERVALS.find(t=>t.value===config.timeframe)!.seconds;
-    runtime.current?.layer.update(visibleDrawings,bars,times.current,interval,drawingBars);
-  },[visibleDrawings,config.timeframe,config.type,bars,drawingBars,projection,future,comparison,config.compare]);
+    runtime.current?.layer.update(visibleDrawings,bars,times.current,interval,drawingBars,primary.calendar);
+  },[primary.calendar,visibleDrawings,config.timeframe,config.type,bars,drawingBars,projection,future,comparison,config.compare]);
   useEffect(()=>{
     runtime.current?.alertLayer.update(replay===null?workspace.alerts:[],config.symbol,alertTimelines,times.current,
       INTERVALS.find(t=>t.value===config.timeframe)!.seconds,bars.at(-1)?.time??0,price=>chartPrice(config.symbol,price));

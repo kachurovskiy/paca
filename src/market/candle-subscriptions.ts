@@ -2,9 +2,11 @@ import { chartSymbol } from '../core/chart-symbol';
 import { candles, liveCandle } from '../core/candles';
 import { isObservation } from '../core/reference';
 import type { Bar, Candle, Quote, Timeframe } from '../core/types';
+import type { SessionCalendar } from '../core/session-calendar';
 
 export interface CandleState {
   source: string; bars: Candle[]; loading: boolean; loadingOlder: boolean; moreHistory: boolean; error: string;
+  calendar?: SessionCalendar;
 }
 export interface CandleSubscription {
   readonly model: CandleState;
@@ -28,7 +30,8 @@ export class CandleSubscriptions {
   private reads = {initial: 0, poll: 0, older: 0};
   private joins = 0;
   constructor(private readonly read: Read, readonly source: (symbol: string, timeframe: Timeframe) => string,
-    private readonly quote: (symbol: string) => Quote | undefined = () => undefined) {}
+    private readonly quote: (symbol: string) => Quote | undefined = () => undefined,
+    private readonly calendar?: (symbol: string, bars: Bar[], signal: AbortSignal) => Promise<SessionCalendar | undefined>) {}
 
   subscribe(ticker: string, timeframe: Timeframe, listener: Listener): CandleSubscription {
     if (this.disposed) throw new Error('This candle session is closed.');
@@ -97,9 +100,14 @@ export class CandleSubscriptions {
       this.reads[reason]++;
       try {
         const bars = await this.read(entry.symbol, entry.timeframe, signal, false, entry.model.loading ? bars => {
-          if (!signal.aborted) this.history(entry, bars);
+          if (!signal.aborted) {
+            this.history(entry, bars);
+            void this.loadCalendar(entry,bars,signal).catch(() => { /* The full read reports failures below. */ });
+          }
         } : undefined);
-        if (!signal.aborted) this.history(entry, bars, {loading: false, error: ''});
+        if (!signal.aborted) this.history(entry,bars);
+        const calendar = await this.loadCalendar(entry,bars,signal);
+        if (!signal.aborted) this.history(entry, bars, {loading: false, error: '',calendar});
       } catch (error) { if (!signal.aborted) this.failed(entry, error); }
     }).finally(() => { if (entry.refreshing === pending) entry.refreshing = undefined; });
     entry.refreshing = pending;
@@ -116,7 +124,10 @@ export class CandleSubscriptions {
       this.reads.older++;
       try {
         const bars = await this.read(entry.symbol, entry.timeframe, signal, true);
+        if (!signal.aborted) this.history(entry,bars);
+        const calendar = await this.loadCalendar(entry,bars,signal);
         if (!signal.aborted) this.history(entry, bars, {loading: false, error: '',
+          calendar,
           moreHistory: !!bars.length && (first === undefined || Date.parse(bars[0].t) / 1000 < first)});
       } catch (error) { if (!signal.aborted) this.failed(entry, error); }
     }).finally(() => {
@@ -127,6 +138,11 @@ export class CandleSubscriptions {
     entry.extending = pending;
     this.publish(entry, {loadingOlder: true});
     return pending;
+  }
+  private async loadCalendar(entry: Entry, bars: Bar[], signal: AbortSignal) {
+    const calendar = await this.calendar?.(entry.symbol,bars,signal);
+    if (!signal.aborted && entry.history === bars) this.publish(entry,{calendar});
+    return calendar;
   }
   private failed(entry: Entry, error: unknown) {
     this.publish(entry, {loading: false, error: (entry.model.bars.length ? 'Showing cached candles. ' : '') +

@@ -24,7 +24,7 @@ export function useChartHistory(market: Market, symbol: string, timeframe: Timef
     return () => { selected.stop(); subscription.current = undefined; };
   }, [market, symbol, timeframe]);
   const current = state.source === source ? state : initial;
-  return {source, history: current.bars, loading: current.loading, loadingOlder: current.loadingOlder, moreHistory: current.moreHistory,
+  return {source, history: current.bars, calendar: current.calendar, loading: current.loading, loadingOlder: current.loadingOlder, moreHistory: current.moreHistory,
     error: current.error, loadOlder, ready: !current.loading && !current.error};
 }
 
