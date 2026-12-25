@@ -21,6 +21,7 @@ export function ExplorerView({session,symbols,changeWatchlist,openChart,view,cha
   const updateView=(patch:Partial<ExplorerViewState>)=>changeView({...view,...patch});
   const running=model.phase==='ranking'||model.phase==='analyzing';
   const scan=()=>{setError('');void session.explorer.scan(settings).catch(e=>setError(String(e instanceof Error?e.message:e)));};
+  const retry=(symbol?:string)=>{setError('');void session.explorer.retry(symbol).catch(e=>setError(String(e instanceof Error?e.message:e)));};
   // The session owns this work: opening a chart must not strand the remaining cards.
   useEffect(()=>{if(session.explorer.model.phase==='idle')scan();},[session]);
   const matches=model.rows.filter(row=>row.analysis?.qualifies).length,failed=model.rows.filter(row=>row.state==='error').length;
@@ -33,9 +34,9 @@ export function ExplorerView({session,symbols,changeWatchlist,openChart,view,cha
   },[model.rows,query,onlyMatches,sort]);
   const hasResults=model.rows.length>0;
   const open=(row:ExplorerRow)=>{remember(row.symbol);openChart({symbol:row.symbol,timeframe:model.options.timeframe,line:row.analysis?.line,plan:row.analysis?.plan});};
-  const actions=(row:ExplorerRow)=>{const watched=symbols.includes(row.symbol);return <div class="explorer-actions"><button onClick={()=>open(row)} aria-label={`Open ${row.symbol} chart`}>Chart</button><button aria-label={`${watched?'Remove':'Add'} ${row.symbol} ${watched?'from':'to'} watchlist`} aria-pressed={watched} onClick={()=>changeWatchlist(watched?symbols.filter(s=>s!==row.symbol):[...symbols,row.symbol])}>{watched?'Watching':'+ Watch'}</button></div>;};
+  const actions=(row:ExplorerRow)=>{const watched=symbols.includes(row.symbol);return <div class="explorer-actions"><button onClick={()=>open(row)} aria-label={`Open ${row.symbol} chart`}>Chart</button><button aria-label={`${watched?'Remove':'Add'} ${row.symbol} ${watched?'from':'to'} watchlist`} aria-pressed={watched} onClick={()=>changeWatchlist(watched?symbols.filter(s=>s!==row.symbol):[...symbols,row.symbol])}>{watched?'Watching':'+ Watch'}</button>{row.state==='error'&&<button disabled={running} aria-label={`Retry ${row.symbol} history`} onClick={()=>retry(row.symbol)}>Retry</button>}</div>;};
   const pendingLabel=running?'Scanning…':model.phase==='stopped'?'Scan stopped':'Not scanned';
-  const status=(row:ExplorerRow)=>row.state==='pending'?<span class="neutral">{pendingLabel}</span>:row.state==='error'?<span title={row.error}>History unavailable</span>:<><strong class={row.analysis?.qualifies?'positive':''}>{row.analysis?.reason}</strong>{row.analysis?.line?.brokenAt&&<small>{row.analysis.barsAgo===0?'Latest completed candle':`${row.analysis.barsAgo} candles ago`} · {stamp(row.analysis.line.brokenAt*1000)}</small>}</>;
+  const status=(row:ExplorerRow)=>row.state==='pending'?<span class="neutral">{pendingLabel}</span>:row.state==='error'?<><span>{row.bars?.length?'Showing cached candles · refresh failed':'History unavailable'}</span><small>{row.error}</small></>:<><strong class={row.analysis?.qualifies?'positive':''}>{row.analysis?.reason}</strong>{row.analysis?.line?.brokenAt&&<small>{row.analysis.barsAgo===0?'Latest completed candle':`${row.analysis.barsAgo} candles ago`} · {stamp(row.analysis.line.brokenAt*1000)}</small>}</>;
   const empty=running?'Loading the market scan…':hasResults?'No instruments match these filters.':model.phase==='done'?'No instruments have session volume and a price from $1 to $1,000.':'Refresh scan to explore instruments.';
   const count=<p class="explorer-count">{rows.length} {rows.length===1?'instrument':'instruments'}{rows.length!==model.rows.length?` of ${model.rows.length}`:''}</p>;
   return <section ref={root} class={`feature-page explorer-page${mode==='grid'?' explorer-grid-view':''}`} aria-label="Volume explorer">
@@ -47,13 +48,14 @@ export function ExplorerView({session,symbols,changeWatchlist,openChart,view,cha
       <label>Minimum reward/risk<input aria-label="Minimum reward to risk" type="number" min="1" max="10" step="0.1" required value={settings.minRewardRisk} disabled={running} onInput={e=>setSettings({...settings,minRewardRisk:Number(e.currentTarget.value)})}/></label>
       <label>Break within candles<input aria-label="Recent breakout candles" type="number" min="1" max="10" step="1" required value={settings.recentBars} disabled={running} onInput={e=>setSettings({...settings,recentBars:Number(e.currentTarget.value)})}/></label>
       {running?<button type="button" onClick={event=>{event.preventDefault();session.explorer.stop();}}>Stop scan</button>:<button class="primary">{model.phase==='idle'?'Scan':'Refresh scan'}</button>}
+      {!running&&failed>0&&<button type="button" onClick={()=>retry()}>Retry failed histories ({failed})</button>}
     </form>
     {(error||model.error)&&<p class="notice" role="alert">{error||model.error}</p>}
     <div class="explorer-progress" role="status" aria-live="polite">
       {model.phase==='ranking'?<>Ranking previous trading day USD volume · {number(model.progress)} / {model.total?number(model.total):'…'} instruments</>
         :model.phase==='analyzing'?<>Scanning breakouts · {model.progress} / {model.total} · {matches} matches</>
         :model.phase==='stopped'?<>Scan stopped · {model.progress} / {model.total} checked. Refresh to scan again.</>
-        :model.phase==='done'?<>{model.rows.length} ranked · {matches} {matches===1?'match':'matches'}{failed?` · ${failed} histories unavailable`:''}</>:null}
+        :model.phase==='done'?<>{model.rows.length} ranked · {matches} {matches===1?'match':'matches'}{failed?` · ${failed} refreshes failed`:''}</>:null}
       {running&&<progress max={model.total||1} value={model.progress}/>}
     </div>
     {model.volumeDate&&<p class="explorer-caption">Volume session: <strong>{model.volumeDate}</strong> · previous trading day · SIP USD volume{model.phase!=='ranking'?` · ${number(model.covered)} of ${number(model.universe)} instruments had session volume and a $1–$1,000 price at ranking`:''}.

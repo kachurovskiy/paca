@@ -1,6 +1,7 @@
 import type { Bar, MarketSession } from '../core/types';
 import type { AutoTrendline } from '../charting/auto-trendlines';
 import type { Candle } from '../charting/types';
+import type { BarHistoryResult } from '../core/bar-history';
 
 export type ExplorerTimeframe = '1Hour' | '1Day';
 export interface ExplorerAsset { symbol: string; name: string }
@@ -22,7 +23,9 @@ export interface ExplorerReads {
 export interface ExplorerRanking {
   session: ExplorerSession; rankedAt: number; universe: number; covered: number; rows: ExplorerRow[];
 }
-export interface ExplorerData extends Pick<ExplorerReads, 'snapshots' | 'calendar' | 'bars'> {
+export interface ExplorerData extends Pick<ExplorerReads, 'snapshots' | 'calendar'> {
+  bars(symbols: string[], timeframe: ExplorerTimeframe, start: string, end: string, signal: AbortSignal,
+    cached?: (symbol: string, bars: Bar[]) => void): Promise<Record<string, BarHistoryResult>>;
   ranking(session: ExplorerSession, signal: AbortSignal, refresh: boolean,
     progress: (checked: number, total: number) => void): Promise<ExplorerRanking & { reused: boolean }>;
 }

@@ -4,7 +4,7 @@ import { chartFeed, chartSymbol, validChartSymbol } from '../core/chart-symbol';
 import type { MarketReads } from '../broker/reads';
 import type { Bar, Timeframe } from '../core/types';
 import type { StockFeed } from '../core/stream';
-import { CHART_LOOKBACK, CHART_PAGE_BARS, CHART_HISTORY_START, orderedBars } from '../core/bar-history';
+import { CHART_LOOKBACK, CHART_PAGE_BARS, CHART_HISTORY_START, orderedBars, type BarHistoryResult } from '../core/bar-history';
 import type { CandleStore, CandleWindow, Series } from './candle-store';
 import { tradingDate } from '../core/exchange-session';
 import type { ExplorerReads, ExplorerTimeframe } from '../explorer/types';
@@ -45,7 +45,8 @@ export class ChartHistory {
     batchRead?: ExplorerReads['bars']) { if (batchRead) this.batches = new BarBatches(batchRead); }
 
   async range(symbols: string[], timeframe: ExplorerTimeframe, start: string, end: string,
-    completedThrough: number, current: Range['current'], signal: AbortSignal): Promise<Record<string,Bar[]>> {
+    completedThrough: number, current: Range['current'], signal: AbortSignal,
+    onCached?: (symbol: string, bars: Bar[]) => void): Promise<Record<string,BarHistoryResult>> {
     const range = {start:Date.parse(start),end:Date.parse(end),completedThrough,current};
     if (!Number.isFinite(range.start) || !Number.isFinite(range.end) || range.start > range.end)
       throw new Error('Invalid candle range.');
@@ -55,8 +56,20 @@ export class ChartHistory {
     const restored = await Promise.all(symbols.map(symbol => this.restore({symbol:normalized(symbol),timeframe,feed:'sip'}).catch(() => undefined)));
     signal.throwIfAborted();
     return Object.fromEntries(await Promise.all(symbols.map(async (symbol,index) => {
-      const bars = await this.getBars(symbol,timeframe,{feed:'sip',signal,range,restored:{value:restored[index],generation}});
-      return [symbol,bars.filter(bar => time(bar) >= range.start && time(bar) <= range.end)];
+      let cached: Bar[] = [];
+      const within = (bars: Bar[]) => bars.filter(bar => time(bar) >= range.start && time(bar) <= range.end);
+      try {
+        const bars = await this.getBars(symbol,timeframe,{feed:'sip',signal,range,restored:{value:restored[index],generation},onCached:bars=>{
+          cached = within(bars); onCached?.(symbol,cached);
+        }});
+        return [symbol,{bars:within(bars)}];
+      } catch (error) {
+        // Cancellation/invalidation must not revive obsolete data. Ordinary refresh
+        // failures are isolated per symbol and never promote cached bars to fresh data.
+        signal.throwIfAborted();
+        if (this.disposed || generation !== this.generation) throw cancelled();
+        return [symbol,{bars:cached,error:error instanceof Error ? error.message : 'Candle refresh unavailable.'}];
+      }
     })));
   }
 

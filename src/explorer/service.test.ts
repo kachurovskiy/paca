@@ -1,6 +1,6 @@
 import { describe,expect,it,vi } from 'vitest';
 import { VolumeExplorer } from './service';
-import { DEFAULT_EXPLORER,type ExplorerReads,type ExplorerSnapshot } from './types';
+import { DEFAULT_EXPLORER,type ExplorerData,type ExplorerReads,type ExplorerSnapshot } from './types';
 import { EXPLORER_NOW,explorerBars } from '../../e2e/support/explorer-bars';
 import { ChartHistory } from '../market/chart-history';
 import { MarketCalendar } from '../market/calendar';
@@ -8,16 +8,18 @@ import { ScanData } from '../market/scan-data';
 import { VolumeRankings } from '../market/volume-ranking';
 
 const fixture=explorerBars(),flat=explorerBars('1Hour',true).bars;
-function data(reads:ExplorerReads,now:()=>number){const rankings=new VolumeRankings(reads,now);return {...reads,ranking:rankings.get.bind(rankings)};}
+function data(reads:ExplorerReads,now:()=>number):ExplorerData{const rankings=new VolumeRankings(reads,now);return {...reads,ranking:rankings.get.bind(rankings),
+  bars:async(symbols,timeframe,start,end,signal)=>Object.fromEntries(Object.entries(await reads.bars(symbols,timeframe,start,end,signal)).map(([symbol,bars])=>[symbol,{bars}]))};}
 function setup(count=250){
+  let now=EXPLORER_NOW;
   const assets=Array.from({length:count},(_,i)=>({symbol:'S'+i,name:'Instrument '+i}));
   const snapshots:Record<string,ExplorerSnapshot>=Object.fromEntries(assets.map((a,i)=>[a.symbol,{...fixture.snapshot,previous:{...fixture.snapshot.previous!,v:count-i}}]));
   const reads={assets:vi.fn(async()=>assets),calendar:vi.fn(async()=>fixture.sessions),
     snapshots:vi.fn(async(symbols:string[])=>Object.fromEntries(symbols.map(s=>[s,snapshots[s]]))),
     bars:vi.fn(async(symbols:string[])=>Object.fromEntries(symbols.map(s=>[s,s==='S104'?fixture.bars:flat])))};
-  const history=new ChartHistory(vi.fn(),()=>EXPLORER_NOW,undefined,undefined,reads.bars);
-  const explorer=new VolumeExplorer(new ScanData(reads,history,new MarketCalendar(reads.calendar,()=>EXPLORER_NOW),()=>EXPLORER_NOW),()=>EXPLORER_NOW);
-  return {explorer,reads,snapshots};
+  const history=new ChartHistory(vi.fn(),()=>now,undefined,undefined,reads.bars);
+  const explorer=new VolumeExplorer(new ScanData(reads,history,new MarketCalendar(reads.calendar,()=>now),()=>now),()=>now);
+  return {explorer,reads,snapshots,setNow:(at:number)=>{now=at;}};
 }
 describe('volume scan lifecycle',()=>{
   it('ranks the whole universe beyond the top 100, then only downloads the requested top N',async()=>{
@@ -46,6 +48,47 @@ describe('volume scan lifecycle',()=>{
     reads.snapshots.mockRejectedValueOnce(new Error('Rate limited'));
     await explorer.scan(DEFAULT_EXPLORER,true);
     expect(explorer.model).toMatchObject({phase:'error',error:'Rate limited',rows:[]});
+  });
+  it('retains cached charts on network failure and retries only failed cards without reranking',async()=>{
+    const {explorer,reads,setNow}=setup(8);
+    await explorer.scan(DEFAULT_EXPLORER);setNow(EXPLORER_NOW+3*3600_000);
+    const original=explorer.model.rows[0].bars;
+    reads.bars.mockRejectedValueOnce(new Error('Cannot reach Alpaca.'));
+    await explorer.scan(DEFAULT_EXPLORER);
+    expect(explorer.model.rows.filter(row=>row.state==='error')).toHaveLength(4);
+    expect(explorer.model.rows[0]).toMatchObject({state:'error',bars:original,error:'Cannot reach Alpaca.'});
+    expect(explorer.model.rows[0].analysis).toBeUndefined();
+    const successful=explorer.model.rows.slice(4),snapshotReads=reads.snapshots.mock.calls.length;
+    const rankedAt=explorer.model.rankedAt;
+    reads.bars.mockClear();
+    await explorer.retry('S0');
+    expect(explorer.model.rows[0]).toMatchObject({state:'ready',error:undefined});
+    expect(reads.bars.mock.calls.flatMap(call=>call[0]).every(symbol=>symbol==='S0')).toBe(true);
+    reads.bars.mockClear();await explorer.retry();
+    expect(explorer.model.rows.every(row=>row.state==='ready')).toBe(true);
+    expect(new Set(reads.bars.mock.calls.flatMap(call=>call[0]))).toEqual(new Set(['S1','S2','S3']));
+    for(let i=0;i<successful.length;i++)expect(explorer.model.rows[i+4]).toBe(successful[i]);
+    expect(explorer.model.rankedAt).toBe(rankedAt);expect(reads.assets).toHaveBeenCalledOnce();
+    expect(reads.snapshots).toHaveBeenCalledTimes(snapshotReads);
+  });
+  it('preserves freshly downloaded candles when a price snapshot refresh fails',async()=>{
+    const at=Date.parse('2026-09-17T19:50:00Z');
+    const reads:ExplorerReads={assets:async()=>[{symbol:'AAA',name:'Alpha'}],calendar:async()=>fixture.sessions,
+      snapshots:vi.fn().mockResolvedValueOnce({AAA:{...fixture.snapshot,priceAt:at-90_000}}).mockRejectedValueOnce(new Error('Snapshot offline')),
+      bars:async()=>({AAA:fixture.bars})};
+    const explorer=new VolumeExplorer(data(reads,()=>at),()=>at);await explorer.scan(DEFAULT_EXPLORER);
+    expect(explorer.model.rows[0]).toMatchObject({state:'error',error:'Snapshot offline',analysis:undefined});
+    expect(explorer.model.rows[0].bars!.length).toBeGreaterThan(0);
+  });
+  it('publishes cached candles before refresh finishes, and ignores a stopped retry',async()=>{
+    const {explorer,reads,setNow}=setup(4);await explorer.scan(DEFAULT_EXPLORER);setNow(EXPLORER_NOW+600_000);
+    reads.bars.mockRejectedValueOnce(new Error('offline'));await explorer.scan(DEFAULT_EXPLORER);
+    let release!:(value:Record<string,typeof flat>)=>void;
+    reads.bars.mockImplementationOnce(()=>new Promise(resolve=>{release=resolve;}));
+    const pending=explorer.retry();await vi.waitFor(()=>expect(release).toBeTypeOf('function'));
+    expect(explorer.model.rows.every(row=>row.state==='pending'&&row.bars?.length)).toBe(true);
+    const calls=reads.bars.mock.calls.length;await explorer.retry();expect(reads.bars).toHaveBeenCalledTimes(calls);
+    explorer.stop();const stopped=explorer.model;release({S0:flat});await pending;expect(explorer.model).toBe(stopped);
   });
   it('fills top N from eligible prices and shares the downloaded candles with chart cards',async()=>{
     const {explorer,reads,snapshots}=setup(110);

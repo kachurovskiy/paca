@@ -17,7 +17,7 @@ function setup(){
   const candles=new ChartHistory(vi.fn(),()=>now,undefined,undefined,reads.bars),calendar=new MarketCalendar(reads.calendar,()=>now);
   const cache=new ScanData(reads,candles,calendar,()=>now),signal=new AbortController().signal;
   return {cache,reads,signal,setNow:(at:number)=>{now=at;},history:(symbols=['AAA'],timeframe:ExplorerTimeframe='1Hour',from=start,requestSignal=signal)=>
-    cache.bars(symbols,timeframe,from,new Date(now).toISOString(),requestSignal).then(values=>Object.fromEntries(Object.entries(values).map(([symbol,bars])=>
+    cache.bars(symbols,timeframe,from,new Date(now).toISOString(),requestSignal).then(values=>Object.fromEntries(Object.entries(values).map(([symbol,{bars}])=>
       [symbol,completedBars(bars,timeframe,scanContext(fixture.sessions,now),now,fixture.sessions).map(bar=>({t:new Date(bar.time*1000).toISOString(),o:bar.open,h:bar.high,l:bar.low,c:bar.close,v:bar.volume}))])))};
 }
 describe('Explore session cache',()=>{
@@ -70,9 +70,11 @@ describe('Explore session cache',()=>{
     await history(['AAA'],'1Hour','2026-02-01T00:00:00.000Z');expect(reads.bars).toHaveBeenCalledTimes(2);
   });
   it('retries missing, lagging or failed history instead of caching an incomplete result',async()=>{
-    const {history,reads}=setup();
+    const {history,reads,cache,signal}=setup();
     reads.bars.mockResolvedValueOnce({AAA:[]}).mockResolvedValueOnce({AAA:fixture.bars.slice(0,-1)}).mockRejectedValueOnce(new Error('offline'));
-    await history();await history();await expect(history()).rejects.toThrow('offline');await history();
+    await history();await history();
+    expect((await cache.bars(['AAA'],'1Hour',start,new Date(EXPLORER_NOW).toISOString(),signal)).AAA).toEqual({bars:fixture.bars.slice(0,-1),error:'offline'});
+    await history();
     expect(reads.bars).toHaveBeenCalledTimes(4);
     await history();expect(reads.bars).toHaveBeenCalledTimes(4);
   });

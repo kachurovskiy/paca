@@ -1,5 +1,8 @@
 import type { Bar, Timeframe } from './types';
 
+/** A failed refresh can still supply previously verified candles for display. */
+export interface BarHistoryResult { bars: Bar[]; error?: string }
+
 /** A download batch, not a limit on the chart's accumulated history. */
 export const CHART_PAGE_BARS = 10_000;
 export const CHART_HISTORY_START = '1970-01-01T00:00:00.000Z';

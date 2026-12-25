@@ -150,6 +150,61 @@ for(const standalone of [false,true])test(`${standalone?'standalone':'developmen
   expect(broker.errors).toEqual([]);expect(broker.writes).toEqual([]);
 });
 
+for(const standalone of [false,true])test(`${standalone?'standalone':'development'} Explore keeps saved charts through a network failure after reopening hours later and retries in place`,async({page},info)=>{
+  const {broker,rankings}=await setup(page,standalone);
+  broker.assetCatalog=broker.assetCatalog.slice(0,16);
+  let offline=false,release!:()=>void;
+  const pending=new Promise<void>(resolve=>{release=resolve;}),reads:string[][]=[];
+  await page.route('**/v2/stocks/bars?*',async route=>{
+    const symbols=new URL(route.request().url()).searchParams.get('symbols')!.split(',');reads.push(symbols);
+    if(offline&&symbols.includes('V008')){await pending;await route.abort('failed');}else await route.fallback();
+  });
+  await page.getByRole('link',{name:'explore',exact:true}).click();
+  const explorer=page.getByRole('region',{name:'Volume explorer'}),card=explorer.locator('[data-explorer-symbol="V008"]');
+  await expect(explorer.getByRole('status')).toHaveText('16 ranked · 0 matches');
+  await broker.advance(page,3*3600_000);offline=true;
+  await page.reload();await unlock(page);await broker.ready(page);
+  await card.scrollIntoViewIfNeeded();
+  // Saved candles render while the refresh is still pending, before its failure.
+  await expect(card.locator('.tv-lightweight-charts')).toBeVisible();
+  await expect(card.locator('.explorer-card-status')).toContainText('Scanning');release();
+  await expect(explorer.getByRole('status')).toHaveText('16 ranked · 0 matches · 4 refreshes failed');
+  await expect(card).toContainText('Showing cached candles');await expect(card).toContainText('Cannot reach Alpaca');
+  await expect(card.locator('.tv-lightweight-charts')).toBeVisible();
+  await expect(card.locator('.explorer-card-plan')).toHaveCount(0);
+  await page.screenshot({path:info.outputPath('cached-explore-refresh-failed.png')});
+  const top=await page.evaluate(()=>window.scrollY),ranked=rankings();
+  reads.length=0;offline=false;
+  await card.getByRole('button',{name:'Retry V008 history'}).click();
+  await expect(card).not.toContainText('refresh failed');await expect(card).toContainText('No recent upside break');
+  expect(reads.length).toBeGreaterThan(0);expect(reads.flat().every(symbol=>symbol==='V008')).toBe(true);
+  expect(Math.abs(await page.evaluate(()=>window.scrollY)-top)).toBeLessThan(3);
+  reads.length=0;
+  await explorer.getByRole('button',{name:'Retry failed histories (3)',exact:true}).evaluate(button=>(button as HTMLButtonElement).click());
+  await expect(explorer.getByRole('status')).toHaveText('16 ranked · 0 matches');
+  expect(new Set(reads.flat())).toEqual(new Set(['V009','V010','V011']));
+  expect(rankings()).toBe(ranked);expect(broker.errors).toEqual([]);expect(broker.writes).toEqual([]);
+});
+
+test('Explore retries a missing history without reloading successful cards',async({page})=>{
+  const {broker,rankings}=await setup(page);broker.assetCatalog=broker.assetCatalog.slice(0,8);
+  let offline=true;const reads:string[][]=[];
+  await page.route('**/v2/stocks/bars?*',async route=>{
+    const symbols=new URL(route.request().url()).searchParams.get('symbols')!.split(',');reads.push(symbols);
+    if(offline&&symbols.includes('V004'))await route.abort('failed');else await route.fallback();
+  });
+  await page.getByRole('link',{name:'explore',exact:true}).click();
+  const explorer=page.getByRole('region',{name:'Volume explorer'}),card=explorer.locator('[data-explorer-symbol="V004"]');
+  await expect(explorer.getByRole('status')).toHaveText('8 ranked · 0 matches · 4 refreshes failed');
+  await card.scrollIntoViewIfNeeded();await expect(card.locator('.explorer-chart-placeholder')).toHaveText('History unavailable');
+  const ranked=rankings();reads.length=0;offline=false;
+  await card.getByRole('button',{name:'Retry V004 history'}).click();
+  await expect(card.locator('.tv-lightweight-charts')).toBeVisible();
+  await expect(card).toContainText('No recent upside break');
+  expect(reads).toEqual([['V004']]);expect(rankings()).toBe(ranked);
+  expect(broker.errors).toEqual([]);expect(broker.writes).toEqual([]);
+});
+
 for(const standalone of [false,true])test(`${standalone?'standalone':'development'} explorer ranks beyond 100, highlights hourly setups and opens their charts`,async({page},info)=>{
   test.setTimeout(60_000);
   const {broker,requests,rankings}=await setup(page,standalone);

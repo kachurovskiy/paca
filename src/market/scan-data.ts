@@ -9,7 +9,7 @@ import { SharedRequest } from './shared-request';
 import { VolumeRankings, type VolumeRankingStore } from './volume-ranking';
 
 /** Scan reads use the same raw candle repository as full charts. Filtering happens only in analysis. */
-export class ScanData implements ExplorerReads, ExplorerData {
+export class ScanData implements ExplorerData {
   private catalog?: {values:ExplorerAsset[]; checkedAt:number};
   private pending?: SharedRequest<ExplorerAsset[]>;
   private disposed = false;
@@ -38,7 +38,7 @@ export class ScanData implements ExplorerReads, ExplorerData {
   }
   calendar: ExplorerReads['calendar'] = (start,end,signal) => this.sessions.get(start,end,signal);
   snapshots: ExplorerReads['snapshots'] = (symbols,signal) => this.reads.snapshots(symbols,signal);
-  bars: ExplorerReads['bars'] = async (symbols,timeframe,start,end,signal) => {
+  bars: ExplorerData['bars'] = async (symbols,timeframe,start,end,signal,cached) => {
     const at = Date.parse(end), sessions = await this.calendar(nextDate(start.slice(0,10),-14),tradingDate(at),signal);
     const context = scanContext(sessions,at);
     const completedThrough = timeframe === '1Day' ? context.closed.close : (context.hourly+3600)*1000;
@@ -47,7 +47,7 @@ export class ScanData implements ExplorerReads, ExplorerData {
       const bar = bars[lowerBound(bars,expected,bar=>Date.parse(bar.t))];
       return !!bar && (timeframe === '1Day' ? new Date(bar.t).toISOString().slice(0,10) === context.closed.date : Date.parse(bar.t) === expected);
     };
-    return this.history.range(symbols,timeframe,start,end,completedThrough,current,signal);
+    return this.history.range(symbols,timeframe,start,end,completedThrough,current,signal,cached);
   };
   dispose() { this.disposed = true; this.pending?.controller.abort(); this.rankings.dispose(); this.catalog = undefined; }
 }

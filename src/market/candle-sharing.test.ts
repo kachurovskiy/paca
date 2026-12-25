@@ -127,7 +127,7 @@ it('waits for a pending cache deletion before restoring a new scan',async()=>{
 it('revalidates split-adjusted prices across the shared historical window',async()=>{
   const {history,scan,batch,setBars,setNow}=fixture();
   await scan();setNow(end+600_000);setBars(all.map(b=>bar(Date.parse(b.t),50)));
-  const result=await scan();expect(result.AAA.every(b=>b.o===50)).toBe(true);
+  const result=await scan();expect(result.AAA.bars.every(b=>b.o===50)).toBe(true);
   expect(batch).toHaveBeenCalledTimes(3);
   expect(batch.mock.lastCall?.[2]).toBe(all[0].t);
   expect((await history.getBars('AAA','1Hour')).every(b=>b.o===50)).toBe(true);
@@ -139,6 +139,41 @@ it('does not reuse a candle fetched before it finished, even when the cached bar
   await scan();setNow(end+60_000);setBars(all.map((b,i)=>i===all.length-1?bar(Date.parse(b.t),110):b));
   const result=await history.range(['AAA'],'1Hour',new Date(start).toISOString(),new Date(end+60_000).toISOString(),end+30_000,
     bars=>bars.some(b=>b.t===all.at(-1)!.t),new AbortController().signal);
-  expect(result.AAA.at(-1)?.c).toBe(110);expect(batch).toHaveBeenCalledTimes(2);
+  expect(result.AAA.bars.at(-1)?.c).toBe(110);expect(batch).toHaveBeenCalledTimes(2);
   history.dispose();
+});
+
+it('keeps restored candles visible during a failed refresh and isolates symbols with different refresh windows',async()=>{
+  const {history,create,scan,batch,setNow,rows}=fixture();
+  await scan(history,undefined,['AAA','BBB']);history.dispose();setNow(end+3*3600_000);
+  const saved=structuredClone(rows.get('AAA:1Hour:sip')!);
+  // BBB needs a different overlap request; a failure in AAA must not discard BBB.
+  rows.set('BBB:1Hour:sip',{...saved,bars:all.slice(0,-1)});
+  batch.mockImplementation(async(symbols,_timeframe,from,to)=>{
+    if(symbols.includes('AAA'))throw new Error('Cannot reach Alpaca.');
+    return Object.fromEntries(symbols.map(symbol=>[symbol,all.filter(b=>Date.parse(b.t)>=Date.parse(from)&&Date.parse(b.t)<=Date.parse(to))]));
+  });
+  const reopened=create(),cached=vi.fn();
+  const result=await reopened.range(['AAA','BBB'],'1Hour',new Date(start).toISOString(),new Date(end+3*3600_000).toISOString(),end,()=>true,new AbortController().signal,cached);
+  expect(result.AAA).toEqual({bars:all,error:'Cannot reach Alpaca.'});expect(result.BBB).toEqual({bars:all});
+  expect(cached).toHaveBeenCalledWith('AAA',all);
+  expect(rows.get('AAA:1Hour:sip')).toEqual(saved); // No failed refresh advances persisted freshness.
+  batch.mockImplementation(async symbols=>Object.fromEntries(symbols.map(symbol=>[symbol,all])));
+  expect((await scan(reopened)).AAA).toEqual({bars:all});reopened.dispose();
+});
+
+it('reports an uncached failure per symbol and retries it without caching an empty success',async()=>{
+  const {history,scan,batch,rows}=fixture();
+  batch.mockRejectedValueOnce(new Error('offline'));
+  expect((await scan()).AAA).toEqual({bars:[],error:'offline'});expect(rows.size).toBe(0);
+  expect((await scan()).AAA).toEqual({bars:all});expect(batch).toHaveBeenCalledTimes(2);history.dispose();
+});
+
+it('does not revive cached candles when a symbol is cleared during a range refresh',async()=>{
+  const {history,scan,batch,setNow}=fixture();await scan();setNow(end+600_000);
+  let release!:(values:Record<string,typeof all>)=>void;
+  batch.mockImplementationOnce(()=>new Promise(resolve=>{release=resolve;}));
+  const pending=scan(),rejected=expect(pending).rejects.toMatchObject({name:'AbortError'});
+  await vi.waitFor(()=>expect(release).toBeTypeOf('function'));
+  await history.clearSymbol('AAA');release({AAA:all});await rejected;history.dispose();
 });
