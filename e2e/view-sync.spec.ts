@@ -1,12 +1,13 @@
 import { expect, test, type Page } from '@playwright/test';
 import { calendarTimeToUtc, nextDate } from '../src/core/exchange-session';
 import type { CandlestickData, IChartApi, UTCTimestamp } from 'lightweight-charts';
-import { BrokerFixture, unlock } from './support/broker';
+import { BrokerFixture, mockWeekdayCalendar, unlock } from './support/broker';
 
 type ChartWindow = Window & { __pacaChartTest: Record<string,IChartApi> };
 
 async function setup(page:Page,historyCount?:number){
   const broker=new BrokerFixture();await broker.install(page);
+  await mockWeekdayCalendar(page);
   // Observe actual library ranges without adding test hooks to the shipped application.
   // Interactions below still use real wheel/pointer events and the actual canvas renderer.
   await page.route('**/node_modules/.vite/deps/lightweight-charts.js*',async route=>{
@@ -274,7 +275,6 @@ test('hourly projections use the same session width as historical bars with Ext 
   const hourly=weekdays(-210,211).flatMap(date=>Array.from({length:date===day?7:16},(_,i)=>
     calendarTimeToUtc(date,String(i+4).padStart(2,'0')+':00')));
   const daily=weekdays(-1650,1651).map(date=>calendarTimeToUtc(date,'00:00'));
-  await page.route('**/v2/calendar?*',route=>route.fulfill({json:dates.map(date=>({date,open:'09:30',close:'16:00'}))}));
   await page.route('**/v2/stocks/SPY/bars?*',route=>{
     const times=new URL(route.request().url()).searchParams.get('timeframe')==='1Day'?daily:hourly;
     return route.fulfill({json:{bars:times.map((time,i)=>{

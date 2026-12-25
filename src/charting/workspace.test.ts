@@ -1,6 +1,7 @@
 import { describe, expect, it } from 'vitest';
 import { crossed, initialWorkspace, readWorkspace, newIndicator } from './workspace';
-import { exchangeCalendarBars, regularCandle } from './data';
+import { exchangeCalendarBars } from './data';
+import { estimatedRegularCandle } from '../core/session-calendar';
 import { candles, liveCandle } from '../core/candles';
 import type { Quote } from '../core/types';
 
@@ -116,14 +117,14 @@ describe('chart workspace',()=>{
     const next=liveCandle(bars,{...quote,timestamp:'2026-09-17T14:35:00Z'},'5Min');
     expect(next).toHaveLength(2);expect(next[1]).toMatchObject({open:101,high:101,low:101,close:101,volume:0});
   });
-  it('cached regular-session filtering respects open, close and daylight savings',()=>{
+  it('geometry-only session estimates respect open, close and daylight savings',()=>{
     for(const [date,expected] of [
       ['2026-09-17T13:29:00Z',false],['2026-09-17T13:30:00Z',true],['2026-09-17T19:59:00Z',true],['2026-09-17T20:00:00Z',false],
       ['2026-12-17T14:29:00Z',false],['2026-12-17T14:30:00Z',true],['2026-12-17T20:59:00Z',true],['2026-12-17T21:00:00Z',false],
     ] as const){
       const bar={time:Date.parse(date)/1000,open:1,high:1,low:1,close:1,volume:1};
-      expect(regularCandle(bar)).toBe(expected);
-      expect(regularCandle(bar)).toBe(expected);
+      expect(estimatedRegularCandle(bar)).toBe(expected);
+      expect(estimatedRegularCandle(bar)).toBe(expected);
     }
   });
   it('live multi-hour bars retain their broker aggregation origin',()=>{

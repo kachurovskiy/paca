@@ -1,13 +1,13 @@
 import { useCallback, useEffect, useRef, useState } from 'preact/hooks';
 import type { IChartApi, UTCTimestamp } from 'lightweight-charts';
 import type { Timeframe } from '../core/types';
-import type { Market } from '../market/service';
+import type { ChartMarket } from '../app/chart-services';
 import type { CandleState, CandleSubscription } from '../market/candle-subscriptions';
 
 const initial: CandleState = {source: '', bars: [], loading: true, loadingOlder: false, moreHistory: true, error: ''};
 
 /** Views select a shared series; the market service owns refresh and cancellation. */
-export function useChartHistory(market: Market, symbol: string, timeframe: Timeframe,
+export function useChartHistory(market: Pick<ChartMarket, 'candles'>, symbol: string, timeframe: Timeframe,
   extendComparison?: () => Promise<void> | undefined) {
   const source = market.candles.source(symbol, timeframe);
   const [state, setState] = useState(initial);

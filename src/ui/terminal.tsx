@@ -10,7 +10,8 @@ import { preserveEditedTrendlines } from '../charting/auto-trendlines';
 import type { ExplorerSelection } from '../explorer/types';
 import { openExplorerChart } from '../explorer/chart';
 import { explorerPrice } from '../explorer/format';
-import { ChartLink, ChartPane } from './chart-pane';
+import { ChartPane } from './chart-pane';
+import { ChartLink } from '../charting/chart-link';
 import { ProjectionControl } from './chart-projection';
 import { ImpliedMoveControl } from './implied-moves';
 import { ChartGrid } from './chart-grid';
@@ -136,7 +137,7 @@ export function TerminalView({session,symbols,changeWatchlist,openChart,chartOpe
       <select aria-label="Price scale" value={active.scale} onChange={e=>update(active.id,{scale:e.currentTarget.value as ChartConfig['scale']})}><option value="normal">Linear</option><option value="log">Log</option><option value="percent">Percent</option><option value="indexed">Indexed to 100</option></select>
     </div>
     <ChartGrid count={maximized?1:workspace.count} split={maximized?undefined:workspace.splits[String(workspace.count)]} change={split=>setWorkspace(w=>({...w,splits:{...w.splits,[w.count]:split}}))}>
-      {visible.filter(c=>!maximized||c.id===maximized).map(c=><ChartPane key={c.id} publishBars={setActiveBars} session={session} config={c} active={active.id===c.id} maximized={maximized===c.id} tool={tool} done={()=>{if(!controls.keep||tool.startsWith('Zoom'))setTool('Cursor');}}
+      {visible.filter(c=>!maximized||c.id===maximized).map(c=><ChartPane key={c.id} publishBars={setActiveBars} services={session.charts} config={c} active={active.id===c.id} maximized={maximized===c.id} tool={tool} done={()=>{if(!controls.keep||tool.startsWith('Zoom'))setTool('Cursor');}}
         setup={active.id===c.id&&!chartOnly(c.symbol)&&!controls.hideSetup?setup:undefined}
         magnet={controls.magnet} hidden={controls.hideDrawings} locked={controls.locked} hideStudies={controls.hideStudies} hideOrders={controls.hideOrders} link={link.current} syncCrosshair={workspace.syncCrosshair}
         notice={setNotice} alert={price=>setAlertTarget({symbol:c.symbol,price})} trendlineAlert={line=>setAlertTarget({symbol:c.symbol,line})}

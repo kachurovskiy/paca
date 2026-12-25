@@ -1,7 +1,7 @@
 import type { Candle } from '../core/types';
 
 /** Estimate volume at price from OHLCV. Allocate each bar uniformly across its high-low range. */
-export function volumeProfile(bars:Candle[], from:number, to:number, rows=24) {
+export function volumeProfile(bars: readonly Candle[], from:number, to:number, rows=24) {
   let low=Infinity,high=-Infinity;
   for(let i=from;i<=to;i++){
     low=Math.min(bars[i].low,low);high=Math.max(bars[i].high,high);

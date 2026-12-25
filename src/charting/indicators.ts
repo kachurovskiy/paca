@@ -42,7 +42,7 @@ const macdHistColor = (hist: number[], i: number) => {
 };
 
 /** Builds a simple single-line moving average definition. */
-const maDef = (name: string, short: string, description: string, len: number, fn: (src: number[], length: number, bars: Candle[]) => number[]): IndicatorDefinition => ({
+const maDef = (name: string, short: string, description: string, len: number, fn: (src: number[], length: number, bars: readonly Candle[]) => number[]): IndicatorDefinition => ({
   name, short, description, category: 'Moving averages', overlay: true,
   params: [P('length', t('ind.p.length'), len), SRC()],
   plots: [{ key: 'ma', title: short, color: 'auto' }],

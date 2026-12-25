@@ -23,7 +23,7 @@ export function candles(bars: Bar[]): Candle[] {
   return [...unique.values()].sort((a,b) => a.time - b.time);
 }
 /** Only a real trade can extend a live candle; missing historical bars remain missing. */
-export function liveCandle(bars: Candle[], quote: Quote | undefined, timeframe: Timeframe): Candle[] {
+export function liveCandle(bars: readonly Candle[], quote: Quote | undefined, timeframe: Timeframe): readonly Candle[] {
   const last=bars.at(-1), seconds=INTERVALS.find(t=>t.value===timeframe)!.seconds;
   const continuous=isCryptoPair(quote?.symbol);
   if(!last || !quote || reference(quote.symbol) || !Number.isFinite(quote.price) || quote.price<=0 || (!continuous&&seconds>=86400)) return bars;

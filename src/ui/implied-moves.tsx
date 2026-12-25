@@ -1,5 +1,5 @@
 import { useEffect, useMemo, useState } from 'preact/hooks';
-import type { Session } from '../app/session';
+import type { ChartServices } from '../app/chart-services';
 import { chartOnly } from '../core/chart-symbol';
 import { IMPLIED_PERIODS, impliedPeriods, impliedMoves, type ImpliedInputs, type ImpliedPeriod } from '../analysis/implied-moves';
 import type { ChartConfig } from '../charting/workspace';
@@ -21,7 +21,7 @@ export function ImpliedMoveControl({chart, change}: {chart:ChartConfig; change:(
 
 interface InputsState { key:string; inputs?:ImpliedInputs; error?:string }
 const empty: ImpliedPeriod[] = [];
-export function useImpliedMoves(session:Session, config:ChartConfig, ready:boolean, replaying:boolean) {
+export function useImpliedMoves(session:Pick<ChartServices, 'id' | 'market'>, config:ChartConfig, ready:boolean, replaying:boolean) {
   const periods = config.impliedMoves ?? empty;
   const enabled = periods.length > 0 && !chartOnly(config.symbol);
   const key = `${session.id}/${config.symbol}`;

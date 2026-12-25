@@ -15,7 +15,7 @@ export type DrawingHit = { drawing: Drawing } & (
 );
 interface DrawingSpace {
   logarithmic: boolean;
-  width: number; height: number; bars: Candle[]; times: readonly number[]; interval: number;
+  width: number; height: number; bars: readonly Candle[]; times: readonly number[]; interval: number;
   index(time: number): number;
   priceY(price: number): number | null;
   timeX(time: number): number | null;

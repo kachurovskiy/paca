@@ -21,6 +21,7 @@ import { OrderHistory } from '../portfolio/orders';
 import { VolumeRankingStore } from '../explorer/volume-ranking';
 import { ScanData } from '../explorer/scan-data';
 import { WorkspaceStore } from './workspace-store';
+import { chartServices, type ChartServices } from './chart-services';
 import { AlertService } from './alerts';
 
 /** Composition and lifetime only. Services own their state, policy and subscriptions. */
@@ -30,6 +31,7 @@ export class Session {
   readonly orderHistory:OrderHistory;
   readonly workspace: WorkspaceStore;
   readonly alerts: AlertService;
+  readonly charts: ChartServices;
   get apiActivity() { return this.broker.activity; }
   readonly id = crypto.randomUUID();
   private disposed = false;
@@ -43,6 +45,7 @@ export class Session {
     readonly market: Market, readonly portfolio: Portfolio, readonly trading: Trading, readonly taxInstruments: TaxInstruments, readonly taxInterest: TaxInterest, readonly taxCash: TaxCashActivities,
     readonly taxNameChanges: TaxNameChanges, private readonly broker: ReturnType<typeof createBroker>, private readonly db: Database,
     vault: Vault, symbols: string[]) {
+    this.charts=chartServices(this.id,market,portfolio);
     this.scanData=new ScanData(market.batch!,market.history,market.calendar!,Date.now,
       new VolumeRankingStore(db,{broker:'alpaca',accountId,environment}));
     this.explorer=new VolumeExplorer(this.scanData);

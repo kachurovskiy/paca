@@ -75,7 +75,7 @@ export interface Projection {
 }
 
 /** Stop at the selected candle. Subsequent prices are only for scoring the forecast. */
-export function projectionWindow(bars: Candle[], anchor: number | undefined, steps: number, intraday: boolean, continuous = false) {
+export function projectionWindow(bars: readonly Candle[], anchor: number | undefined, steps: number, intraday: boolean, continuous = false) {
   const index = anchor === undefined ? bars.length - 1 : lowerBound(bars, anchor, b => b.time);
   const last = bars[index];
   if (!last || (anchor !== undefined && last.time !== anchor)) return;
@@ -100,12 +100,12 @@ export function projectionWindow(bars: Candle[], anchor: number | undefined, ste
 }
 
 /** The anchor replaces its entire daily candle, whose later close was still unknown. */
-export function historyThroughCandle(daily: Candle[], anchor: Candle, continuous = false): Candle[] {
+export function historyThroughCandle(daily: readonly Candle[], anchor: Candle, continuous = false): Candle[] {
   const cutoff = Date.parse(projectionDate(anchor.time,continuous)) / 1000;
   return [...daily.slice(0, lowerBound(daily, cutoff, b => b.time)), anchor];
 }
 
-export function compareProjection(points: ProjectionPoint[], actual: Candle[]) {
+export function compareProjection(points: ProjectionPoint[], actual: readonly Candle[]) {
   const start = points[0].median;
   let inside = 0, total = 0;
   for (const [i, bar] of actual.entries()) {
@@ -194,7 +194,7 @@ function pricesFromPatterns(bars: readonly Candle[], times: readonly number[], m
 }
 
 /** Choose the horizon from training data alone. Past overlays stop at the last observed close. */
-export function forecast(history: Candle[], options: ReturnType<typeof projectionOptions>, actual?: Candle[],
+export function forecast(history: readonly Candle[], options: ReturnType<typeof projectionOptions>, actual?: readonly Candle[],
   extend?: (remaining: number) => ReturnType<typeof projectionDates>): Projection | undefined {
   for (const option of options) {
     const match = matchPatterns(history, option.steps);

@@ -2,8 +2,8 @@ import { useEffect, useMemo, useRef, useState } from 'preact/hooks';
 import type { Candle } from '../charting/types';
 
 /** Both history checks exclude the live close. Reuse their input while only that close changes. */
-export function useProjectionHistory(history?: Candle[]) {
-  const prior = useRef<Candle[]>();
+export function useProjectionHistory(history?: readonly Candle[]) {
+  const prior = useRef<readonly Candle[]>();
   return useMemo(() => {
     const previous = prior.current;
     if (history && previous && history.length === previous.length &&

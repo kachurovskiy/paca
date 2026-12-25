@@ -1,5 +1,5 @@
 import { useEffect, useMemo, useState } from 'preact/hooks';
-import type { Session } from '../app/session';
+import type { ChartMarket } from '../app/chart-services';
 import { isCryptoPair } from '../core/chart-symbol';
 import { chartLabels } from './future-date';
 import { localTimeZone } from './time-zone';
@@ -33,10 +33,10 @@ export function ProjectionControl({chart, change}: {chart: ChartConfig; change: 
   </div>;
 }
 
-interface Inputs { key: string; days: string[]; daily?: Candle[]; error?: string }
-interface State { projection?: Projection; past?: PastProjection[]; history?: Candle[]; message?: string }
+interface Inputs { key: string; days: string[]; daily?: readonly Candle[]; error?: string }
+interface State { projection?: Projection; past?: PastProjection[]; history?: readonly Candle[]; message?: string }
 
-export function useProjection(session: Session, config: ChartConfig, bars: Candle[], ready: boolean, replaying: boolean, anchor?: number) {
+export function useProjection(market: Pick<ChartMarket, 'bars' | 'futureSessions'>, config: ChartConfig, bars: readonly Candle[], ready: boolean, replaying: boolean, anchor?: number) {
   const horizon = horizonFor(config);
   const continuous = isCryptoPair(config.symbol);
   const adjustVolatility = config.projectionPreferences?.[config.symbol]?.adjustVolatility !== false;
@@ -57,15 +57,15 @@ export function useProjection(session: Session, config: ChartConfig, bars: Candl
     if (!key) return;
     const controller = new AbortController();
     const {signal} = controller;
-    const daily = intraday ? session.market.bars(config.symbol, '1Day', signal).then(candles) : undefined;
-    const calendar = date && !continuous ? session.market.futureSessions(date, signal).catch(() => []) : [];
+    const daily = intraday ? market.bars(config.symbol, '1Day', signal).then(candles) : undefined;
+    const calendar = date && !continuous ? market.futureSessions(date, signal).catch(() => []) : [];
     Promise.all([calendar, daily]).then(([days, daily]) => {
       if (!signal.aborted) setInputs({key, days, daily});
     }).catch(() => {
       if (!signal.aborted) setInputs({key, days: [], error: 'Daily history unavailable. Toggle Projection to retry.'});
     });
     return () => controller.abort();
-  }, [session, key]);
+  }, [market, key]);
   const future = useMemo(() => date ? projectionDates(date, cadence, remaining, inputs?.days ?? [], continuous)
     : {times:[], estimated:false}, [date, cadence, remaining, inputs, continuous]);
   // A tick in the current session doesn't change the completed sessions used for spacing.

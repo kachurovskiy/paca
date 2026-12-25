@@ -1,6 +1,6 @@
 import { expect, test } from '@playwright/test';
 import type { IChartApi, UTCTimestamp } from 'lightweight-charts';
-import { BrokerFixture, PASSWORD, unlock } from './support/broker';
+import { BrokerFixture, mockWeekdayCalendar, PASSWORD, unlock } from './support/broker';
 import { VaultCipher } from '../src/core/vault';
 import { initialWorkspace, type TrendlineAlert } from '../src/charting/workspace';
 
@@ -9,6 +9,7 @@ type Observed = Window & {alertChart: IChartApi; alertDashed: number; alertBell?
 test('a dense hourly log alert shows a bell at its saved level without a duplicate trendline', async ({page}, info) => {
   const broker = new BrokerFixture(); broker.tradePrice = 450; broker.bid = 449.9; broker.ask = 450.1;
   await broker.install(page);
+  await mockWeekdayCalendar(page);
   // Observe the real chart API and canvas geometry; do not replace their coordinate conversions.
   await page.route('**/node_modules/.vite/deps/lightweight-charts.js*', async route => {
     const response = await route.fetch(), source = await response.text();

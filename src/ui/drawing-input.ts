@@ -30,7 +30,7 @@ interface DrawingInput {
   main: ISeriesApi<SeriesType>;
   layer: DrawingLayer;
   state: () => InputState;
-  bars: () => Candle[];
+  bars: () => readonly Candle[];
   times: () => number[];
   interval: () => number;
   calendar?: () => SessionCalendar | undefined;

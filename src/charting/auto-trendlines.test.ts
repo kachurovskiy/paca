@@ -167,7 +167,7 @@ describe('automatic trendlines',()=>{
     // Keep this long synthetic series positive and vary the trend between cycles.
     for(let i=0;i<long.length;i++){
       const shift=400+Math.sin(i/90)*4;
-      for(const field of ['open','high','low','close'] as const)long[i][field]+=shift;
+      const b=long[i];long[i]={...b,open:b.open+shift,high:b.high+shift,low:b.low+shift,close:b.close+shift};
     }
     const found=autoTrendlines(long);
     expect(found.length).toBeGreaterThan(0);

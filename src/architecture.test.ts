@@ -50,6 +50,7 @@ describe('checked production architecture', () => {
     const forbidden = (from: string, to: string): boolean => {
       if (!from.startsWith('src/ui/') && from !== 'src/main.ts' && to.startsWith('src/ui/')) return true;
       if (from.startsWith('src/analysis/') && !/^src\/(core|analysis)\//.test(to)) return true;
+      if (/^src\/ui\/(chart-pane|chart-history|chart-projection|implied-moves)\./.test(from) && to==='src/app/session.ts') return true;
       if (from.startsWith('src/core/') && !to.startsWith('src/core/')) return true;
       if (from.startsWith('src/market/') && to.startsWith('src/charting/')) return true;
       if (/^src\/(market|broker)\//.test(from) && to.startsWith('src/explorer/')) return true;

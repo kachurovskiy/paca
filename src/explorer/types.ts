@@ -32,6 +32,6 @@ export interface ExplorerRow extends ExplorerAsset {
   rank: number; snapshot: ExplorerSnapshot;
   state: 'pending' | 'ready' | 'error'; analysis?: ExplorerAnalysis; error?: string;
   /** Completed candles from this scan, shared by chart cards without additional requests. */
-  bars?: Candle[];
+  bars?: readonly Candle[];
 }
 export interface ExplorerSelection { symbol: string; timeframe: ExplorerTimeframe; line?: AutoTrendline; plan?: BreakoutPlan }

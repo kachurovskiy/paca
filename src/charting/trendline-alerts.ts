@@ -12,7 +12,7 @@ export interface AlertTimeline { times: readonly number[]; latest: number }
 export type AlertTimelines = Readonly<Record<string, AlertTimeline | undefined>>;
 
 /** Monitoring and overlays must use the saved session and comparison's candle spacing. */
-export function trendlineData(alert: TrendlineAlert, history: Candle[], comparison: Candle[], regular: (bar: Pick<Candle,'time'>) => boolean) {
+export function trendlineData(alert: TrendlineAlert, history: readonly Candle[], comparison: readonly Candle[], regular: (bar: Pick<Candle,'time'>) => boolean) {
   const {symbol,line}=alert,interval=INTERVALS.find(t=>t.value===line.timeframe)!.seconds;
   const regularOnly=!isCryptoPair(symbol)&&!reference(symbol)&&!line.extended&&interval<86400;
   const bars=regularOnly?history.filter(regular):history;

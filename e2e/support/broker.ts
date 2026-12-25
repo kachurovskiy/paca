@@ -12,6 +12,18 @@ export async function unlock(page: Page) {
   await expect(page.getByLabel('Password', { exact: true })).toHaveCount(0);
 }
 
+/** Synthetic weekday sessions for tests that replace the fixture with years of generated history. */
+export async function mockWeekdayCalendar(page: Page) {
+  await page.route('**/v2/calendar?*', route => {
+    const params=new URL(route.request().url()).searchParams, sessions=[];
+    for(let time=Date.parse(params.get('start')!);time<=Date.parse(params.get('end')!);time+=86_400_000){
+      const day=new Date(time);
+      if(day.getUTCDay()!==0&&day.getUTCDay()!==6)sessions.push({date:day.toISOString().slice(0,10),open:'09:30',close:'16:00',session_open:'0400',session_close:'2000'});
+    }
+    return route.fulfill({json:sessions});
+  });
+}
+
 export const OPEN = Date.parse('2026-09-17T13:30:00Z'), MINUTE = 60_000;
 export const DATES: string[] = [];
 for (let i = 1; DATES.length < 20; i++) {

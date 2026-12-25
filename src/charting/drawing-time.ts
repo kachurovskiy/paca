@@ -9,7 +9,7 @@ import type { Drawing } from './workspace';
 
 const regularCandle = (point: ChartPoint, calendar?: SessionCalendar) => calendar ? calendar.regularCandle(point) : estimatedRegularCandle(point);
 const day = 86400;
-const at = (bars: Candle[], time: number) => lowerBound(bars,time,b=>b.time);
+const at = (bars: readonly Candle[], time: number) => lowerBound(bars,time,b=>b.time);
 const dateOf = (time:number) => new Date(time*1000).toISOString().slice(0,10);
 
 /** Remember where an intraday anchor was placed, including extrapolated empty space.
@@ -44,7 +44,7 @@ function legacyDaily(time: number, us: boolean) {
 
 // Visit one regular session at a time for weekly/monthly stock anchors. Do the
 // time zone conversion per day, never per minute on a long intraday chart.
-function finerTime(point: ChartPoint, bars: Candle[], interval: number, start: number, end: number,
+function finerTime(point: ChartPoint, bars: readonly Candle[], interval: number, start: number, end: number,
   regular: boolean, matchPrice: boolean, calendar?: SessionCalendar) {
   const field = matchPrice ? point.snap : undefined;
   const extremes = matchPrice && (field==='high' || field==='low' || !point.interval);
@@ -76,7 +76,7 @@ function finerTime(point: ChartPoint, bars: Candle[], interval: number, start: n
   return first?.time ?? point.time;
 }
 
-function anchorTime(point: ChartPoint, bars: Candle[], interval: number, us: boolean, matchPrice: boolean, calendar?: SessionCalendar) {
+function anchorTime(point: ChartPoint, bars: readonly Candle[], interval: number, us: boolean, matchPrice: boolean, calendar?: SessionCalendar) {
   const {time} = point;
   if (point.interval === interval || !Number.isFinite(new Date(time*1000).getTime())) return time;
   const source = point.interval ?? (legacyDaily(time,us) ? day : 0);
@@ -97,7 +97,7 @@ function anchorTime(point: ChartPoint, bars: Candle[], interval: number, us: boo
 }
 
 /** Project onto loaded candles only for painting and gestures. Never rewrite saved points on zoom or interval changes. */
-export function drawingAtInterval(drawing: Drawing, bars: Candle[], interval: number, calendar?: SessionCalendar): Drawing {
+export function drawingAtInterval(drawing: Drawing, bars: readonly Candle[], interval: number, calendar?: SessionCalendar): Drawing {
   if (!bars.length || freehand(drawing.tool)) return drawing;
   const us = !isCryptoPair(drawing.symbol) && !isObservation(drawing.symbol);
   const matchPrice = !positionTool(drawing.tool) && drawing.tool!=='Vertical' && drawing.tool!=='Bars pattern';
@@ -112,7 +112,7 @@ export function drawingAtInterval(drawing: Drawing, bars: Candle[], interval: nu
 }
 
 /** Use the unfiltered history for both projection and visibility so Ext cannot choose a different anchor. */
-export function drawingInSession(drawing: Drawing, bars: Candle[], interval: number, extended: boolean, calendar?: SessionCalendar): boolean {
+export function drawingInSession(drawing: Drawing, bars: readonly Candle[], interval: number, extended: boolean, calendar?: SessionCalendar): boolean {
   if (interval >= day || isCryptoPair(drawing.symbol) || reference(drawing.symbol)) return true;
   const session = drawing.session ?? 'both';
   if (session !== 'both' && session !== (extended ? 'extended' : 'regular')) return false;

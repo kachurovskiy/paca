@@ -4,7 +4,7 @@ const exchangeDate = new Intl.DateTimeFormat('en-CA', { timeZone: 'America/New_Y
 const calendar = new WeakMap<Candle, Candle>();
 
 /** Wickline's daily studies expect exchange-local calendar dates, while chart coordinates stay UTC. */
-export function exchangeCalendarBars(bars: Candle[]): Candle[] {
+export function exchangeCalendarBars(bars: readonly Candle[]): Candle[] {
   return bars.map(bar => {
     let local = calendar.get(bar);
     if (!local) {
@@ -17,11 +17,11 @@ export function exchangeCalendarBars(bars: Candle[]): Candle[] {
   });
 }
 
-export { estimatedRegularCandle as regularCandle } from '../core/session-calendar';
+
 
 // Reference dates denote periods. Plot matching values on the primary timeline even when
 // the comparison uses exchange-local midnight or a different day of the week for its bars.
-export function matchPeriods(primary: Candle[], comparison: Candle[], timeframe: Timeframe) {
+export function matchPeriods(primary: readonly Candle[], comparison: readonly Candle[], timeframe: Timeframe) {
   const period = (time: number) => timeframe === '1Month' ? new Date(time*1000).toISOString().slice(0,7)
     : timeframe === '1Week' ? Math.floor((time/86400+3)/7) : Math.floor(time/86400);
   const values = new Map(comparison.map(bar => [period(bar.time),bar]));

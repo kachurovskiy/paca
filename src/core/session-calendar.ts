@@ -11,8 +11,8 @@ export function sessionBounds(session: MarketSession, kind: SessionKind) {
 
 /** An immutable calendar view. An absent date is closed, never an assumed weekday session. */
 export class SessionCalendar {
-  readonly sessions: readonly MarketSession[];
-  private readonly dates: Map<string, MarketSession>;
+  readonly sessions: readonly Readonly<MarketSession>[];
+  private readonly dates: Map<string, Readonly<MarketSession>>;
   private readonly windows: Partial<Record<SessionKind, {open:number;close:number}[]>> = {};
   constructor(sessions: readonly MarketSession[]) {
     this.sessions = Object.freeze(sessions.map(session=>Object.freeze({...session})).sort((a,b)=>a.open-b.open));

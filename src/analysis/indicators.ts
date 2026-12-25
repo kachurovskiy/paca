@@ -4,10 +4,10 @@ const isNum = Number.isFinite;
 const DAY = 86400;
 
 export const nanArray = (n: number) => new Array<number>(n).fill(NaN);
-export const pick = (bars: Candle[], key: keyof Candle) => bars.map((b) => b[key]);
+export const pick = (bars: readonly Candle[], key: keyof Candle) => bars.map((b) => b[key]);
 
 export const SOURCES = ['close', 'open', 'high', 'low', 'hl2', 'hlc3', 'ohlc4'];
-export function source(bars: Candle[], name = 'close') {
+export function source(bars: readonly Candle[], name = 'close') {
   switch (name) {
     case 'hl2': return bars.map((b) => (b.high + b.low) / 2);
     case 'hlc3': return bars.map((b) => (b.high + b.low + b.close) / 3);
@@ -234,7 +234,7 @@ export function cci(src: number[], len: number) {
   });
 }
 
-export function tr(bars: Candle[]) {
+export function tr(bars: readonly Candle[]) {
   return bars.map((b, i) => {
     if (i === 0) return b.high - b.low;
     const pc = bars[i - 1].close;
@@ -242,9 +242,9 @@ export function tr(bars: Candle[]) {
   });
 }
 
-export const atr = (bars: Candle[], len: number) => rma(tr(bars), len);
+export const atr = (bars: readonly Candle[], len: number) => rma(tr(bars), len);
 
-export function mfi(bars: Candle[], len: number) {
+export function mfi(bars: readonly Candle[], len: number) {
   const tp = source(bars, 'hlc3');
   const pos = tp.map((v, i) => (i > 0 && v > tp[i - 1] ? v * bars[i].volume : 0));
   const neg = tp.map((v, i) => (i > 0 && v < tp[i - 1] ? v * bars[i].volume : 0));
@@ -252,17 +252,17 @@ export function mfi(bars: Candle[], len: number) {
   return sp.map((p, i) => (!isNum(p) ? NaN : sn[i] === 0 ? 100 : 100 - 100 / (1 + p / sn[i])));
 }
 
-export function obv(bars: Candle[]) {
+export function obv(bars: readonly Candle[]) {
   let s = 0;
   return bars.map((b, i) => (s += i === 0 ? 0 : Math.sign(b.close - bars[i - 1].close) * b.volume));
 }
 
-export function wpr(bars: Candle[], len: number) {
+export function wpr(bars: readonly Candle[], len: number) {
   const hh = highest(pick(bars, 'high'), len), ll = lowest(pick(bars, 'low'), len);
   return bars.map((b, i) => (hh[i] === ll[i] ? -50 : (-100 * (hh[i] - b.close)) / (hh[i] - ll[i])));
 }
 
-export function dmi(bars: Candle[], diLen = 14, adxLen = 14) {
+export function dmi(bars: readonly Candle[], diLen = 14, adxLen = 14) {
   const plusDM = bars.map((b, i) => {
     if (i === 0) return NaN;
     const up = b.high - bars[i - 1].high, down = bars[i - 1].low - b.low;
@@ -280,7 +280,7 @@ export function dmi(bars: Candle[], diLen = 14, adxLen = 14) {
   return { plus, minus, adx: rma(dx, adxLen).map((v) => 100 * v) };
 }
 
-export function supertrend(bars: Candle[], factor = 3, len = 10) {
+export function supertrend(bars: readonly Candle[], factor = 3, len = 10) {
   const a = atr(bars, len);
   const value = nanArray(bars.length), direction = nanArray(bars.length);
   let fu = NaN, fl = NaN, dir = 1;
@@ -304,7 +304,7 @@ export function supertrend(bars: Candle[], factor = 3, len = 10) {
 }
 
 /** VWAP that restarts every day (bar times are in exchange/local time). */
-export function vwap(bars: Candle[]) {
+export function vwap(bars: readonly Candle[]) {
   const out = nanArray(bars.length);
   let day: number | null = null, pv = 0, vol = 0;
   bars.forEach((b, i) => {
@@ -317,7 +317,7 @@ export function vwap(bars: Candle[]) {
   return out;
 }
 
-export function psar(bars: Candle[], start = 0.02, inc = 0.02, max = 0.2) {
+export function psar(bars: readonly Candle[], start = 0.02, inc = 0.02, max = 0.2) {
   const n = bars.length;
   const out = nanArray(n), dir = nanArray(n);
   if (n < 2) return { sar: out, dir };
@@ -653,19 +653,19 @@ export function ulcer(src: number[], len = 14) {
 // Bar-based (exposed to scripts under TA.bars)
 
 /** Williams Alligator: SMMAs of the bar midpoint, shifted forward. */
-export function alligator(bars: Candle[], jaw = 13, jawOffset = 8, teeth = 8, teethOffset = 5, lips = 5, lipsOffset = 3) {
+export function alligator(bars: readonly Candle[], jaw = 13, jawOffset = 8, teeth = 8, teethOffset = 5, lips = 5, lipsOffset = 3) {
   const m = source(bars, 'hl2');
   return { jaw: shift(rma(m, jaw), jawOffset), teeth: shift(rma(m, teeth), teethOffset), lips: shift(rma(m, lips), lipsOffset) };
 }
 
 /** Chandelier Exit: ATR stops hung from the highest high (long) and lowest low (short). */
-export function chandelier(bars: Candle[], len = 22, mult = 3) {
+export function chandelier(bars: readonly Candle[], len = 22, mult = 3) {
   const a = atr(bars, len), hh = highest(pick(bars, 'high'), len), ll = lowest(pick(bars, 'low'), len);
   return { long: hh.map((h, i) => h - mult * a[i]), short: ll.map((l, i) => l + mult * a[i]) };
 }
 
 /** Chande Kroll Stop (p, x, q) from The New Technical Trader. */
-export function chandeKroll(bars: Candle[], p = 10, x = 1, q = 9) {
+export function chandeKroll(bars: readonly Candle[], p = 10, x = 1, q = 9) {
   const a = atr(bars, p);
   const fh = highest(pick(bars, 'high'), p).map((h, i) => h - x * a[i]);
   const fl = lowest(pick(bars, 'low'), p).map((l, i) => l + x * a[i]);
@@ -673,7 +673,7 @@ export function chandeKroll(bars: Candle[], p = 10, x = 1, q = 9) {
 }
 
 /** SSL Channel: SMAs of highs and lows that swap sides when the close breaks out. */
-export function ssl(bars: Candle[], len = 10) {
+export function ssl(bars: readonly Candle[], len = 10) {
   const hi = sma(pick(bars, 'high'), len), lo = sma(pick(bars, 'low'), len);
   const up = nanArray(bars.length), down = nanArray(bars.length);
   let hlv = 0;
@@ -688,7 +688,7 @@ export function ssl(bars: Candle[], len = 10) {
 }
 
 /** Random Walk Index: moves against what a random walk would cover in len bars. */
-export function rwi(bars: Candle[], len = 14) {
+export function rwi(bars: readonly Candle[], len = 14) {
   const a = atr(bars, len), k = Math.sqrt(len);
   return {
     high: bars.map((b, i) => (i >= len && a[i] ? (b.high - bars[i - len].low) / (a[i] * k) : NaN)),
@@ -697,19 +697,19 @@ export function rwi(bars: Candle[], len = 14) {
 }
 
 /** Elder Ray: high (bull power) and low (bear power) minus an EMA of the close. */
-export function elderRay(bars: Candle[], len = 13) {
+export function elderRay(bars: readonly Candle[], len = 13) {
   const e = ema(source(bars), len);
   return { bull: bars.map((b, i) => b.high - e[i]), bear: bars.map((b, i) => b.low - e[i]) };
 }
 
 /** Dorsey's Mass Index: sum of the single/double EMA ratio of the bar range. */
-export function massIndex(bars: Candle[], len = 9, sumLen = 25) {
+export function massIndex(bars: readonly Candle[], len = 9, sumLen = 25) {
   const e1 = ema(bars.map((b) => b.high - b.low), len), e2 = ema(e1, len);
   return sum(e1.map((v, i) => (e2[i] ? v / e2[i] : NaN)), sumLen);
 }
 
 /** Blau's Stochastic Momentum Index, −100 to 100, with an EMA signal. */
-export function smi(bars: Candle[], len = 10, smoothK = 3, smoothD = 3, signal = 10) {
+export function smi(bars: readonly Candle[], len = 10, smoothK = 3, smoothD = 3, signal = 10) {
   const hh = highest(pick(bars, 'high'), len), ll = lowest(pick(bars, 'low'), len);
   const rel = bars.map((b, i) => b.close - (hh[i] + ll[i]) / 2), rng = hh.map((h, i) => h - ll[i]);
   const a = ema(ema(rel, smoothK), smoothD), d = ema(ema(rng, smoothK), smoothD);
@@ -718,26 +718,26 @@ export function smi(bars: Candle[], len = 10, smoothK = 3, smoothD = 3, signal =
 }
 
 /** Ehlers' Relative Vigor Index: close−open vs high−low, with a symmetric-weighted signal. */
-export function rvgi(bars: Candle[], len = 10) {
+export function rvgi(bars: readonly Candle[], len = 10) {
   const sn = sum(swma(bars.map((b) => b.close - b.open)), len), sd = sum(swma(bars.map((b) => b.high - b.low)), len);
   const r = sn.map((v, i) => (!isNum(v) ? NaN : sd[i] ? v / sd[i] : 0));
   return { rvgi: r, signal: swma(r) };
 }
 
 /** Chande's Intraday Momentum Index: RSI built from open-to-close moves, 0–100. */
-export function imi(bars: Candle[], len = 14) {
+export function imi(bars: readonly Candle[], len = 14) {
   const g = sum(bars.map((b) => Math.max(b.close - b.open, 0)), len), l = sum(bars.map((b) => Math.max(b.open - b.close, 0)), len);
   return g.map((v, i) => (!isNum(v) ? NaN : v + l[i] ? (100 * v) / (v + l[i]) : 50));
 }
 
 /** Qstick: moving average of close − open. */
-export const qstick = (bars: Candle[], len = 8) => sma(bars.map((b) => b.close - b.open), len);
+export const qstick = (bars: readonly Candle[], len = 8) => sma(bars.map((b) => b.close - b.open), len);
 
 /**
  * Squeeze momentum: Bollinger Bands inside Keltner Channels, plus a linear-regression momentum value.
  * state: 1 = squeeze on (BB inside KC), −1 = released, 0 = neither.
  */
-export function squeeze(bars: Candle[], len = 20, mult = 2, kcLen = 20, kcMult = 1.5) {
+export function squeeze(bars: readonly Candle[], len = 20, mult = 2, kcLen = 20, kcMult = 1.5) {
   const c = source(bars), basis = sma(c, len), dev = stdev(c, len);
   const ma = sma(c, kcLen), rng = sma(tr(bars), kcLen);
   const hh = highest(pick(bars, 'high'), kcLen), ll = lowest(pick(bars, 'low'), kcLen);
@@ -752,7 +752,7 @@ export function squeeze(bars: Candle[], len = 20, mult = 2, kcLen = 20, kcMult =
 }
 
 /** Klinger Volume Oscillator (StockCharts' volume force), with an EMA signal. */
-export function klinger(bars: Candle[], fast = 34, slow = 55, signal = 13) {
+export function klinger(bars: readonly Candle[], fast = 34, slow = 55, signal = 13) {
   const vf = nanArray(bars.length);
   let trend = 0, cm = 0;
   for (let i = 1; i < bars.length; i++) {
@@ -768,7 +768,7 @@ export function klinger(bars: Candle[], fast = 34, slow = 55, signal = 13) {
 }
 
 /** Arms' Ease of Movement: midpoint move × range ÷ volume, averaged. Zero-volume bars count as 0. */
-export function eom(bars: Candle[], len = 14, divisor = 10000) {
+export function eom(bars: readonly Candle[], len = 14, divisor = 10000) {
   return sma(bars.map((b, i) => {
     if (i === 0) return NaN;
     const p = bars[i - 1];
@@ -777,7 +777,7 @@ export function eom(bars: Candle[], len = 14, divisor = 10000) {
 }
 
 /** Starts at 1000 and adds the percent change only on bars where volume moved the given way. */
-function volumeIndex(bars: Candle[], when: (a: number, b: number) => boolean) {
+function volumeIndex(bars: readonly Candle[], when: (a: number, b: number) => boolean) {
   let v = 1000;
   return bars.map((b, i) => {
     const p = bars[i - 1];
@@ -785,11 +785,11 @@ function volumeIndex(bars: Candle[], when: (a: number, b: number) => boolean) {
     return v;
   });
 }
-export const nvi = (bars: Candle[]) => volumeIndex(bars, (v, pv) => v < pv);
-export const pvi = (bars: Candle[]) => volumeIndex(bars, (v, pv) => v > pv);
+export const nvi = (bars: readonly Candle[]) => volumeIndex(bars, (v, pv) => v < pv);
+export const pvi = (bars: readonly Candle[]) => volumeIndex(bars, (v, pv) => v > pv);
 
 /** Volume-weighted MACD (Dormeier): VWMA fast − VWMA slow, EMA signal. */
-export function vwmacd(bars: Candle[], fast = 12, slow = 26, signal = 9) {
+export function vwmacd(bars: readonly Candle[], fast = 12, slow = 26, signal = 9) {
   const c = source(bars), v = pick(bars, 'volume'), s = vwma(c, v, slow);
   const m = vwma(c, v, fast).map((x, i) => x - s[i]);
   const sig = ema(m, signal);
@@ -797,19 +797,19 @@ export function vwmacd(bars: Candle[], fast = 12, slow = 26, signal = 9) {
 }
 
 /** ATR as a percent of the close. */
-export const atrp = (bars: Candle[], len = 14) => atr(bars, len).map((a, i) => (bars[i].close ? (100 * a) / bars[i].close : NaN));
+export const atrp = (bars: readonly Candle[], len = 14) => atr(bars, len).map((a, i) => (bars[i].close ? (100 * a) / bars[i].close : NaN));
 
 /** Chaikin Volatility: rate of change of an EMA of the bar range. */
-export const chaikinVolatility = (bars: Candle[], len = 10, rocLen = 10) => roc(ema(bars.map((b) => b.high - b.low), len), rocLen);
+export const chaikinVolatility = (bars: readonly Candle[], len = 10, rocLen = 10) => roc(ema(bars.map((b) => b.high - b.low), len), rocLen);
 
 /** Stoller's STARC bands: SMA ± mult × ATR. */
-export function starc(bars: Candle[], len = 6, atrLen = 15, mult = 2) {
+export function starc(bars: readonly Candle[], len = 6, atrLen = 15, mult = 2) {
   const basis = sma(source(bars), len), a = atr(bars, atrLen);
   return { basis, upper: basis.map((v, i) => v + mult * a[i]), lower: basis.map((v, i) => v - mult * a[i]) };
 }
 
 /** Daily VWAP with volume-weighted standard deviation (bands at ± mult × dev). */
-export function vwapBands(bars: Candle[], mult = 1) {
+export function vwapBands(bars: readonly Candle[], mult = 1) {
   const n = bars.length, vw = nanArray(n), dev = nanArray(n);
   let day: number | null = null, pv = 0, pv2 = 0, vol = 0, base = 0;
   bars.forEach((b, i) => {
@@ -824,13 +824,13 @@ export function vwapBands(bars: Candle[], mult = 1) {
   return { vwap: vw, dev, upper: vw.map((v, i) => v + mult * dev[i]), lower: vw.map((v, i) => v - mult * dev[i]) };
 }
 
-export function heikinAshi(bars: Candle[]) {
+export function heikinAshi(bars: readonly Candle[]) {
   const out = new Array<Candle>(bars.length);
   for (let i = 0; i < bars.length; i++) out[i] = heikinAshiAt(bars, out, i);
   return out;
 }
 
-export function heikinAshiAt(bars: Candle[], ha: Candle[], i: number) {
+export function heikinAshiAt(bars: readonly Candle[], ha: Candle[], i: number) {
   const b = bars[i];
   const close = (b.open + b.high + b.low + b.close) / 4;
   const open = i === 0 ? (b.open + b.close) / 2 : (ha[i - 1].open + ha[i - 1].close) / 2;

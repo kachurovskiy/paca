@@ -15,9 +15,9 @@ function monthsBefore(date: string, months: number) {
 
 /** Compare with completed bars only. Intraday charts can still review daily forecasts
  * in the results list when the corresponding intraday candles aren't loaded. */
-export function* pastProjections(history: Candle[], date: string, options: ReturnType<typeof projectionOptions>,
-  intradayBars?: Candle[], continuous = false): Generator<PastProjection> {
-  const before = (bars: Candle[], day: string) => lowerBound(bars,sessionEnd(day,continuous),b=>b.time);
+export function* pastProjections(history: readonly Candle[], date: string, options: ReturnType<typeof projectionOptions>,
+  intradayBars?: readonly Candle[], continuous = false): Generator<PastProjection> {
+  const before = (bars: readonly Candle[], day: string) => lowerBound(bars,sessionEnd(day,continuous),b=>b.time);
   const complete = history.slice(0, -1);
   const displayed = intradayBars?.slice(0, before(intradayBars, nextDate(date, -1)));
   const minimum = requiredBars(options.at(-1)!.steps);

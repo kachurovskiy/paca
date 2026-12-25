@@ -7,10 +7,10 @@ import { isObservation } from '../core/reference';
 import type { Bar, Candle, Quote, Timeframe } from '../core/types';
 import type { SessionCalendar } from '../core/session-calendar';
 
-export interface CandleState {
-  source: string; bars: Candle[]; loading: boolean; loadingOlder: boolean; moreHistory: boolean; error: string;
+export type CandleState = Readonly<{
+  source: string; bars: readonly Candle[]; loading: boolean; loadingOlder: boolean; moreHistory: boolean; error: string;
   calendar?: SessionCalendar;
-}
+}>;
 export interface CandleSubscription {
   readonly model: CandleState;
   loadOlder(): Promise<void>;
