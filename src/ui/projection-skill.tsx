@@ -1,6 +1,6 @@
 import { useMemo } from 'preact/hooks';
 import { useProjectionChecks, useProjectionHistory } from './projection-history';
-import { maxTrials, minTrials, projectionSkill, projectionTrials, type Cadence, type ProjectionSkill } from '../charting/projection';
+import { maxTrials, minTrials, projectionSkill, projectionTrials, type Cadence, type ProjectionSkill } from '../analysis/projection';
 import type { Candle } from '../charting/types';
 
 export function useProjectionSkill(history: Candle[] | undefined, steps: number, adjustVolatility: boolean) {

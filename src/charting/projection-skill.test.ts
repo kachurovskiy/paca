@@ -1,5 +1,5 @@
 import { expect, it } from 'vitest';
-import { maxTrials, minTrials, projectionSkill, projectionTrials, projectPrices, requiredBars } from './projection';
+import { maxTrials, minTrials, projectionSkill, projectionTrials, projectPrices, requiredBars } from '../analysis/projection';
 
 const candles = (count: number) => Array.from({length: count}, (_, i) => {
   const close = 100 + 3 * Math.sin(i / 5) + Math.cos(i / 13);

@@ -1,4 +1,4 @@
-import type { Candle } from './types';
+import type { Candle } from '../core/types';
 import { analyzeTrend, setupStop, type TradePlan } from './trade-plan';
 
 const lookback = 21;

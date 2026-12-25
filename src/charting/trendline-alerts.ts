@@ -1,10 +1,11 @@
+import { trendlinePrice as evaluateTrendline } from '../analysis/trendline';
 import { isCryptoPair } from '../core/chart-symbol';
 import { tradingDate } from '../core/exchange-session';
 import { isIndex, isObservation, reference } from '../core/reference';
 import type { Quote, Timeframe } from '../core/types';
 import { matchPeriods } from './data';
 import type { Candle } from './types';
-import { candleIndex, indexAtTime } from './view-range';
+import { candleIndex } from './view-range';
 import { crossed, INTERVALS, type ChartConfig, type Drawing, type TrendlineAlert, type TrendlineCondition } from './workspace';
 
 export interface AlertTimeline { times: readonly number[]; latest: number }
@@ -45,20 +46,8 @@ export function snapshotTrendline(drawing: Drawing, chart: ChartConfig, future: 
     extended:chart.extended,compare:chart.compare,future:[...future]};
 }
 
-/** Use logical candle positions, including compressed session gaps, just like the drawing renderer. */
-export function trendlinePrice(line: TrendlineCondition, times: readonly number[], time: number): number | undefined {
-  if (!times.length) return;
-  const [a,b]=line.points,interval=INTERVALS.find(t=>t.value===line.timeframe)!.seconds;
-  if (Math.min(a.time,b.time)<times[0]) return;
-  const x1=indexAtTime(a.time,times,interval),x2=indexAtTime(b.time,times,interval);
-  if (x1===x2) return;
-  const fraction=(indexAtTime(time,times,interval)-x1)/(x2-x1);
-  if(a.price===b.price||fraction===0)return a.price;
-  if(fraction===1)return b.price;
-  const offset=line.logOffset??0;
-  const price=line.scale==='log' ? Math.exp(Math.log(a.price+offset)+(Math.log(b.price+offset)-Math.log(a.price+offset))*fraction)-offset
-    : a.price+(b.price-a.price)*fraction;
-  return Number.isFinite(price)&&price>0 ? price : undefined;
+export function trendlinePrice(line: TrendlineCondition, times: readonly number[], time: number) {
+  return evaluateTrendline(line,times,time,INTERVALS.find(t=>t.value===line.timeframe)!.seconds);
 }
 
 export function freshAlertQuote(quote: Quote | undefined, now: number): quote is Quote {

@@ -1,5 +1,5 @@
 import type { IPrimitivePaneView, ISeriesPrimitive, Logical, SeriesAttachedParameter, UTCTimestamp } from 'lightweight-charts';
-import type { SetupMatch } from './similar-setups';
+import type { SetupMatch } from '../analysis/similar-setups';
 import type { CanvasRenderingTarget2D } from 'fancy-canvas';
 
 export interface SetupPlot {

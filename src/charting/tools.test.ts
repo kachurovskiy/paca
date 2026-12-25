@@ -1,4 +1,4 @@
-import { volumeProfile } from './volume-profile';
+import { volumeProfile } from '../analysis/volume-profile';
 import { expect, test } from 'vitest';
 import { defaultDrawingColor, drawingColor } from './drawing-colors';
 import { DRAWING_TOOLS, pointsNeeded } from './tools';

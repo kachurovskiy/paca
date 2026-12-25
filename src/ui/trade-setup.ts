@@ -1,7 +1,7 @@
 import { useEffect, useMemo, useRef, useState } from 'preact/hooks';
 import type { Session } from '../app/session';
-import { analyzeTrend, sizeTrade, validRiskPercent, type TradePlan } from '../charting/trade-plan';
-import { similarSetups } from '../charting/similar-setups';
+import { analyzeTrend, sizeTrade, validRiskPercent, type TradePlan } from '../analysis/trade-plan';
+import { similarSetups } from '../analysis/similar-setups';
 import type { Candle } from '../charting/types';
 import { INTERVALS, type ChartConfig } from '../charting/workspace';
 import { isWorkingOrder } from '../core/orders';

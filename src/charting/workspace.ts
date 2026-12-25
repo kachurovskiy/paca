@@ -1,6 +1,6 @@
 import { chartSymbol, validChartSymbol } from '../core/chart-symbol';
-import { horizons, type HorizonSetting } from './projection';
-import { impliedPeriods, type ImpliedPeriod } from './implied-moves';
+import { horizons, type HorizonSetting } from '../analysis/projection';
+import { impliedPeriods, type ImpliedPeriod } from '../analysis/implied-moves';
 import { positionLevels, validPosition } from './position-drawing';
 import { DRAWING_TOOLS, positionTool, validPointCount, type DrawingTool } from './tools';
 export { DRAWING_TOOLS, type DrawingTool } from './tools';
@@ -8,7 +8,7 @@ import type { Vault } from '../core/vault';
 import type { Timeframe } from '../core/types';
 import { INTERVALS } from '../core/intervals';
 export { INTERVALS } from '../core/intervals';
-import { validRiskPercent } from './trade-plan';
+import { validRiskPercent } from '../analysis/trade-plan';
 import { defaultParams, INDICATORS } from './indicators';
 import type { ChartPoint, IndicatorInstance, ParameterValues } from './types';
 
@@ -17,7 +17,8 @@ export type ChartType = typeof CHART_TYPES[number];
 export type { ChartPoint } from './types';
 export type DrawingSession = 'both' | 'extended' | 'regular';
 export type DrawingScale = 'both' | 'linear' | 'log';
-export type AutoTrendlineKind = 'resistance' | 'upside-break' | 'support' | 'downside-break';
+import type { AutoTrendlineKind } from '../analysis/auto-trendlines';
+export type { AutoTrendlineKind } from '../analysis/auto-trendlines';
 export interface Drawing { id: string; symbol: string; tool: DrawingTool; points: ChartPoint[]; color: string; text?: string; hidden?: boolean; session?: DrawingSession; scale?: DrawingScale; autoTrendline?: AutoTrendlineKind }
 interface AlertBase { id: string; symbol: string; direction: 'crossing' | 'up' | 'down'; triggeredAt?: string; createdAt: string }
 export interface PriceAlert extends AlertBase { kind?: 'price'; price: number }

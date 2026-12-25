@@ -1,7 +1,7 @@
 import { expect, it, vi } from 'vitest';
 import type { Logical, SeriesAttachedParameter } from 'lightweight-charts';
 import { ImpliedMoveLayer } from './implied-move-layer';
-import type { ImpliedMove } from './implied-moves';
+import type { ImpliedMove } from '../analysis/implied-moves';
 
 it('fits active implied bounds but leaves historical views alone and removes hidden ranges', () => {
   const layer = new ImpliedMoveLayer();

@@ -5,7 +5,7 @@ import { useEffect, useLayoutEffect, useRef, useState } from 'preact/hooks';
 import type { Session } from '../app/session';
 import type { ChartConfig } from '../charting/workspace';
 import type { TradeSetup } from './trade-setup';
-import type { TradePlan } from '../charting/trade-plan';
+import type { TradePlan } from '../analysis/trade-plan';
 import { TradeSuggestion } from './trade-suggestion';
 import { TicketHistory } from './ticket-history';
 import type { Position } from '../core/types';

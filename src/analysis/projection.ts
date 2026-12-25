@@ -1,7 +1,7 @@
 import { lowerBound } from '../core/bar-history';
 import type { Timeframe } from '../core/types';
 import { calendarTimeToUtc, nextDate, tradingDate } from '../core/exchange-session';
-import type { Candle } from './types';
+import type { Candle } from '../core/types';
 
 export const horizons = { auto: 'Auto (max)', '5D': '5 days', '1M': '1 month', '3M': '3 months', '6M': '6 months' };
 export type HorizonSetting = keyof typeof horizons;

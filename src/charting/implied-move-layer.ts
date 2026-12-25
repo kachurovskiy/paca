@@ -1,6 +1,6 @@
 import type { IPrimitivePaneView, ISeriesPrimitive, Logical, SeriesAttachedParameter, UTCTimestamp } from 'lightweight-charts';
 import type { CanvasRenderingTarget2D } from 'fancy-canvas';
-import { IMPLIED_PERIODS, type ImpliedMove } from './implied-moves';
+import { IMPLIED_PERIODS, type ImpliedMove } from '../analysis/implied-moves';
 
 /** Current option ranges do not extend the timeline or annotate historical candles. */
 export class ImpliedMoveLayer implements ISeriesPrimitive {

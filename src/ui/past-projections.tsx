@@ -1,5 +1,5 @@
 import { useState } from 'preact/hooks';
-import type { PastProjection } from '../charting/past-projections';
+import type { PastProjection } from '../analysis/past-projections';
 import { chartPrice } from './hooks';
 
 

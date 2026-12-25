@@ -2,7 +2,7 @@ import { automaticLimitPrice } from '../core/auto-order';
 import { stopLossDistanceError } from '../core/orders';
 import type { ExecutionQuote } from '../core/quote';
 import { atr, ema } from './indicators';
-import type { Candle } from './types';
+import type { Candle } from '../core/types';
 
 export function validRiskPercent(value: unknown): value is number {
   return typeof value === 'number' && value >= 0.01 && value <= 100 && Number(value.toFixed(2)) === value;

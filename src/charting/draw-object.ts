@@ -1,7 +1,7 @@
 import { chartPrecision } from '../core/chart-symbol';
 import { translatePrice } from './bars-pattern';
 import { measurement, priceChange } from './measurement';
-import { volumeProfile } from './volume-profile';
+import { volumeProfile } from '../analysis/volume-profile';
 import type { Candle } from './types';
 import type { Drawing } from './workspace';
 import { drawingColor } from './drawing-colors';

@@ -1,6 +1,6 @@
 import { expect, it } from 'vitest';
 import { calendarTimeToUtc } from '../core/exchange-session';
-import { projectionDate, projectionDates, projectionSpec, projectionWindow, historyThroughCandle } from './projection';
+import { projectionDate, projectionDates, projectionSpec, projectionWindow, historyThroughCandle } from '../analysis/projection';
 import { projectionTimeline, ProjectionView, sessionOffsets } from './projection-timeline';
 
 const hour = 3600;

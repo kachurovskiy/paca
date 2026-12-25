@@ -1,7 +1,7 @@
 import { useEffect, useMemo, useState } from 'preact/hooks';
 import type { Session } from '../app/session';
 import { chartOnly } from '../core/chart-symbol';
-import { IMPLIED_PERIODS, impliedPeriods, impliedMoves, type ImpliedInputs, type ImpliedPeriod } from '../charting/implied-moves';
+import { IMPLIED_PERIODS, impliedPeriods, impliedMoves, type ImpliedInputs, type ImpliedPeriod } from '../analysis/implied-moves';
 import type { ChartConfig } from '../charting/workspace';
 import { chartPrice } from './hooks';
 import { localTimeZone } from './time-zone';

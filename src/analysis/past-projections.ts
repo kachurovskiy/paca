@@ -1,7 +1,7 @@
 import { lowerBound } from '../core/bar-history';
 import { nextDate } from '../core/exchange-session';
 import { forecast, historyThroughCandle, sessionEnd, projectionWindow, requiredBars, type Projection, type projectionOptions } from './projection';
-import type { Candle } from './types';
+import type { Candle } from '../core/types';
 
 export type PastProjection = Projection & { months: number; onChart: boolean; comparison: NonNullable<Projection['comparison']> };
 

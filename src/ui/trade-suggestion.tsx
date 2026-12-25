@@ -1,7 +1,7 @@
 import type { ComponentChildren } from 'preact';
-import { holdingPeriod, minimumBars } from '../charting/similar-setups';
+import { holdingPeriod, minimumBars } from '../analysis/similar-setups';
 import { matchReturn } from '../charting/setup-plot';
-import type { TradePlan } from '../charting/trade-plan';
+import type { TradePlan } from '../analysis/trade-plan';
 import { dollars, type TradeSetup } from './trade-setup';
 import { Icon } from './icons';
 import { money, number } from './hooks';

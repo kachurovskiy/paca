@@ -1,4 +1,4 @@
-import type { Candle } from './types';
+import type { Candle } from '../core/types';
 
 /** Estimate volume at price from OHLCV. Allocate each bar uniformly across its high-low range. */
 export function volumeProfile(bars:Candle[], from:number, to:number, rows=24) {

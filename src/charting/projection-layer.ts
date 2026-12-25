@@ -1,7 +1,7 @@
 import type { IPrimitivePaneView, ISeriesPrimitive, Logical, SeriesAttachedParameter, UTCTimestamp } from 'lightweight-charts';
 import type { CanvasRenderingTarget2D } from 'fancy-canvas';
-import type { PastProjection } from './past-projections';
-import type { Projection } from './projection';
+import type { PastProjection } from '../analysis/past-projections';
+import type { Projection } from '../analysis/projection';
 
 const violet = '#7043ca';
 

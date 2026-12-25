@@ -1,9 +1,9 @@
 import { SessionCalendar } from '../core/session-calendar';
 import { candles } from '../core/candles';
-import { autoTrendlines, AUTO_TRENDLINE_BARS } from '../charting/auto-trendlines';
-import { pivothigh } from '../charting/indicators';
-import { analyzeTrend, setupStop } from '../charting/trade-plan';
-import { trendlinePrice } from '../charting/trendline-alerts';
+import { autoTrendlines, AUTO_TRENDLINE_BARS } from '../analysis/auto-trendlines';
+import { pivothigh } from '../analysis/indicators';
+import { analyzeTrend, setupStop } from '../analysis/trade-plan';
+import { trendlinePrice } from '../analysis/trendline';
 import type { Bar } from '../core/types';
 import { tradingDate } from '../core/exchange-session';
 import type { ExplorerAnalysis, ExplorerAsset, ExplorerOptions, ExplorerRow, ExplorerSession, ExplorerSnapshot, ExplorerTimeframe } from './types';
@@ -56,7 +56,7 @@ export function analyzeBreakout(raw:Bar[],snapshot:ExplorerSnapshot,options:Expl
     const quoted=snapshot.quoteAt!==null&&quoteNow-snapshot.quoteAt>=-5000&&quoteNow-snapshot.quoteAt<=60_000&&snapshot.ask!==null&&snapshot.bid!==null&&snapshot.ask>=snapshot.bid;
     const entry=quoted?snapshot.ask!:price;
     if(quoted&&(snapshot.ask!-snapshot.bid!)/entry>.01)return {...base,reason:'Spread exceeds 1%'};
-    const level=trendlinePrice({points:line.points,timeframe:options.timeframe,scale:'linear',extended:false,compare:'',future:[]},times,last.time);
+    const level=trendlinePrice({points:line.points,scale:'linear'},times,last.time,options.timeframe==='1Day'?86400:3600);
     if(level===undefined||entry<=level)return {...base,reason:'Price is back below resistance'};
     if(entry-level>2*trend.range)return {...base,reason:'More than 2 ATR above the break'};
     const proposed=setupStop(trend,entry,entry);
