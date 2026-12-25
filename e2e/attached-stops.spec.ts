@@ -48,10 +48,10 @@ for (const standalone of [false, true]) for (const side of ['buy', 'sell'] as co
   });
 }
 
-test('stop entry is unavailable after hours and does not affect an explicit extended-hours order', async ({ page }) => {
+test('stops can be entered after hours and remain separate from extended-hours execution', async ({ page }) => {
   const broker = new BrokerFixture(); broker.now = Date.parse('2026-09-17T20:00:01Z');
   await broker.install(page); await broker.connected(page);
-  await expect(page.getByLabel('Attach stop loss', { exact: true })).toBeDisabled();
+  await expect(page.getByLabel('Attach stop loss', { exact: true })).toBeEnabled();
   await page.getByLabel('Extended hours', { exact: true }).check();
   await page.getByLabel('Limit price', { exact: true }).fill('101.21');
   await page.locator('.buy-button').click();
@@ -68,12 +68,12 @@ test('a selected stop is never silently dropped as regular hours close, includin
   await page.getByLabel('Stop loss price').fill('98');
   await page.getByLabel('Hotkeys: Alt+L / S / X').check();
   await broker.advance(page, 2000);
-  await expect(page.locator('.buy-button')).toBeDisabled();
+  await expect(page.locator('.buy-button')).toBeEnabled();
   await expect(page.getByLabel('Attach stop loss', { exact: true })).toBeChecked();
   await page.locator('[data-chart-id="chart-1"] .chart-symbol').click();
   await page.keyboard.press('Alt+l');
-  await expect(page.locator('.trade-feedback')).toContainText('regular hours only');
-  expect(broker.writes).toHaveLength(0);
+  await expect.poll(()=>broker.writes.length).toBe(1);
+  expect(broker.writes[0].body).toMatchObject({extended_hours:false,order_class:'oto',stop_loss:{stop_price:'98'}});
   await page.getByLabel('Attach stop loss', { exact: true }).uncheck();
   await expect(page.getByLabel('Stop loss price')).toHaveCount(0);
   expect(broker.errors).toEqual([]);

@@ -27,7 +27,7 @@ async function setup(environment:'paper'|'live'='paper',assertAccess:()=>void=()
   }),cancelOrder:vi.fn(async id=>{orders=orders.map(o=>o.id===id?{...o,status:'canceled'}:o);})};
   const locks={request:(_name:string,_opts:LockOptions,work:(lock:Lock)=>Promise<void>)=>work({name:'test',mode:'exclusive'} as Lock)} as LockManager;
   const owner=await AccountOwnership.acquire({broker:'alpaca',accountId:'test-account',environment},locks);
-  const market:ExecutionMarket={ready:()=>true,quote:(symbol:string)=>({symbol,price,bid:price-.01,ask:price+.01,quoteAt:now,tradeAt:now,receivedAt:now,feed:'sip'})};
+  const market:ExecutionMarket={ready:()=>true,lastTrade:()=>null,quote:(symbol:string)=>({symbol,price,bid:price-.01,ask:price+.01,quoteAt:now,tradeAt:now,receivedAt:now,feed:'sip'})};
   const trading=new Trading(owner,reads,writes,market,storage,()=>now,assertAccess);active.push(trading);await trading.initialize();
   const draft:ManualOrder={symbol:'SPY',side:'sell',intent:'open_short',type:'market',quantity:10,timeInForce:'day',extendedHours:false};
   return {trading,reads,writes,market,storage,saved,account,draft,orders,positions:(value:Position[])=>{positions=value;},time:(value:number)=>{now=value;},price:(value:number)=>{price=value;}};
@@ -43,14 +43,12 @@ describe('manual order price requirements',()=>{
       expect(h.writes.submitOrder).toHaveBeenCalledExactlyOnceWith({symbol:'GIS',side:'buy',qty:200,type:'limit',limitPrice:30.5,timeInForce:'day',extendedHours:true,clientOrderId:'paca-gis-limit'});
     });
   }
-  it.each(['invalid price','insufficient capital','closed session','ineligible overnight asset','feed unavailable','blocked account','live not armed'])('still rejects a limit with %s and no quote',async scenario=>{
+  it.each(['invalid price','insufficient capital','ineligible overnight asset','blocked account','live not armed'])('still rejects a limit with %s and no quote',async scenario=>{
     const h=await setup(scenario==='live not armed'?'live':'paper'),draft={...limit};h.market.quote=()=>null;
     let reason='';
     if(scenario==='invalid price'){draft.limitPrice=30.505;reason='increments';}
     if(scenario==='insufficient capital'){h.account.buyingPower=6000;h.account.cash=6000;reason='capital';}
-    if(scenario==='closed session'){h.time(Date.parse('2026-09-17T22:00:00Z'));draft.extendedHours=false;reason='session is closed';}
     if(scenario==='ineligible overnight asset'){h.time(Date.parse('2026-09-18T02:00:00Z'));vi.mocked(h.reads.getAsset).mockResolvedValue({symbol:'GIS',tradable:true,shortable:true,easyToBorrow:true,overnightTradable:false});reason='not eligible';}
-    if(scenario==='feed unavailable'){h.market.ready=()=>false;reason='real-time feed';}
     if(scenario==='blocked account'){h.account.tradingBlocked=true;reason='current account';}
     if(scenario==='live not armed')reason='Enable live';
     await expect(h.trading.submitManual('blocked-limit',draft)).rejects.toThrow(reason);
@@ -73,6 +71,97 @@ describe('manual order price requirements',()=>{
     const result=await h.trading.submitManual('stale-stop',{...h.draft,type:'limit',limitPrice:100,stopLossPrice:102});
     expect(result).toMatchObject({status:'not_sent',commitmentCents:0,error:'A fresh market price is required.'});
     expect(h.writes.submitOrder).not.toHaveBeenCalled();
+  });
+});
+
+describe('broker-held orders outside regular hours',()=>{
+  const holding:Position={symbol:'SPY',side:'long',qty:10,avgEntryPrice:100,currentPrice:100,marketValue:1000,unrealizedPl:0,unrealizedPlpc:0};
+  const closed=async(time:string)=>{
+    const h=await setup(),now=Date.parse(time),quote=h.market.quote('SPY')!;
+    h.time(now);h.market.ready=()=>false;
+    h.market.quote=()=>({...quote,tradeAt:Date.parse('2026-09-16T19:55Z'),receivedAt:Date.parse('2026-09-16T19:55Z')});
+    h.reads.getClock=async()=>({isOpen:false,timestamp:time,nextOpen:new Date(now+3*86400000).toISOString(),nextClose:new Date(now+3*86400000+23400000).toISOString()});
+    const submit=h.writes.submitOrder;
+    h.writes.submitOrder=vi.fn(async request=>{const order=await submit(request);order.status='accepted';return order;});
+    return h;
+  };
+  for(const time of ['2026-09-17T10:00:00Z','2026-09-17T22:00:00Z','2026-09-19T13:00:00Z','2026-12-25T15:00:00Z']){
+    it.each(['market','limit','attached stop','position stop'] as const)('sends a %s to Alpaca exactly once with an old quote at '+time,async kind=>{
+      const h=await closed(time);
+      const draft:ManualOrder=kind==='position stop'?{...h.draft,intent:'close',type:'stop',side:'sell',stopPrice:95,timeInForce:'gtc'}
+        :kind==='attached stop'?{...h.draft,stopLossPrice:105}
+        :{...h.draft,type:kind,limitPrice:kind==='limit'?100:undefined};
+      if(kind==='position stop')h.positions([holding]);
+      const result=await h.trading.submitManual('queued',draft);
+      expect(result).toMatchObject({status:'acknowledged',order:{status:'accepted'}});
+      await h.trading.submitManual('queued',draft);await h.trading.initialize();await h.trading.reconcile();
+      expect(h.writes.submitOrder).toHaveBeenCalledOnce();
+      expect(h.trading.model.manual[0].order?.status).toBe('accepted');
+      if(kind==='attached stop')expect(result.order?.legs?.[0]).toMatchObject({type:'stop',stopPrice:105,status:'held'});
+    });
+  }
+  it('uses the broker position mark for a stop or close when no trade is available',async()=>{
+    for(const type of ['stop','market'] as const){
+      const h=await closed('2026-09-19T13:00:00Z');h.positions([holding]);h.market.quote=()=>null;
+      expect(await h.trading.submitManual(type,{...h.draft,intent:'close',closeAll:true,type,stopPrice:95})).toMatchObject({status:'acknowledged'});
+    }
+  });
+  it('uses REST snapshots when opened outside regular hours without receiving streaming trades',async()=>{
+    const h=await closed('2026-09-19T13:00:00Z');h.market.quote=()=>null;
+    h.market.lastTrade=()=>({price:100,timestamp:'2026-09-18T19:55:00Z'});
+    expect(await h.trading.submitManual('snapshot',{...h.draft,stopLossPrice:105})).toMatchObject({status:'acknowledged'});
+    const live=await setup();live.market.quote=()=>null;live.market.lastTrade=()=>({price:100,timestamp:new Date(NOW).toISOString()});
+    await expect(live.trading.submitManual('snapshot-live',live.draft)).rejects.toThrow('price');
+    expect(live.writes.submitOrder).not.toHaveBeenCalled();
+  });
+  it('uses a newer snapshot for off-hours stop validation without trusting future timestamps',async()=>{
+    const h=await closed('2026-09-19T13:00:00Z');h.positions([holding]);
+    h.market.lastTrade=()=>({price:90,timestamp:'2026-09-18T19:55:00Z'});
+    await expect(h.trading.submitManual('crossed',{...h.draft,intent:'close',type:'stop',stopPrice:95})).rejects.toThrow('below');
+    h.market.lastTrade=()=>({price:90,timestamp:'2026-09-21T19:55:00Z'});
+    expect(await h.trading.submitManual('future',{...h.draft,intent:'close',type:'stop',stopPrice:95})).toMatchObject({status:'acknowledged'});
+  });
+  it('accepts explicit extended limits without a quote or a streaming connection over the weekend',async()=>{
+    const h=await closed('2026-09-19T13:00:00Z');h.market.quote=()=>null;
+    expect(await h.trading.submitManual('limit',{...h.draft,type:'limit',limitPrice:100,extendedHours:true})).toMatchObject({status:'acknowledged'});
+  });
+  it('keeps invalid stops, unknown prices and unarmed live accounts blocked after the close',async()=>{
+    const h=await closed('2026-09-17T22:00:00Z');h.positions([holding]);
+    await expect(h.trading.submitManual('bad-stop',{...h.draft,intent:'close',type:'stop',stopPrice:105})).rejects.toThrow('below');
+    h.market.quote=()=>null;h.positions([]);
+    await expect(h.trading.submitManual('no-price',h.draft)).rejects.toThrow('price');
+    expect(h.writes.submitOrder).not.toHaveBeenCalled();
+    const live=await setup('live');live.time(Date.parse('2026-09-17T22:00:00Z'));
+    await expect(live.trading.submitManual('unarmed',live.draft)).rejects.toThrow('Enable live');
+    expect(live.writes.submitOrder).not.toHaveBeenCalled();
+  });
+  it('submits cancel requests for queued orders and stops while the market and streaming connection are closed',async()=>{
+    for(const type of ['market','stop'] as const){
+      const h=await closed('2026-09-19T13:00:00Z');if(type==='stop')h.positions([holding]);
+      const entry=await h.trading.submitManual('entry',{...h.draft,type,stopPrice:95,...(type==='stop'?{intent:'close' as const}: {})});
+      expect(await h.trading.cancelManual('cancel',entry.brokerOrderId!)).toMatchObject({status:'acknowledged'});
+      await h.trading.reconcile();expect(h.trading.model.manual.every(command=>command.status==='resolved')).toBe(true);
+      expect(h.writes.cancelOrder).toHaveBeenCalledOnce();
+    }
+  });
+  it('does not use a closed clock and stale quote after the opening boundary is crossed during storage',async()=>{
+    const h=await closed('2026-09-17T13:29:59Z'),save=h.storage.saveManualIntent;
+    h.reads.getClock=async()=>({isOpen:false,timestamp:'2026-09-17T13:29:59Z',nextOpen:'2026-09-17T13:30:00Z',nextClose:'2026-09-17T20:00:00Z'});
+    h.storage.saveManualIntent=async command=>{await save(command);if(command.status==='pending')h.time(Date.parse('2026-09-17T13:30:00Z'));};
+    expect(await h.trading.submitManual('boundary',h.draft)).toMatchObject({status:'not_sent',commitmentCents:0});
+    expect(h.writes.submitOrder).not.toHaveBeenCalled();
+  });
+  it('cancels a confirmed protective stop before submitting an off-hours full close',async()=>{
+    const h=await closed('2026-09-19T13:00:00Z');h.positions([holding]);
+    await h.trading.submitManual('protect',{...h.draft,intent:'close',type:'stop',stopPrice:95,timeInForce:'gtc'});
+    expect(await h.trading.submitManual('close',{...h.draft,intent:'close',closeAll:true})).toMatchObject({status:'acknowledged'});
+    expect(h.writes.cancelOrder).toHaveBeenCalledOnce();expect(h.writes.submitOrder).toHaveBeenCalledTimes(2);
+    expect(vi.mocked(h.writes.cancelOrder).mock.invocationCallOrder[0]).toBeLessThan(vi.mocked(h.writes.submitOrder).mock.invocationCallOrder[1]);
+  });
+  it('preserves uncertainty after an off-hours submission loses its response',async()=>{
+    const h=await closed('2026-09-17T22:00:00Z');vi.mocked(h.writes.submitOrder).mockRejectedValue(new BrokerWriteError('Response lost',true));
+    expect(await h.trading.submitManual('lost',h.draft)).toMatchObject({status:'uncertain'});
+    await expect(h.trading.submitManual('again',h.draft)).rejects.toThrow('uncertain');expect(h.writes.submitOrder).toHaveBeenCalledOnce();
   });
 });
 
@@ -416,12 +505,12 @@ describe('broker-held OTO stops',()=>{
     expect((await h.trading.submitManual('close',h.close)).status).toBe('acknowledged');
     expect(h.writes.submitOrder).toHaveBeenCalledTimes(2);
   });
-  it.each(['invalid limit','invalid id','invalid quantity','closed session','opposite side','pending entry','partial close'])('does not remove stops for a close with %s',async scenario=>{
+  it.each(['invalid limit','invalid id','invalid quantity','feed unavailable','opposite side','pending entry','partial close'])('does not remove stops for a close with %s',async scenario=>{
     const h=await closingProtection(),draft={...h.close};let id='close';
     if(scenario==='invalid limit'){draft.type='limit';draft.limitPrice=NaN;}
     if(scenario==='invalid id')id='invalid id';
     if(scenario==='invalid quantity')draft.quantity=Infinity;
-    if(scenario==='closed session')h.time(Date.parse('2026-09-17T20:00:01Z'));
+    if(scenario==='feed unavailable')h.market.ready=()=>false;
     if(scenario==='opposite side')draft.side='buy';
     if(scenario==='pending entry')await h.trading.submitManual('add',{...h.draft,quantity:1});
     if(scenario==='partial close'){draft.quantity=5;draft.closeAll=false;}
@@ -522,11 +611,9 @@ describe('broker-held OTO stops',()=>{
       await h.trading.initialize();await h.trading.reconcile();expect(h.trading.model.manual[0].order?.legs?.[0].stopPrice).toBe(stop);expect(h.writes.submitOrder).toHaveBeenCalledOnce();
     });
   }
-  it('rejects extended hours and closed sessions without journaling or writing',async()=>{
+  it('rejects extended-hours execution of attached stops without journaling or writing',async()=>{
     const h=await setup();
     await expect(h.trading.submitManual('extended',{...h.draft,type:'limit',limitPrice:100,extendedHours:true,stopLossPrice:102})).rejects.toThrow('regular hours');
-    h.time(Date.parse('2026-09-17T20:00:00Z'));
-    await expect(h.trading.submitManual('closed',{...h.draft,stopLossPrice:102})).rejects.toThrow('regular hours');
     expect(h.saved.size).toBe(0);expect(h.writes.submitOrder).not.toHaveBeenCalled();
   });
   it.each(['session closes','price crosses stop'])('rechecks the stop immediately before sending when %s during storage',async scenario=>{
@@ -534,7 +621,10 @@ describe('broker-held OTO stops',()=>{
     if(scenario==='session closes')h.time(Date.parse('2026-09-17T19:59:59.999Z'));
     h.storage.saveManualIntent=async command=>{await save(command);if(command.status==='pending'){if(scenario==='session closes')h.time(Date.parse('2026-09-17T20:00:00Z'));else h.price(103);}};
     const result=await h.trading.submitManual('boundary',{...h.draft,stopLossPrice:102});
-    expect(result.status).toBe('not_sent');expect(result.commitmentCents).toBe(0);expect(h.writes.submitOrder).not.toHaveBeenCalled();
+    if(scenario==='session closes'){
+      expect(result.status).toBe('acknowledged');expect(h.writes.submitOrder).toHaveBeenCalledOnce();
+      expect(result.order?.legs?.[0].stopPrice).toBe(102);
+    }else{expect(result.status).toBe('not_sent');expect(result.commitmentCents).toBe(0);expect(h.writes.submitOrder).not.toHaveBeenCalled();}
   });
   it('keeps partial-entry stops held and reconciles the active buy stop after a short fills',async()=>{
     const h=await setup();await h.trading.submitManual('short-stop',{...h.draft,stopLossPrice:102});
@@ -595,12 +685,11 @@ describe('standalone position protection',()=>{
     expect(await h.trading.submitManual('protect',stop(short))).toMatchObject({status:'not_sent'});
     expect(h.writes.submitOrder).not.toHaveBeenCalled();
   });
-  it('rejects changed inventory, working exits, stale quotes, closed sessions and unarmed live accounts',async()=>{
-    for(const scenario of ['inventory','order','quote','session','live']){
+  it('rejects changed inventory, working exits, stale regular-hours quotes and unarmed live accounts',async()=>{
+    for(const scenario of ['inventory','order','quote','live']){
       const h=await setup(scenario==='live'?'live':'paper');h.positions([holding(false,scenario==='inventory'?5:10)]);
       if(scenario==='order')h.orders.push({id:'other',symbol:'SPY',side:'sell',type:'limit',qty:10,filledQty:0,status:'new',submittedAt:new Date(NOW).toISOString()});
       if(scenario==='quote'){const quote=h.market.quote('SPY')!;h.market.quote=()=>({...quote,tradeAt:NOW-90001});}
-      if(scenario==='session')h.time(Date.parse('2026-09-17T22:00:00Z'));
       await expect(h.trading.submitManual('protect',stop())).rejects.toThrow();expect(h.writes.submitOrder).not.toHaveBeenCalled();
     }
   });

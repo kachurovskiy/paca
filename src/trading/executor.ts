@@ -1,6 +1,6 @@
 import type { AccountReads, BrokerMutations } from '../broker/capabilities';
 import { BrokerWriteError } from '../broker/capabilities';
-import { isWorkingOrder, stopDirectionError, stopLossDistanceError } from '../core/orders';
+import { isWorkingOrder } from '../core/orders';
 import { tradingSession } from '../core/trading-session';
 import type { AccountObservation, Order, OrderRequest, Position } from '../core/types';
 import { quantityUnits } from '../core/precision';
@@ -12,6 +12,7 @@ import { EXECUTION_CONTRACT, recordKey, unresolved, type CommandAction, type Com
 import { capitalAvailable } from './capital';
 import { observeManualOrder, previewManual, type ManualOrder } from './manual-order';
 import { hasOrderConflict, stopsForFullClose } from './order-conflicts';
+import { manualMarketError, manualReferencePrice, regularOrderQueued } from './order-session';
 export type { ManualOrder } from './manual-order';
 type Facts = AccountObservation;
 export interface TradingModel { manual: readonly ManualCommand[]; hold: string | null; liveArmed: boolean; observation: AccountObservation | null; reconciliationError: string | null }
@@ -63,25 +64,12 @@ export class Trading {
   }
   private sessionGate(facts: Facts, request: OrderRequest): void {
     this.ready();
-    requireFact(!facts.account.tradingBlocked && this.market.ready(), 'A current account and real-time feed are required.');
+    requireFact(!facts.account.tradingBlocked, 'A current account authorized for trading is required.');
     requireFact(this.owner.scope.environment !== 'live' || this.armed, 'Enable live trading for this connection first.');
     requireFact(this.now() - facts.at <= 15_000, 'Account observations became stale.');
-    const session = tradingSession(facts.clock, this.now());
-    if (request.stopLoss) {
-      requireFact(session === 'regular' && !request.extendedHours, 'Orders with a stop loss require regular hours only.');
-      const error = stopLossDistanceError(request.side, request.stopLoss.stopPrice, this.market.quote(request.symbol)?.price);
-      requireFact(!error, error ?? 'Invalid stop loss.');
-    }
-    requireFact(request.extendedHours ? ['regular','extended','overnight'].includes(session) : session === 'regular', 'The selected trading session is closed.');
-    // Explicit limits supply their own price, even when a quiet session has no recent quote.
-    // Market orders and stop validation still depend on a fresh trade.
-    if (request.type !== 'limit' || request.stopLoss) {
-      requireFact(freshQuote(this.market.quote(request.symbol), this.now(), 'market'), 'A fresh market price is required.');
-    }
-    if (request.type === 'stop') {
-      const error = stopDirectionError(request.side, request.stopPrice!, this.market.quote(request.symbol)?.price);
-      requireFact(!error, error ?? 'Invalid stop price.');
-    }
+    const error=manualMarketError(request,facts.clock,this.market.quote(request.symbol),
+      facts.positions.find(position=>position.symbol===request.symbol),this.market.ready(),this.now(),this.market.lastTrade(request.symbol));
+    requireFact(!error,error??'Market data unavailable.');
   }
   tick(): Promise<void> {
     if (this.tickPending || this.disposed) return Promise.resolve();
@@ -147,7 +135,7 @@ export class Trading {
           const stops = stopsForFullClose(captured.symbol, position, orders);
           if (stops?.length) {
             // Validate the complete close before removing any protection, including its command ID.
-            const preview = previewManual(captured, facts.account, position, this.market.quote(captured.symbol), 0, this.owner.scope.environment);
+            const preview = previewManual(captured, facts.account, position, {price:manualReferencePrice(this.market.quote(captured.symbol),position,facts.clock,this.now(),this.market.lastTrade(captured.symbol))}, 0, this.owner.scope.environment);
             requireFact(!preview.error, preview.error ?? 'Invalid close.');
             const request = { ...preview.request, clientOrderId: `paca-${id}` };
             const prepared = this.command(id, { kind: 'submit', request });
@@ -165,13 +153,14 @@ export class Trading {
         }
         const checkOrders = () => {
           const quote = this.market.quote(captured.symbol);
-          // Adding beside an existing stop depends on a current price, even for an explicit limit.
-          const price = freshQuote(quote, this.now(), 'market') ? quote?.price : null;
+          // Use the last known price for queued entries; live additions still need a fresh trade.
+          const price = !captured.extendedHours&&regularOrderQueued(facts.clock,this.now())
+            ? manualReferencePrice(quote,position,facts.clock,this.now(),this.market.lastTrade(captured.symbol)) : freshQuote(quote, this.now(), 'market') ? quote?.price : null;
           requireFact(!hasOrderConflict(captured, position, orders, price), 'Resolve this symbol’s existing order first.');
         };
         checkOrders();
         const capital = capitalAvailable(facts.account, [...this.manual.values()], captured.extendedHours);
-        const preview = previewManual(captured, facts.account, position, this.market.quote(captured.symbol), capital.availableCents / 100, this.owner.scope.environment);
+        const preview = previewManual(captured, facts.account, position, {price:manualReferencePrice(this.market.quote(captured.symbol),position,facts.clock,this.now(),this.market.lastTrade(captured.symbol))}, capital.availableCents / 100, this.owner.scope.environment);
         requireFact(!preview.error, preview.error ?? 'Invalid order.');
         const request: OrderRequest = { ...preview.request, clientOrderId: `paca-${id}` };
         this.sessionGate(facts, request);

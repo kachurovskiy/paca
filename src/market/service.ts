@@ -136,6 +136,10 @@ export class Market {
   private empty(symbol: string): ExecutionQuote { return { symbol, price: null, bid: null, ask: null, tradeAt: null, quoteAt: null, receivedAt: 0, feed: this.feed }; }
   ready(): boolean { return !this.disposed && this.authenticated && this.feed === this.expectedFeed(); }
   quote(symbol: string): ExecutionQuote | null { return this.facts.get(symbol) ?? null; }
+  lastTrade(symbol:string):Pick<Quote,'price'|'timestamp'>|null {
+    const quote=!chartOnly(symbol)&&this.quotes[symbol];
+    return quote?{price:quote.price,timestamp:quote.timestamp}:null;
+  }
   async impliedMoveInputs(symbol: string, signal: AbortSignal) {
     if (this.disposed || signal.aborted) throw new DOMException('Read cancelled.', 'AbortError');
     if (chartOnly(symbol) || !this.reads.getOptionSnapshots) throw new Error('Implied moves are available for stocks and ETFs with options.');

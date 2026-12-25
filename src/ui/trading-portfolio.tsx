@@ -5,6 +5,7 @@ import { chartSymbol, validChartSymbol } from '../core/chart-symbol';
 import { stockPosition } from '../core/stock';
 import { isWorkingOrder } from '../core/orders';
 import { suggestedManualLimit } from '../trading/manual-order';
+import { OrderSessionNotice } from './order-session-notice';
 import { positionStops } from '../trading/position-stop';
 import { INTERVALS } from '../charting/workspace';
 import { OrdersPanel } from './orders';
@@ -106,7 +107,8 @@ function ClosePosition({session,position,close,notice}:{session:Session;position
     <label>Order type<select autoFocus disabled={busy} value={type} onChange={e=>{const value=e.currentTarget.value as 'market'|'limit';setType(value);if(value==='market')setExtended(false);else setLimit(String(suggestedManualLimit(side,market.quotes[position.symbol])??''));}}><option value="market">Market</option><option value="limit">Limit</option></select></label>
     {type==='limit'&&<label>Limit price<input required disabled={busy} type="number" min="0.0001" step="0.0001" value={limit} onInput={e=>setLimit(e.currentTarget.value)}/></label>}
     <label class="checkbox"><input type="checkbox" disabled={busy||type!=='limit'} checked={extended} onChange={e=>setExtended(e.currentTarget.checked)}/>Extended hours</label>
+    <OrderSessionNotice clock={session.portfolio.model.clock} extended={extended} market={type==='market'}/>
     {error&&<p role="alert">{error}</p>}
-    <div class="dialog-actions"><button class="primary" disabled={busy||locked||!session.market.ready()}>{busy?'Submitting…':`${verb} position`}</button><button type="button" disabled={busy} onClick={close}>Cancel</button></div>
+    <div class="dialog-actions"><button class="primary" disabled={busy||locked}>{busy?'Submitting…':`${verb} position`}</button><button type="button" disabled={busy} onClick={close}>Cancel</button></div>
   </form></div>;
 }

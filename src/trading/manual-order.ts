@@ -40,7 +40,7 @@ export interface ManualPreview {
 }
 
 export function previewManual(draft: ManualOrder, account: Account | null, position: Position | undefined,
-  quote: ExecutionQuote | null, availableCapital: number | null, environment: Environment): ManualPreview {
+  quote: Pick<ExecutionQuote,'price'> | null, availableCapital: number | null, environment: Environment): ManualPreview {
   const price = draft.type === 'limit' ? draft.limitPrice : draft.type === 'stop' ? draft.stopPrice : quote?.price;
   const quantity = draft.quantity;
   const request: OrderRequest = { symbol: draft.symbol, side: draft.side, qty: quantity,

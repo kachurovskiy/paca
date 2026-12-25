@@ -11,7 +11,7 @@ import { TicketHistory } from './ticket-history';
 import type { Position } from '../core/types';
 import { isWorkingOrder } from '../core/orders';
 import { freshQuote } from '../core/quote';
-import { tradingSession } from '../core/trading-session';
+import { OrderSessionNotice } from './order-session-notice';
 import { suggestedManualLimit, type ManualOrder } from '../trading/manual-order';
 import { hasOrderConflict, stopsForFullClose } from '../trading/order-conflicts';
 import { chartPrice, money, number, useFeature } from './hooks';
@@ -83,8 +83,8 @@ export function QuickTrade({session,chart,setup,replaying,notice}:{
   const working=portfolio.orders.some(o=>o.symbol===symbol&&isWorkingOrder(o.status));
   const entryWorking=hasOrderConflict({symbol,type,intent:position?.side==='short'?'open_short':'open_long',side:position?.side==='short'?'sell':'buy'},position,portfolio.orders,quote?.price);
   const protectedClose=!!stopsForFullClose(symbol,position,portfolio.orders)?.length;
-  const disabled=chartOnly(symbol)||busy||!!position&&!stockPosition(position)||!allowed||!session.market.ready()||!!trading.hold||replaying;
-  const regular=tradingSession(portfolio.clock,setup.now)==='regular',entryDisabled=disabled||entryWorking||stopEnabled&&(!regular||extended);
+  const disabled=chartOnly(symbol)||busy||!!position&&!stockPosition(position)||!allowed||!!trading.hold||replaying;
+  const entryDisabled=disabled||entryWorking||stopEnabled&&extended;
   useLayoutEffect(()=>{setLimit('');setStopEnabled(false);setStopPrice('');setLast('');},[symbol]);
   const send=async(intent:NonNullable<ManualOrder['intent']>,closing?:Position,fraction=1)=>{
     if(sending.current)return;
@@ -97,7 +97,7 @@ export function QuickTrade({session,chart,setup,replaying,notice}:{
     sending.current=true;setBusy(true);setLast(intent==='close'?'Closing position…':'Submitting…');
     try{
       const attachStop=intent!=='close'&&stopEnabled;
-      if(attachStop&&(extended||tradingSession(session.portfolio.model.clock,Date.now())!=='regular'))throw new Error('Orders with a stop loss require regular hours only.');
+      if(attachStop&&extended)throw new Error('Orders with a stop loss execute during regular hours only.');
       const enteredLimit=!!limit.trim()&&ticker===symbol,executionQuote=session.market.quote(ticker);
       if(type==='limit'&&!enteredLimit&&!freshQuote(executionQuote,Date.now(),'limit'))throw new Error('A fresh quote is required to choose a limit price. Enter a limit price manually.');
       const value=type==='limit'?(enteredLimit?Number(limit):suggestedManualLimit(side,executionQuote)??undefined):undefined;
@@ -135,10 +135,11 @@ export function QuickTrade({session,chart,setup,replaying,notice}:{
     <div class="quantity-presets">{[1,10,100,500].map(q=><button onClick={()=>setQuantity(String(q))}>{q}</button>)}</div>
     {type==='limit'&&<label>Limit price<input aria-label="Limit price" type="number" min="0.0001" step="0.0001" placeholder="Ask to buy · bid to sell" value={limit} onInput={e=>setLimit(e.currentTarget.value)}/></label>}
     <div class="trade-options"><label>Duration<select aria-label="Order duration" value={duration} onChange={e=>setDuration(e.currentTarget.value as 'day'|'gtc')}><option value="day">Day</option><option value="gtc">GTC</option></select></label><label class="checkbox"><input type="checkbox" checked={extended} disabled={stopEnabled} onChange={e=>{setExtended(e.currentTarget.checked);if(e.currentTarget.checked)setType('limit');}}/>Extended hours</label></div>
-    <div class="trade-stop"><label class="checkbox"><input type="checkbox" checked={stopEnabled} disabled={extended||!regular&&!stopEnabled} onChange={e=>setStopEnabled(e.currentTarget.checked)}/>Attach stop loss</label>
-      {stopEnabled?<><label>Stop price<input aria-label="Stop loss price" type="number" min="0.0001" step="0.0001" placeholder="Price" value={stopPrice} onInput={e=>setStopPrice(e.currentTarget.value)}/></label><p class="trade-help">Below price for longs; above price for shorts. Alpaca activates the stop after these shares fill completely. Both orders use {duration==='gtc'?'GTC':'Day'}.</p></>:null}
+    <OrderSessionNotice clock={portfolio.clock} extended={extended} market={type==='market'} now={setup.now}/>
+    <div class="trade-stop"><label class="checkbox"><input type="checkbox" checked={stopEnabled} disabled={extended} onChange={e=>setStopEnabled(e.currentTarget.checked)}/>Attach stop loss</label>
+      {stopEnabled?<><label>Stop price<input aria-label="Stop loss price" type="number" min="0.0001" step="0.0001" placeholder="Price" value={stopPrice} onInput={e=>setStopPrice(e.currentTarget.value)}/></label><p class="trade-help">Below price for longs; above price for shorts. Alpaca activates the stop after these shares fill completely. Both orders execute during regular hours and use {duration==='gtc'?'GTC':'Day'}.</p></>:null}
       {applied&&!stopEnabled ? <p class="trade-help setup-unprotected">No stop attached. The setup stop is for sizing only.</p>
-        : (!regular||extended)&&<p class="trade-help">{applied&&stopEnabled?'Draft only. Review and submit during regular hours.':'Attached stops are available during regular hours only.'}</p>}
+        : extended&&<p class="trade-help">Attached stops cannot execute during extended hours.</p>}
     </div>
     <div class="trade-estimate"><span>Est. value</span><strong>{money(Number(quantity)*(type==='limit'&&limit?Number(limit):quote?.price??NaN))}</strong></div>
     {type==='limit'&&stopEnabled&&Number(quantity)>0&&Number(limit)>0&&Number(stopPrice)>0&&

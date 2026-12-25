@@ -287,9 +287,9 @@ for (const [phase, time, short] of [
     await expect(limit).toHaveValue(short ? '99.98' : '100.02');
     await expect(stop).toHaveValue(short ? '102.98' : '97.02');
     await expect(extended).not.toBeChecked();
-    await expect(page.locator('.buy-button')).toBeDisabled();
-    await expect(page.locator('.sell-button')).toBeDisabled();
-    await expect(page.locator('.quick-trade')).toContainText('Draft only');
+    await expect(page.locator(short ? '.sell-button' : '.buy-button')).toBeEnabled();
+    await expect(page.locator(short ? '.buy-button' : '.sell-button')).toBeDisabled();
+    await expect(page.locator('.quick-trade')).toContainText('Submit to Alpaca now');
     expect(broker.writes).toEqual([]);
 
     await unprotected.click();
@@ -309,13 +309,13 @@ for (const [phase, time, short] of [
   });
 }
 
-test('a premarket stop draft waits for review after the open and never auto-submits', async ({page}) => {
+test('a premarket stop draft remains editable across the open and never auto-submits', async ({page}) => {
   const { broker, setup, fill, stop, limit } = await setupTrade(page, false, 30, broker => {
     broker.now = Date.parse('2026-09-17T13:29:55Z');
   });
   await expect(setup.getByRole('button', {name:'Fill extended limit without stop'})).toBeVisible();
   await fill.click();
-  await expect(page.locator('.buy-button')).toBeDisabled();
+  await expect(page.locator('.buy-button')).toBeEnabled();
   broker.ask = 100.12;
   await broker.advance(page, 10_000);
   await page.getByRole('button', {name:'Reconcile'}).click();
@@ -334,11 +334,12 @@ test('a premarket stop draft waits for review after the open and never auto-subm
 });
 
 for (const [phase, time] of [['weekend', '2026-09-19T13:00:00Z'], ['after hours with stale quotes', '2026-09-17T21:00:00Z']]) {
-  test(`${phase} lets you copy the last close with its stop to a local draft`, async ({page}) => {
+  test(`${phase} lets you submit a last-close draft with its stop to Alpaca`, async ({page}) => {
     const { broker, setup, fill, limit, qty, stop } = await setupTrade(page, false, 30, broker => {
       broker.now = Date.parse(time);
       broker.quoteTimestamp = '2026-09-17T19:55:00Z';
     });
+    await page.route('**/v2/clock',route=>route.fulfill({json:{is_open:false,timestamp:new Date(broker.now).toISOString(),next_open:'2026-09-21T13:30:00Z',next_close:'2026-09-21T20:00:00Z'}}));
     await expect(setup).toContainText('Using the last chart close');
     await expect(setup.getByRole('button', { name: 'Fill extended limit without stop' })).toHaveCount(0);
     await expect(page.getByRole('img', { name: /Long draft · 33 @ \$100.00. Stop \$97.00/ })).toHaveCount(1);
@@ -346,13 +347,13 @@ for (const [phase, time] of [['weekend', '2026-09-19T13:00:00Z'], ['after hours 
     await expect(qty).toHaveValue('33');
     await expect(limit).toHaveValue('100');
     await expect(stop).toHaveValue('97');
-    await expect(page.locator('.buy-button')).toBeDisabled();
+    await expect(page.locator('.buy-button')).toBeEnabled();
     await expect(page.locator('.sell-button')).toBeDisabled();
     await page.getByLabel('Hotkeys: Alt+L / S / X').check();
     await page.locator('.hotkeys input').blur();
     await page.keyboard.press('Alt+l');
-    await expect(page.locator('.trade-feedback')).toContainText('regular hours only');
-    expect(broker.writes).toEqual([]);
+    await expect.poll(()=>broker.writes.length).toBe(1);
+    expect(broker.writes[0].body).toMatchObject({extended_hours:false,order_class:'oto',stop_loss:{stop_price:'97'}});
     expect(broker.errors).toEqual([]);
   });
 }

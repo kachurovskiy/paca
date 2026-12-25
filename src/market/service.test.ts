@@ -19,6 +19,9 @@ it('subscribes every watched ticker and fetches quotes in bounded batches',async
     await vi.waitFor(()=>expect(Object.keys(market.model.quotes)).toHaveLength(450));
     expect(vi.mocked(reads.getSnapshots).mock.calls.map(([batch])=>batch.length)).toEqual([100,100,100,100,50]);
     expect(market.model.quotes.S449.price).toBe(100);
+    expect(market.lastTrade('S449')).toEqual({price:100,timestamp:'2026-09-17T14:30:00Z'});
+    expect(market.quote('S449')).toBeNull();
+    expect(market.ready()).toBe(false);
   }finally{market.dispose();}
 });
 
@@ -76,6 +79,7 @@ it('keeps crypto subscriptions, snapshots and reconnects out of stock execution 
     await vi.waitFor(()=>expect(market.model.quotes[spot]?.price).toBe(60000));
     expect(market.model.quotes.BTC.price).toBe(100);
     expect(market.quote(spot)).toBeNull();
+    expect(market.lastTrade(spot)).toBeNull();
     expect(market.model.quotes['ETH/USD'].price).toBe(100);
     market.watch(['BTC','ETHUSD','DOGE/USD']);
     expect(update).toHaveBeenCalledWith(['ETH/USD','DOGE/USD']);

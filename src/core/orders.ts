@@ -40,7 +40,7 @@ export function executionRulesError(order: OrderRequest): string | null {
   }
   if (order.stopLoss) {
     if (!['market', 'limit'].includes(order.type)) return 'A stop loss can only be attached to a market or limit entry.';
-    if (order.extendedHours) return 'Orders with a stop loss require regular hours only.';
+    if (order.extendedHours) return 'Orders with a stop loss execute during regular hours only.';
     if (!Number.isInteger(order.qty)) return 'Orders with a stop loss require whole shares.';
     const error = stopPriceError(order.stopLoss.stopPrice); if (error) return error;
     if (order.type === 'limit') return stopLossDistanceError(order.side, order.stopLoss.stopPrice, order.limitPrice, `${order.side} limit`);
