@@ -14,8 +14,8 @@ import { useTradingWorkspace, type PortfolioTab } from './trading-workspace';
 import './trading-portfolio.css';
 
 export function TradingPortfolio({session}:{session:Session}) {
-  const portfolio=useFeature(session.portfolio),trading=useFeature(session.trading);
-  const {workspace,setWorkspace,market,alertStatuses,rearmAlert,setNotice,portfolioTab:tab,setPortfolioTab:setTab,
+  const portfolio=useFeature(session.portfolio),trading=useFeature(session.trading),market=useFeature(session.market);
+  const {workspace,setWorkspace,alertStatuses,rearmAlert,setNotice,portfolioTab:tab,setPortfolioTab:setTab,
     portfolioSymbol:symbol,setPortfolioSymbol,orderFilter,setOrderFilter,openStockChart}=useTradingWorkspace();
   const [ticker,setTicker]=useState(symbol),[closing,setClosing]=useState<Position>();
   const [busy,setBusy]=useState(false),sending=useRef(false);

@@ -261,9 +261,11 @@ Commit the regenerated `docs/index.html` after changes and retain `docs/.nojekyl
 
 ## Development
 
-`app/session.ts` composes and disposes services. `broker/` owns credentials and protocol. `market/` owns facts, subscriptions, and candle caching. `charting/` owns the indicator math, workspace contracts, and chart primitives. `trading/` alone owns commands, broker mutations, reconciliation, and execution storage. `portfolio/` projects account facts. `ui/` contains Preact views and interactions.
+`app/session.ts` composes and disposes services, including `WorkspaceStore` for persisted layouts and `AlertService` for saved alert monitoring. These services work independently of mounted routes or charts; views display notifications and own navigation and input state. `broker/` owns credentials and protocol. `market/` owns facts, subscriptions, and candle caching. `charting/` owns the indicator math, workspace contracts, and chart primitives. `trading/` alone owns commands, broker mutations, reconciliation, and execution storage. `portfolio/` projects account facts. `ui/` contains Preact views and interactions.
 
 Route candle consumers through the market service's `ChartHistory`; `ScanData` adds scan freshness requirements while retaining raw extended-session candles in the shared store. `BarBatches` preserves bulk scan downloads, and shared requests cancel only when their last consumer leaves. `MarketCalendar` supplies cached session ranges to the header, scans and projections. Live price/volume snapshots keep their own freshness requirements and are not served from the historical candle cache.
+
+Continuously watched charts and alerts use `market.candles.subscribe`, which shares refresh scheduling, errors, feed/cache invalidation and history extensions. Stop the subscription when its consumer ends; other consumers keep the series alive. Alert monitoring stops on session disposal, persists triggered state, and establishes a new baseline after rearming or a stale-price gap. Browser CI failures retain Playwright traces and screenshots as downloadable artifacts for 14 days.
 
 Pass read-only facades to features. Route broker mutations through `trading/executor.ts`, commit pending intent before sending, and await storage completion. Keep numerical helpers independent of ambient time and browser APIs. Architecture checks cover import boundaries, cycles, mutation call sites, and kernel purity. Unit tests belong beside source modules; browser tests belong in `e2e/`.
 

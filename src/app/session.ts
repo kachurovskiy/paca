@@ -19,24 +19,34 @@ import { VolumeExplorer } from '../explorer/service';
 import { MarketSchedule } from '../market/schedule';
 import { OrderHistory } from '../portfolio/orders';
 import { VolumeRankingStore } from '../market/volume-ranking';
+import { WorkspaceStore } from './workspace-store';
+import { AlertService } from './alerts';
 
 /** Composition and lifetime only. Services own their state, policy and subscriptions. */
 export class Session {
   readonly explorer:VolumeExplorer;
   readonly schedule:MarketSchedule;
   readonly orderHistory:OrderHistory;
+  readonly workspace: WorkspaceStore;
+  readonly alerts: AlertService;
   get apiActivity() { return this.broker.activity; }
   readonly id = crypto.randomUUID();
   private disposed = false;
   private readonly timer: ReturnType<typeof setInterval>;
   private readonly unwatchPositions: () => void;
+  private readonly unwatchWorkspace: () => void;
   private watched: string[] = [];
+  private subscriptionKey?: string;
   private constructor(readonly environment: 'paper' | 'live', readonly accountId: string,
     readonly market: Market, readonly portfolio: Portfolio, readonly trading: Trading, readonly taxInstruments: TaxInstruments, readonly taxInterest: TaxInterest, readonly taxCash: TaxCashActivities,
-    readonly taxNameChanges: TaxNameChanges, private readonly broker: ReturnType<typeof createBroker>, private readonly db: Database) {
+    readonly taxNameChanges: TaxNameChanges, private readonly broker: ReturnType<typeof createBroker>, private readonly db: Database,
+    vault: Vault, symbols: string[]) {
     this.explorer=new VolumeExplorer(market.scans!);
     this.schedule=new MarketSchedule((start,end,signal)=>market.calendar!.get(start,end,signal));
     this.orderHistory=new OrderHistory(broker.orderHistory);
+    this.workspace = new WorkspaceStore(vault, symbols);
+    this.alerts = new AlertService(market, this.workspace);
+    this.unwatchWorkspace = this.workspace.subscribe(() => this.watch(this.watched));
     void this.schedule.refresh();
     this.timer = setInterval(() => { void trading.tick().catch(() => {}); void this.schedule.refresh(); }, 5000);
     this.unwatchPositions = portfolio.subscribe(() => this.watch(this.watched));
@@ -60,7 +70,7 @@ export class Session {
       const taxInterest = new TaxInterest(broker.interest, vault, credentials.environment, account.id);
       const taxCash = new TaxCashActivities(broker.taxCash, vault, credentials.environment, account.id);
       const taxNameChanges = new TaxNameChanges(broker.nameChanges, vault, credentials.environment, account.id);
-      session = new Session(credentials.environment, account.id, market, portfolio, trading, taxInstruments, taxInterest, taxCash, taxNameChanges, broker, db);
+      session = new Session(credentials.environment, account.id, market, portfolio, trading, taxInstruments, taxInterest, taxCash, taxNameChanges, broker, db, vault, symbols);
       await trading.initialize(); active();
       session.watch(symbols.length ? symbols : ['SPY']);
       await broker.connect(); active();
@@ -74,13 +84,21 @@ export class Session {
   }
   watch(symbols: string[]): void {
     if (this.disposed) return; this.watched = symbols;
-    this.market.watch([...symbols, ...this.portfolio.model.positions.filter(stockPosition).map(position => position.symbol)]);
+    const workspace = this.workspace.model.workspace;
+    const tickers = [...new Set([...symbols, ...this.portfolio.model.positions.filter(stockPosition).map(position => position.symbol),
+      ...workspace.charts.slice(0, workspace.count).flatMap(chart => [chart.symbol, chart.compare]),
+      ...workspace.alerts.filter(alert => !alert.triggeredAt).flatMap(alert => alert.kind === 'trendline' ? [alert.symbol, alert.line.compare] : [alert.symbol]),
+    ].filter(Boolean))].sort();
+    const key = tickers.join(',');
+    if (key !== this.subscriptionKey) { this.subscriptionKey = key; this.market.watch(tickers); }
   }
   async dispose(): Promise<void> {
     if (this.disposed) return; this.disposed = true;
+    this.alerts.dispose(); this.unwatchWorkspace();
+    const workspaceSaved = this.workspace.dispose();
     const settled = this.trading.dispose();
     clearInterval(this.timer); this.unwatchPositions(); this.portfolio.dispose(); this.market.dispose(); this.taxInstruments.dispose(); this.taxInterest.dispose(); this.taxCash.dispose();
     this.taxNameChanges.dispose(); this.explorer.dispose(); this.schedule.dispose(); this.orderHistory.dispose(); this.broker.stopReads();
-    await settled; this.broker.dispose(); this.db.close();
+    await Promise.all([settled, workspaceSaved]); this.broker.dispose(); this.db.close();
   }
 }
