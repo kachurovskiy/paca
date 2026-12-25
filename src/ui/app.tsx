@@ -160,7 +160,7 @@ export function App({ vault }: { vault: Vault }) {
       : <TradingWorkspace key={session.id} session={session} symbols={symbols}>{page === 'terminal' ? <TerminalView session={session} symbols={symbols} changeWatchlist={changeWatchlist} openChart={explorerSelection} chartOpened={()=>setExplorerSelection(undefined)} />
           : page === 'explore' ? <ExplorerView session={session} symbols={symbols} changeWatchlist={changeWatchlist} view={explorerView} changeView={setExplorerView} position={explorerPosition.current} openChart={selection=>{setExplorerSelection(selection);location.hash='#terminal';}} />
           : page === 'portfolio' ? <TradingPortfolio session={session} />
-          : page === 'taxes' ? <TaxesView key={session.id} session={session} vault={vault} />
+          : page === 'taxes' ? <TaxesView key={session.id} controller={session.taxReport} vault={vault} />
           : <PortfolioView session={session} history={page === 'history'} />}</TradingWorkspace>}</main>
     {session && <SessionFooter session={session} />}
     {dialog && <Connection vault={vault} connecting={connecting} error={error} connect={credentials => void connect(credentials)} cancel={cancelConnection} />}

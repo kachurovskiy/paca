@@ -1,24 +1,17 @@
-import { useEffect, useMemo, useRef, useState } from 'preact/hooks';
-import type { Session } from '../app/session';
+import { useEffect, useState } from 'preact/hooks';
 import type { Vault } from '../core/vault';
-import { amount, germanEstimate, usEstimate, type TaxInputs } from '../taxes/calculation';
-import { fetchTaxRates, missingRateDates } from '../taxes/fx';
-import { taxDate, taxLedger, taxRows, type FxRates, type Instrument } from '../taxes/ledger';
-import { readTaxSettings, saveTaxSettings, TAX_YEARS, taxSettingsKey, yearSettings, type TaxSettings } from '../taxes/preferences';
-import { reportFilename, taxAssumptions, taxSources, type TaxReport } from '../taxes/report';
-import { taxReportPdfFiles, type TaxPdfFile } from '../taxes/pdf-files';
+import type { TaxReportController, TaxExport } from '../taxes/report-controller';
+import { amount, type TaxInputs } from '../taxes/calculation';
+import { missingRateDates } from '../taxes/fx';
+import { taxDate, type FxRates } from '../taxes/ledger';
+import { TAX_YEARS } from '../taxes/preferences';
+import { taxSources } from '../taxes/report';
 import { EmptyRow, Segmented, TablePanel } from './controls';
 import { HistoryStatus } from './history-progress';
 import { download, number, useFeature } from './hooks';
 import './taxes.css';
-import { resolveInstrument } from '../taxes/classification';
 import { TaxInstrumentReview } from './tax-instruments';
 import { instrumentLabels, isFund } from '../taxes/instrument';
-import { interestRows } from '../taxes/interest';
-import { dividendSymbol, dividendTypes } from '../core/cash-activity';
-import { interestPaymentDate } from '../core/cash-interest';
-import { allocateTradeFees } from '../taxes/fees';
-import { cashTaxRows, cashIncome, cashFeeTotals } from '../taxes/cash-income';
 import { TaxCashReview } from './tax-cash';
 import { taxSupportMessage } from '../taxes/support-message';
 import { TaxSupportMessage } from './tax-support';
@@ -29,192 +22,34 @@ const formats = {
 };
 type NumericInput = Exclude<keyof TaxInputs, 'separate' | 'joint' | 'church'>;
 
-export function TaxesView({ session, vault }: { session: Session; vault: Vault }) {
-  const model = useFeature(session.portfolio);
-  const classification = useFeature(session.taxInstruments);
-  const interest = useFeature(session.taxInterest);
-  const cash = useFeature(session.taxCash);
-  const nameChanges = useFeature(session.taxNameChanges);
-  const key = taxSettingsKey(session.environment, session.accountId);
-  const [settings, setSettings] = useState(() => readTaxSettings(vault, key, new Date().getFullYear()));
-  const current = useRef(settings), saveVersion = useRef(0);
-  const [saveError, setSaveError] = useState(''), [saving, setSaving] = useState(false);
-  const [fxError, setFxError] = useState(''), [fxLoading, setFxLoading] = useState(false);
-  const fxRequest = useRef<AbortController | null>(null);
-  const fxAttempted = useRef(new Set<string>());
-  const pdfRequest = useRef<AbortController | null>(null);
-  const [pdfLoading, setPdfLoading] = useState(false), [exportError, setExportError] = useState('');
-  const [pdfFiles, setPdfFiles] = useState<TaxPdfFile[]>([]);
-  const [visible, setVisible] = useState(100);
-  const [lotFilter, setLotFilter] = useState('all');
-  const { approach, year, instruments: manualInstruments } = settings, { inputs, rates } = yearSettings(settings);
-  const currency = approach === 'us' ? 'USD' : 'EUR';
-  const money = (value: number | null | undefined) => value == null ? '—' : formats[approach].format(value);
-  const clearPdf = () => {
-    pdfRequest.current?.abort(); pdfRequest.current = null; setPdfLoading(false); setPdfFiles([]);
+export function TaxesView({ controller, vault }: { controller: TaxReportController; vault: Vault }) {
+  const {derived,saving,saveError,fxLoading,fxError,pdfLoading,pdfFiles,exportError}=useFeature(controller);
+  const {model,classification,interest,cash,nameChanges,approach,year,manualInstruments,inputs,rates,currency,
+    nameChangeRows,unresolvedChanges,symbols,classifications,rows,payments,credited,interestIncome,pendingInterest,
+    interestKnown,cashRows,income,feeTotals,cashKnown,feeEvidence,dates,missingDates,included,excluded,unsupported,unmatchedSales,
+    missing,shortGain,longGain,stockGain,otherGain,exemptionReduction,realizedFees,us,germany,estimate,remainingTax,blockers,ready,importing,assumptions,report}=derived;
+  const {update,changeInput,changeRates,loadRates}=controller;
+  const [visible,setVisible]=useState(100),[lotFilter,setLotFilter]=useState('all');
+  useEffect(()=>controller.start(),[controller]);
+  useEffect(()=>{setVisible(100);setLotFilter('all');},[year,approach]);
+  const money=(value:number|null|undefined)=>value==null?'—':formats[approach].format(value);
+  const displayedRows=lotFilter==='pending'?rows.filter(row=>row.status==='Missing EUR rate'):lotFilter==='included'?included:lotFilter==='excluded'?excluded:rows;
+  const saveFile=(file:TaxExport|undefined)=>{
+    if(!file)return;
+    try{download(file.name,typeof file.contents==='string'?file.contents:new Blob([new Uint8Array(file.contents).buffer],{type:file.mime}));}
+    catch{controller.exportFailure('The report could not be downloaded. Unlock the workspace and retry.');}
   };
-  const update = (change: (previous: TaxSettings) => TaxSettings) => {
-    const next = change(current.current), version = ++saveVersion.current;
-    clearPdf();
-    current.current = next; setSettings(next); setSaving(true); setSaveError('');
-    void saveTaxSettings(vault, key, next).then(() => { if (saveVersion.current === version) setSaving(false); })
-      .catch(() => { if (saveVersion.current === version) { setSaving(false); setSaveError('Changes are active but could not be saved. Check browser storage and retry.'); } });
-  };
-  const changeInput = <K extends keyof TaxInputs>(name: K, value: TaxInputs[K]) => update(previous => {
-    const selected = yearSettings(previous);
-    return { ...previous, years: { ...previous.years, [previous.year]: { ...selected, inputs: { ...selected.inputs, [name]: value } } } };
-  });
-  const changeRates = (change: (previous: FxRates) => FxRates) => update(previous => {
-    const selected = yearSettings(previous);
-    return { ...previous, years: { ...previous.years, [previous.year]: { ...selected, rates: change(selected.rates) } } };
-  });
-  useEffect(() => {
-    if (session.portfolio.model.historyProgress?.phase !== 'paused') void session.portfolio.history();
-    void session.taxInterest.load();
-    void session.taxCash.load();
-    void session.taxNameChanges.load();
-    return () => { fxRequest.current?.abort(); pdfRequest.current?.abort(); };
-  }, [session]);
-  useEffect(() => {
-    fxRequest.current?.abort(); fxRequest.current = null; fxAttempted.current.clear();
-    clearPdf();
-    setFxLoading(false); setFxError(''); setVisible(100); setLotFilter('all');
-  }, [year, approach]);
-  const fees = useMemo(() => allocateTradeFees(cash.activities, model.activities), [cash.activities, model.activities]);
-  const ledger = useMemo(() => taxLedger(model.activities, fees.byFill, nameChanges.activities), [model.activities, fees, nameChanges.activities]);
-  const nameChangeRows = ledger.nameChanges.filter(row => row.date <= `${year}-12-31`);
-  const unresolvedChanges = nameChangeRows.filter(row => row.status === 'Needs review');
-  const symbols = useMemo(() => [...new Set(ledger.lots.filter(lot => Number(taxDate(lot.closedAt, approach).slice(0, 4)) === year)
-    .map(lot => lot.symbol).concat(cash.activities.filter(item => dividendTypes.has(item.type)
-      && Number(interestPaymentDate(item.date)?.slice(0, 4)) === year).map(dividendSymbol).filter(Boolean)))].sort(), [ledger, approach, year, cash.activities]);
-  const symbolKey = symbols.join(',');
-  useEffect(() => { if (model.activitiesComplete) void session.taxInstruments.load(symbols); }, [session, model.activitiesComplete, symbolKey]);
-  const classifications = useMemo(() => Object.fromEntries(symbols.map(symbol => [symbol, resolveInstrument(manualInstruments[symbol], classification.records[symbol], { symbol, year })])),
-    [symbols, year, manualInstruments, classification.records]);
-  const instruments = useMemo(() => Object.fromEntries(Object.entries(classifications).flatMap(([symbol, item]) => item.treatment ? [[symbol, item.treatment]] : [])) as Record<string, Instrument>, [classifications]);
-  const rows = useMemo(() => taxRows(ledger, year, approach, instruments, rates), [ledger, year, approach, instruments, rates]);
-  const payments = useMemo(() => interestRows(interest.activities, year, approach, rates), [interest.activities, year, approach, rates]);
-  const credited = payments.filter(row => row.treatment === 'Included');
-  const interestIncome = credited.reduce((sum, row) => sum + row.amount!, 0);
-  const pendingInterest = payments.filter(row => row.treatment === 'Missing EUR rate').length;
-  const interestKnown = interest.complete && !interest.loading && !pendingInterest;
-  const cashRows = useMemo(() => cashTaxRows([...cash.activities, ...interest.activities], year, approach, instruments, rates), [cash.activities, interest.activities, year, approach, instruments, rates]);
-  const income = cashIncome(cashRows, approach), feeTotals = cashFeeTotals(cashRows, fees.rows);
-  const cashKnown = cash.complete && !cash.loading && interest.complete && !interest.loading && !income.missingDates.length;
-  const lotFillIds = new Set(rows.flatMap(row => [row.entryId, row.exitId]));
-  const feeEvidence = fees.rows.filter(fee => Number(interestPaymentDate(fee.date)?.slice(0, 4)) === year || fee.allocations.some(item => lotFillIds.has(item.fillId)));
-  useEffect(() => { clearPdf(); }, [model.activities, classification.records, model.activitiesComplete, model.activitiesCheckedAt, model.historyProgress,
-    interest.activities, interest.complete, interest.checkedAt, interest.loading, interest.error, cash.activities, cash.complete, cash.loading, cash.checkedAt, cash.error,
-    nameChanges.activities, nameChanges.complete, nameChanges.loading, nameChanges.checkedAt, nameChanges.error]);
-  const dates = [...new Set(rows.filter(row => row.status === 'Included' || row.status === 'Missing EUR rate')
-    .flatMap(row => [row.acquired, row.disposed]).concat(payments.filter(row => row.amountUsd !== 0).map(row => row.paymentDate),
-      cashRows.filter(row => row.amountUsd !== 0 && row.status === 'executed' && row.treatment !== 'Excluded manually').map(row => row.paymentDate)))].sort();
-  const missingDates = missingRateDates(dates, rates), missingDateKey = missingDates.join(',');
-  const included = rows.filter(row => row.status === 'Included');
-  const excluded = rows.filter(row => !['Included', 'Missing EUR rate'].includes(row.status));
-  const unsupported = ledger.unsupported.filter(fill => Number(taxDate(fill.transactionTime, approach).slice(0, 4)) === year);
-  const unmatchedSales = ledger.unmatchedSales.filter(({ fill }) => Number(taxDate(fill.transactionTime, approach).slice(0, 4)) === year);
-  const missing = rows.filter(row => row.status === 'Missing EUR rate').length;
-  const shortGain = included.filter(row => row.term === 'short').reduce((sum, row) => sum + row.gain!, 0);
-  const longGain = included.filter(row => row.term === 'long').reduce((sum, row) => sum + row.gain!, 0);
-  const stockGain = included.filter(row => row.instrument === 'stock').reduce((sum, row) => sum + row.taxableGain!, 0);
-  const otherGain = included.filter(row => row.instrument !== 'stock').reduce((sum, row) => sum + row.taxableGain!, 0);
-  const exemptionReduction = included.reduce((sum, row) => sum + row.gain! - row.taxableGain!, 0);
-  const realizedFees = included.reduce((sum, row) => sum + (row.buyFeeUsd ?? 0) * (row.entryFx?.rate ?? 1) + (row.sellFeeUsd ?? 0) * (row.exitFx?.rate ?? 1), 0);
-  const us = usEstimate(shortGain, longGain + income.capitalDistributions, inputs, interestIncome, income.ordinaryDividends, income.federalWithholding),
-    germany = germanEstimate(stockGain, inputs, otherGain + interestIncome + income.taxableDividends, income.foreignCredit);
-  const estimate = approach === 'us' ? us : germany;
-  const remainingTax = approach === 'us' ? us?.remainingTax : germany?.tax;
-  const blockers: string[] = [];
-  if (!model.activitiesComplete) blockers.push('Finish importing history to establish FIFO cost basis.');
-  if (!nameChanges.complete || nameChanges.loading) blockers.push(nameChanges.loading ? 'Importing name changes from Alpaca.' : 'Import name changes to establish FIFO continuity.');
-  if (unresolvedChanges.length) blockers.push(`${unresolvedChanges.length} name changes need review before cost basis can be confirmed.`);
-  if (!interest.complete || interest.loading) blockers.push(interest.loading ? 'Importing cash interest from Alpaca.' : 'Import cash interest to establish income coverage.');
-  if (!cash.complete || cash.loading) blockers.push(cash.loading ? 'Importing dividends, fees and withholding from Alpaca.' : 'Import dividends, fees and withholding to establish coverage.');
-  if (ledger.invalid) blockers.push(`${ledger.invalid} invalid or conflicting fills need review.`);
-  if (missing || pendingInterest) blockers.push(`${fxLoading ? 'Loading' : 'Missing'} EUR rates for ${missingDates.length} transaction dates (${missing} matched lots${pendingInterest ? `; ${pendingInterest} interest payments` : ''}).`);
-  if (income.missingDates.length) blockers.push(`Missing EUR rates for ${income.missingDates.length} dividend or withholding dates.`);
-  const hasIncome = included.length > 0 || credited.length > 0 || cashRows.some(row => ['Included dividend', 'US tax-exempt distribution'].includes(row.treatment));
-  if (model.activitiesComplete && interest.complete && cash.complete && !hasIncome && !missing && !pendingInterest && !income.missingDates.length) blockers.push('There are no included matched trades, dividends or interest payments for this year.');
-  if (!estimate) blockers.push('Correct the calculation inputs. Rates must be 0–100%; losses and allowance used must be nonnegative and within the displayed limits. Qualified dividends cannot exceed included ordinary dividends.');
-  const ready = blockers.length === 0 && hasIncome;
-  const importing = !model.historyProgress || ['restoring', 'checking', 'importing'].includes(model.historyProgress.phase);
-  const assumptions = taxAssumptions(approach);
-  const loadRates = async (requestedDates = missingDates.length ? missingDates : dates) => {
-    if (fxRequest.current || approach !== 'germany' || !requestedDates.length) return;
-    const requestedYear = year;
-    const controller = new AbortController(); fxRequest.current = controller;
-    for (const date of requestedDates) fxAttempted.current.add(date);
-    setFxLoading(true); setFxError('');
-    try {
-      const fetched = await fetchTaxRates(requestedDates, controller.signal);
-      if (!controller.signal.aborted && current.current.year === requestedYear && current.current.approach === 'germany') {
-        changeRates(previous => ({ ...previous, ...fetched,
-          ...Object.fromEntries(Object.entries(previous).filter(([, rate]) => rate.source === 'manual')) }));
-        const remaining = missingRateDates(requestedDates, yearSettings(current.current).rates);
-        if (remaining.length) setFxError(`The provider returned no recent ECB fixing for ${remaining.length} requested transaction dates. Review the missing dates below, retry later, or enter verified rates manually.`);
-      }
-    } catch (error) { if (!controller.signal.aborted) setFxError(error instanceof Error ? error.message : 'Exchange rates unavailable.'); }
-    finally { if (fxRequest.current === controller) { fxRequest.current = null; setFxLoading(false); } }
-  };
-  useEffect(() => {
-    // Remember failed dates to avoid retry loops after a partial response. Newly
-    // included instruments can add dates while another batch is still loading.
-    for (const date of dates) if (!missingDates.includes(date)) fxAttempted.current.delete(date);
-    if (approach !== 'germany' || !model.activitiesComplete || classification.loading || fxLoading) return;
-    const unattempted = missingDates.filter(date => !fxAttempted.current.has(date));
-    if (unattempted.length) void loadRates(unattempted);
-  }, [session, year, approach, model.activitiesComplete, classification.loading, missingDateKey, fxLoading]);
-  useEffect(() => { if (!missingDateKey) setFxError(''); }, [missingDateKey]);
-  const displayedRows = lotFilter === 'pending' ? rows.filter(row => row.status === 'Missing EUR rate')
-    : lotFilter === 'included' ? included : lotFilter === 'excluded' ? excluded : rows;
-  const reportSnapshot = (): TaxReport => ({
-    version: 1, title: 'Annual investment estimate — best effort', generatedAt: new Date().toISOString(),
-    account: { broker: 'alpaca', id: session.accountId, environment: session.environment },
-    approach, year, currency, basisMethod: 'FIFO', completeHistory: model.activitiesComplete,
-    historyCheckedAt: model.activitiesCheckedAt, historyStatus: model.historyProgress?.phase, historyError: model.historyProgress?.error,
-    nameChanges: { complete: nameChanges.complete && !nameChanges.loading, checkedAt: nameChanges.checkedAt, error: nameChanges.error, rows: nameChangeRows },
-    status: ready ? 'Planning estimate' : 'Incomplete estimate',
-    blockers, inputs, instruments, classifications, includedLots: included.length, excludedLots: excluded.length,
-    estimate: ready ? estimate : null, grossGains: ready ? { shortTerm: shortGain, longTerm: longGain } : null,
-    lots: rows, unsupportedFills: unsupported, salesWithoutPriorBuy: unmatchedSales, invalidFills: ledger.invalid,
-    missingExchangeRateDates: approach === 'germany' ? missingDates : undefined,
-    germanBuckets: approach === 'germany' && ready ? { stockGain, otherGain, exemptionReduction } : undefined,
-    cashInterest: { complete: interest.complete && !interest.loading, checkedAt: interest.checkedAt, error: interest.error,
-      total: interestKnown ? interestIncome : null, totalUsd: interest.complete && !interest.loading
-        ? payments.filter(row => row.type === 'INT' && row.status === 'executed' && row.amountUsd > 0).reduce((sum, row) => sum + row.amountUsd, 0) : null, rows: payments },
-    cashActivities: { complete: cash.complete && !cash.loading, checkedAt: cash.checkedAt, error: cash.error, rows: cashRows,
-      fees: feeEvidence, totals: cashKnown ? { ...income, feesPaid: feeTotals } : null, realizedTradingFees: ready ? realizedFees : null },
-    assumptions, sources: taxSources[approach],
-  });
-  const exportReport = async (format: 'json' | 'pdf') => {
-    if (format === 'pdf' && pdfRequest.current) return;
-    const snapshot = reportSnapshot();
-    setExportError('');
-    if (format === 'json') {
-      try { vault.assertUnlocked(); download(reportFilename(snapshot, 'json'), JSON.stringify(snapshot, null, 2)); }
-      catch { setExportError('The report could not be downloaded. Unlock the workspace and retry.'); }
-      return;
-    }
-    const controller = new AbortController(); pdfRequest.current = controller; setPdfLoading(true); setPdfFiles([]);
-    try {
-      const files = await taxReportPdfFiles(snapshot, controller.signal);
-      controller.signal.throwIfAborted(); vault.assertUnlocked();
-      if (files.length === 1) download(files[0].name, new Blob([new Uint8Array(files[0].bytes).buffer], { type: 'application/pdf' }));
-      else setPdfFiles(files);
-    } catch { if (!controller.signal.aborted) setExportError('The PDF could not be created. Retry or download the JSON calculation report.'); }
-    finally { if (!controller.signal.aborted) { pdfRequest.current = null; setPdfLoading(false); } }
-  };
+  const exportReport=async(format:'json'|'pdf')=>saveFile(await controller.exportReport(format));
   const field = (name: NumericInput, label: string, help?: string, min = 0, max = 1e12) => {
     const valid = amount(inputs[name], min, max) !== null;
     return <label>{label}<input type="number" step="any" min={min} max={max} value={inputs[name]} aria-label={label}
       aria-describedby={help ? `tax-${name}-help` : undefined} aria-invalid={!valid}
       onInput={event => changeInput(name, event.currentTarget.value)} />{help && <small id={`tax-${name}-help`}>{help}</small>}</label>;
   };
-  const supportMessage = taxSupportMessage(reportSnapshot());
+  const supportMessage = taxSupportMessage(report);
   return <div class="feature-page taxes-page">
     <div class="page-heading"><div><span class="eyebrow">YOUR PORTFOLIO</span><h1>Taxes</h1><p>Best-effort estimates for trading gains, dividends and cash interest, with fees and withholding.</p></div>
-      <div class="toolbar"><button disabled={!model.historyProgress} onClick={() => { clearPdf(); if (importing) session.portfolio.pauseHistory(); else { void session.portfolio.history(); void session.taxInterest.load(true); void session.taxCash.load(true); void session.taxNameChanges.load(true); } }}>
+      <div class="toolbar"><button disabled={!model.historyProgress} onClick={controller.toggleImport}>
         {importing ? 'Pause import' : model.activitiesComplete ? 'Refresh history' : 'Resume import'}</button>
         <button onClick={() => void exportReport('json')} disabled={!model.activities.length && !model.activitiesComplete}>Download JSON</button>
         <button onClick={() => void exportReport('pdf')} disabled={pdfLoading || (!model.activities.length && !model.activitiesComplete)}>{pdfLoading ? 'Creating PDF…' : 'Download PDF'}</button></div></div>
@@ -223,8 +58,8 @@ export function TaxesView({ session, vault }: { session: Session; vault: Vault }
     {pdfFiles.length > 1 && <section class="panel tax-pdf-parts" aria-label="PDF report parts"><h2>PDF report ready</h2>
       <p>The complete report is divided into {pdfFiles.length} parts of at most 200 pages. Download every part; the page numbers continue across files.</p>
       <div class="toolbar">{pdfFiles.map((file, index) => <button key={file.name} title={file.name} onClick={() => {
-        try { vault.assertUnlocked(); download(file.name, new Blob([new Uint8Array(file.bytes).buffer], { type: 'application/pdf' })); }
-        catch { setExportError('The PDF could not be downloaded. Unlock the workspace and retry.'); }
+        try { saveFile(controller.pdfPart(index)); }
+        catch { controller.exportFailure('The PDF could not be downloaded. Unlock the workspace and retry.'); }
       }}>Download PDF part {index + 1} of {pdfFiles.length} ({file.pages} pages)</button>)}</div>
     </section>}
     <div class="tax-selection"><Segmented label="Tax approach" value={approach} options={[{ value: 'us', label: 'United States' }, { value: 'germany', label: 'Germany' }]}
@@ -237,11 +72,11 @@ export function TaxesView({ session, vault }: { session: Session; vault: Vault }
     <details class="tax-review tax-name-changes"><summary>Name changes · {nameChanges.loading ? 'Importing' : nameChanges.complete ? `${nameChangeRows.filter(row => row.status === 'Applied').length} applied · ${unresolvedChanges.length} need review` : 'Import incomplete'}</summary>
       <p>Matched name changes preserve the original purchase dates, costs and trading fees. Records through {year} are shown because earlier changes can affect this year's sales.</p>
       {nameChanges.error && <p class="notice" role="alert">{nameChanges.error}</p>}
-      <button disabled={nameChanges.loading} onClick={() => { clearPdf(); void session.taxNameChanges.load(true); }}>Refresh name changes</button>
+      <button disabled={nameChanges.loading} onClick={controller.refreshNameChanges}>Refresh name changes</button>
       {!!nameChangeRows.length && <div class="table-scroll" tabIndex={0} role="region" aria-label="Name changes"><table><thead><tr><th>Date</th><th>Old ticker</th><th>New ticker</th><th>Quantity</th><th>Status</th></tr></thead>
         <tbody>{nameChangeRows.map(row => <tr key={JSON.stringify(row.activities.map(item => item.id))}><td>{row.date}</td><td>{row.from || 'Unknown'}</td><td>{row.to || 'Unknown'}</td><td>{row.qty || '—'}</td><td>{row.status}{row.reason && `: ${row.reason}`}</td></tr>)}</tbody></table></div>}
     </details>
-    {session.environment === 'paper' && <p class="tax-context">Paper account · Simulated trades. These estimates do not represent taxable activity.</p>}
+    {controller.account.environment === 'paper' && <p class="tax-context">Paper account · Simulated trades. These estimates do not represent taxable activity.</p>}
     <div class="tax-summary panel"><div><span class="eyebrow">{approach === 'us' ? 'FEDERAL' : 'GERMAN'} ESTIMATE · {year} · BEST EFFORT</span>
       <h2>{ready ? money(remainingTax) : '—'}</h2><p>Estimated tax remaining after applicable withholding / credits</p></div>
       <dl><div><dt>Realized trading gain after fees · {currency}</dt><dd>{ready ? money(shortGain + longGain) : '—'}</dd></div>
@@ -261,7 +96,7 @@ export function TaxesView({ session, vault }: { session: Session; vault: Vault }
         <tbody>{unmatchedSales.map(({ fill, qty }) => <tr key={fill.id}><td>{fill.symbol}</td><td>{taxDate(fill.transactionTime, approach)}</td><td>{qty}</td><td>{fill.price}</td><td>{fill.id}</td></tr>)}</tbody></table></div>
     </details>}
     {supportMessage && <TaxSupportMessage message={supportMessage} vault={vault}
-      filename={`paca-alpaca-support-${year}-${session.environment}.txt`} />}
+      filename={`paca-alpaca-support-${year}-${controller.account.environment}.txt`} />}
     <div class="tax-grid">
       <section class="panel tax-settings" aria-label="Calculation inputs"><h2>Calculation inputs</h2>
         {approach === 'us' ? <><p>Choose your planning rates. The defaults are examples, not rates inferred from your income.</p><div class="tax-fields">
@@ -300,8 +135,8 @@ export function TaxesView({ session, vault }: { session: Session; vault: Vault }
             <div><dt>Remaining general loss</dt><dd>{money(germany.remainingOtherLoss)}</dd></div></dl>}
         </>}
       </section>
-      <TaxInstrumentReview key={`${session.id}:${year}`} symbols={symbols} classifications={classifications} manual={manualInstruments}
-        loading={classification.loading} error={classification.error} refresh={() => void session.taxInstruments.load(symbols, true)}
+      <TaxInstrumentReview key={`${controller.account.id}:${year}`} symbols={symbols} classifications={classifications} manual={manualInstruments}
+        loading={classification.loading} error={classification.error} refresh={controller.refreshInstruments}
         apply={(selected, treatment) => update(previous => {
           const next = { ...previous.instruments };
           for (const symbol of selected) { if (treatment) next[symbol] = treatment; else delete next[symbol]; }
@@ -310,7 +145,7 @@ export function TaxesView({ session, vault }: { session: Session; vault: Vault }
     </div>
     <section class="panel tax-settings" aria-label="Cash interest"><div class="tax-section-heading"><div><h2>Cash interest</h2>
       <p>Alpaca interest payments in {year}: {interestKnown ? money(interestIncome) : 'coverage incomplete'}.</p></div>
-      <button disabled={interest.loading} onClick={() => { clearPdf(); void session.taxInterest.load(true); }}>{interest.loading ? 'Importing interest…' : 'Refresh interest'}</button></div>
+      <button disabled={interest.loading} onClick={controller.refreshInterest}>{interest.loading ? 'Importing interest…' : 'Refresh interest'}</button></div>
       <p class="tax-help" role="status">{interest.loading ? 'Importing all interest pages…' : interest.complete ? 'Interest history imported.' : 'Interest history not imported.'}
         {interest.checkedAt ? ` Last checked: ${new Date(interest.checkedAt).toLocaleString()}.` : ''}</p>
       {interest.error && <p class="notice" role="alert">{interest.error}</p>}
@@ -322,7 +157,7 @@ export function TaxesView({ session, vault }: { session: Session; vault: Vault }
     </section>
     <TaxCashReview rows={cashRows} fees={feeEvidence} income={income} costs={feeTotals} realizedFees={ready ? realizedFees : null} complete={cash.complete && interest.complete}
       loading={cash.loading || interest.loading} checkedAt={cash.checkedAt} error={cash.error} currency={currency} money={money}
-      refresh={() => { clearPdf(); void session.taxCash.load(true); void session.taxInterest.load(true); }} />
+      refresh={controller.refreshCash} />
     {approach === 'germany' && <section class="panel tax-fx" aria-label="EUR exchange rates"><div class="tax-section-heading"><div><h2>EUR exchange rates</h2><p>EUR per 1 USD · Purchase costs, proceeds and interest payments are converted on their own dates.</p></div>
       <button disabled={fxLoading || !dates.length} onClick={() => void loadRates()}>{fxLoading ? 'Loading rates…' : missingDates.length ? 'Load missing ECB rates' : 'Refresh ECB rates'}</button></div>
       <p class="tax-help">Missing ECB reference rates load automatically via Frankfurter after history is imported, including dates added by classification changes. Weekends and holidays use the latest preceding fixing, up to seven days old. Manual overrides are preserved.</p>

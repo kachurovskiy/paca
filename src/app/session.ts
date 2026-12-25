@@ -24,6 +24,7 @@ import { ScanData } from '../explorer/scan-data';
 import { WorkspaceStore } from './workspace-store';
 import { chartServices, type ChartServices } from './chart-services';
 import { AlertService } from './alerts';
+import { TaxReportController } from '../taxes/report-controller';
 
 /** Composition and lifetime only. Services own their state, policy and subscriptions. */
 export class Session {
@@ -33,6 +34,7 @@ export class Session {
   readonly workspace: WorkspaceStore;
   readonly alerts: AlertService;
   readonly charts: ChartServices;
+  readonly taxReport: TaxReportController;
   get apiActivity() { return this.broker.activity; }
   readonly id = crypto.randomUUID();
   private disposed = false;
@@ -47,6 +49,7 @@ export class Session {
     readonly taxNameChanges: TaxNameChanges, private readonly broker: ReturnType<typeof createBroker>, private readonly db: Database,
     vault: Vault, symbols: string[]) {
     this.charts=chartServices(this.id,market,portfolio);
+    this.taxReport=new TaxReportController({portfolio,instruments:taxInstruments,interest:taxInterest,cash:taxCash,nameChanges:taxNameChanges},vault,{broker:'alpaca',id:accountId,environment});
     this.scanData=new ScanData(market.batch!,market.history,market.calendar!,Date.now,
       new VolumeRankingStore(db,{broker:'alpaca',accountId,environment}));
     this.explorer=new VolumeExplorer(this.scanData);
@@ -104,9 +107,10 @@ export class Session {
     if (this.disposed) return; this.disposed = true;
     this.alerts.dispose(); this.unwatchWorkspace();
     const workspaceSaved = this.workspace.dispose();
+    const taxReportSaved = this.taxReport.dispose();
     const settled = this.trading.dispose();
     clearInterval(this.timer); this.unwatchPositions(); this.portfolio.dispose(); this.market.dispose(); this.taxInstruments.dispose(); this.taxInterest.dispose(); this.taxCash.dispose();
     this.taxNameChanges.dispose(); this.explorer.dispose(); this.scanData.dispose(); this.schedule.dispose(); this.orderHistory.dispose(); this.broker.stopReads();
-    await Promise.all([settled, workspaceSaved]); this.broker.dispose(); this.db.close();
+    await Promise.all([settled, workspaceSaved, taxReportSaved]); this.broker.dispose(); this.db.close();
   }
 }

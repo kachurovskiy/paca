@@ -16,7 +16,7 @@ const local = (time: string | number) => new Date(time).toLocaleString(undefined
   month: 'short', day: 'numeric', year: 'numeric', hour: 'numeric', minute: '2-digit',
 });
 
-export function HistoryStatus({ model }: { model: PortfolioModel }) {
+export function HistoryStatus({ model }: { model: Pick<PortfolioModel,'historyProgress'|'activities'|'activitiesComplete'> }) {
   const { historyProgress: progress, activities, activitiesComplete: complete } = model;
   if (!progress || progress.phase === 'restoring') return <div class="history-sync" role="status">
     Opening saved history… {progress && <Elapsed startedAt={progress.startedAt} />}

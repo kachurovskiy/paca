@@ -50,7 +50,7 @@ describe('checked production architecture', () => {
     const forbidden = (from: string, to: string): boolean => {
       if (!from.startsWith('src/ui/') && from !== 'src/main.ts' && to.startsWith('src/ui/')) return true;
       if (from.startsWith('src/analysis/') && !/^src\/(core|analysis)\//.test(to)) return true;
-      if (/^src\/ui\/(chart-pane|chart-history|chart-projection|implied-moves)\./.test(from) && to==='src/app/session.ts') return true;
+      if (/^src\/ui\/(chart-pane|chart-history|chart-projection|implied-moves|taxes)\./.test(from) && to==='src/app/session.ts') return true;
       if (from.startsWith('src/core/') && !to.startsWith('src/core/')) return true;
       if (from.startsWith('src/market/') && to.startsWith('src/charting/')) return true;
       if (/^src\/(market|broker)\//.test(from) && to.startsWith('src/explorer/')) return true;
@@ -80,7 +80,7 @@ describe('checked production architecture', () => {
   });
   it('keeps numerical kernels free of ambient time, storage, DOM and network', () => {
     const kernels = files.filter(file => file === 'src/core/candles.ts' || file.startsWith('src/analysis/') || file === 'src/portfolio/trades.ts'
-      || file === 'src/taxes/ledger.ts' || file === 'src/taxes/calculation.ts' || file === 'src/taxes/classification.ts');
+      || file === 'src/taxes/ledger.ts' || file === 'src/taxes/calculation.ts' || file === 'src/taxes/classification.ts' || file === 'src/taxes/report-builder.ts');
     const violations: string[] = [];
     for (const file of kernels) {
       const source = fs.readFileSync(file, 'utf8');
