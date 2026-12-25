@@ -18,6 +18,7 @@ import { TaxNameChanges } from '../taxes/name-change-import';
 import { VolumeExplorer } from '../explorer/service';
 import { MarketSchedule } from '../market/schedule';
 import { OrderHistory } from '../portfolio/orders';
+import { VolumeRankingStore } from '../market/volume-ranking';
 
 /** Composition and lifetime only. Services own their state, policy and subscriptions. */
 export class Session {
@@ -52,7 +53,7 @@ export class Session {
       const scope = { broker: 'alpaca', accountId: account.id, environment: credentials.environment };
       owner = await AccountOwnership.acquire(scope); active(); db = await openDatabase(vault.cipher, vault.databaseName); active();
       const storage = new ExecutionStore(db);
-      const market = new Market(broker.market, broker.stream, broker.routeFeed, Date.now, new CandleStore(db, scope), broker.explorer);
+      const market = new Market(broker.market, broker.stream, broker.routeFeed, Date.now, new CandleStore(db, scope), broker.explorer, new VolumeRankingStore(db, scope));
       const trading = new Trading(owner, broker.account, broker.mutations, market, storage, Date.now, () => vault.assertUnlocked());
       const portfolio = new Portfolio(broker.account, broker.market, trading, new HistoryStore(db, scope));
       const taxInstruments = new TaxInstruments(broker.assets, vault, credentials.environment, account.id);

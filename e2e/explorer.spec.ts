@@ -42,7 +42,7 @@ async function setup(page:Page,standalone=false,filterPrices=false){
 }
 
 for(const standalone of [false,true])test(`${standalone?'standalone':'development'} Explore and Terminal share persistent candles across reloads`,async({page})=>{
-  const {broker,requests}=await setup(page,standalone);
+  const {broker,requests,rankings}=await setup(page,standalone);
   broker.assetCatalog=broker.assetCatalog.filter(asset=>['V000','V001','BRKX'].includes(String(asset.symbol)));
   const reads:Array<{start:string;end:string|null}>=[];
   await page.route('**/v2/stocks/BRKX/bars?*',async route=>{
@@ -52,7 +52,7 @@ for(const standalone of [false,true])test(`${standalone?'standalone':'developmen
   await page.getByRole('link',{name:'explore',exact:true}).click();
   const explorer=page.getByRole('region',{name:'Volume explorer'});
   await expect(explorer.getByRole('status')).toHaveText('3 ranked · 1 match');
-  const downloaded=requests();
+  const downloaded=requests(),ranked=rankings(),catalogReads=broker.requests.filter(request=>request.pathname==='/v2/assets').length;
   await explorer.getByRole('button',{name:'Open BRKX chart',exact:true}).click();
   const chart=page.locator('[data-chart-id="chart-1"]');
   await expect(chart.locator('.bar-count')).toHaveText(`${explorerBars().bars.length.toLocaleString('en-US')} bars`);
@@ -63,6 +63,9 @@ for(const standalone of [false,true])test(`${standalone?'standalone':'developmen
   await page.getByRole('link',{name:'explore',exact:true}).click();
   await expect(explorer.getByRole('status')).toHaveText('3 ranked · 1 match');
   expect(requests()).toBe(downloaded);
+  expect(rankings()).toBe(ranked);
+  expect(broker.requests.filter(request=>request.pathname==='/v2/assets').length).toBe(catalogReads);
+  await expect(explorer.locator('.explorer-caption').first()).toContainText('Ranking reused from');
   expect(broker.errors).toEqual([]);expect(broker.writes).toEqual([]);
 });
 

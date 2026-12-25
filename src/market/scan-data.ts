@@ -1,4 +1,4 @@
-import type { ExplorerAsset, ExplorerReads } from '../explorer/types';
+import type { ExplorerAsset, ExplorerData, ExplorerReads } from '../explorer/types';
 import { scanContext } from '../explorer/analysis';
 import { nextDate, tradingDate } from '../core/exchange-session';
 import { lowerBound } from '../core/bar-history';
@@ -6,14 +6,19 @@ import type { Bar } from '../core/types';
 import { ChartHistory } from './chart-history';
 import { MarketCalendar } from './calendar';
 import { SharedRequest } from './shared-request';
+import { VolumeRankings, type VolumeRankingStore } from './volume-ranking';
 
 /** Scan reads use the same raw candle repository as full charts. Filtering happens only in analysis. */
-export class ScanData implements ExplorerReads {
+export class ScanData implements ExplorerReads, ExplorerData {
   private catalog?: {values:ExplorerAsset[]; checkedAt:number};
   private pending?: SharedRequest<ExplorerAsset[]>;
   private disposed = false;
+  private readonly rankings: VolumeRankings;
   constructor(private readonly reads: ExplorerReads, private readonly history: ChartHistory,
-    private readonly sessions: MarketCalendar, private readonly now = Date.now) {}
+    private readonly sessions: MarketCalendar, private readonly now = Date.now, store?: VolumeRankingStore) {
+    this.rankings = new VolumeRankings({assets:signal=>this.assets(signal),snapshots:reads.snapshots.bind(reads)},now,store);
+  }
+  ranking: ExplorerData['ranking'] = (session,signal,refresh,progress) => this.rankings.get(session,signal,refresh,progress);
   async assets(signal: AbortSignal) {
     signal.throwIfAborted();
     if (this.disposed) throw new DOMException('Market data closed.', 'AbortError');
@@ -44,5 +49,5 @@ export class ScanData implements ExplorerReads {
     };
     return this.history.range(symbols,timeframe,start,end,completedThrough,current,signal);
   };
-  dispose() { this.disposed = true; this.pending?.controller.abort(); this.catalog = undefined; }
+  dispose() { this.disposed = true; this.pending?.controller.abort(); this.rankings.dispose(); this.catalog = undefined; }
 }

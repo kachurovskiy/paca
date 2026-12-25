@@ -5,8 +5,10 @@ import { EXPLORER_NOW,explorerBars } from '../../e2e/support/explorer-bars';
 import { ChartHistory } from '../market/chart-history';
 import { MarketCalendar } from '../market/calendar';
 import { ScanData } from '../market/scan-data';
+import { VolumeRankings } from '../market/volume-ranking';
 
 const fixture=explorerBars(),flat=explorerBars('1Hour',true).bars;
+function data(reads:ExplorerReads,now:()=>number){const rankings=new VolumeRankings(reads,now);return {...reads,ranking:rankings.get.bind(rankings)};}
 function setup(count=250){
   const assets=Array.from({length:count},(_,i)=>({symbol:'S'+i,name:'Instrument '+i}));
   const snapshots:Record<string,ExplorerSnapshot>=Object.fromEntries(assets.map((a,i)=>[a.symbol,{...fixture.snapshot,daily:{...fixture.snapshot.daily!,v:count-i}}]));
@@ -42,7 +44,7 @@ describe('volume scan lifecycle',()=>{
     expect(explorer.model.phase).toBe('done');expect(explorer.model.rows.filter(r=>r.state==='error')).toHaveLength(4);
     expect(explorer.model.rows[0].analysis).toBeUndefined();
     reads.snapshots.mockRejectedValueOnce(new Error('Rate limited'));
-    await explorer.scan(DEFAULT_EXPLORER);
+    await explorer.scan(DEFAULT_EXPLORER,true);
     expect(explorer.model).toMatchObject({phase:'error',error:'Rate limited',rows:[]});
   });
   it('fills top N from eligible prices and shares the downloaded candles with chart cards',async()=>{
@@ -60,7 +62,7 @@ describe('volume scan lifecycle',()=>{
     const at=Date.parse('2026-09-17T19:50:00Z'),history=explorerBars(timeframe).bars;
     const reads:ExplorerReads={assets:async()=>[{symbol:'AAA',name:'Alpha'}],calendar:async()=>fixture.sessions,
       snapshots:async()=>({AAA:{...fixture.snapshot,priceAt:at}}),bars:async()=>({AAA:history})};
-    const explorer=new VolumeExplorer(reads,()=>at);await explorer.scan({...DEFAULT_EXPLORER,timeframe});
+    const explorer=new VolumeExplorer(data(reads,()=>at),()=>at);await explorer.scan({...DEFAULT_EXPLORER,timeframe});
     const last=explorer.model.rows[0].bars!.at(-1)!;
     expect(last.time).toBe(Date.parse(timeframe==='1Hour'?'2026-09-17T18:00:00Z':'2026-09-16T04:00:00Z')/1000);
   });
@@ -69,7 +71,7 @@ describe('volume scan lifecycle',()=>{
     const reads:ExplorerReads={assets:async()=>[{symbol:'AAA',name:'Alpha'},{symbol:'BBB',name:'Beta'}],calendar:async()=>fixture.sessions,
       snapshots:vi.fn().mockResolvedValueOnce({AAA:snapshot,BBB:snapshot}).mockResolvedValue({AAA:{...snapshot,price:.99},BBB:{...snapshot,price:100}}),
       bars:async()=>({AAA:fixture.bars,BBB:fixture.bars})};
-    const explorer=new VolumeExplorer(reads,()=>at);await explorer.scan(DEFAULT_EXPLORER);
+    const explorer=new VolumeExplorer(data(reads,()=>at),()=>at);await explorer.scan(DEFAULT_EXPLORER);
     expect(explorer.model).toMatchObject({phase:'done',progress:2,total:2});
     expect(explorer.model.rows).toHaveLength(1);expect(explorer.model.rows[0]).toMatchObject({symbol:'BBB',rank:1});
   });
@@ -115,13 +117,13 @@ describe('volume scan lifecycle',()=>{
   it('refreshes aging snapshots during an open session before estimating levels',async()=>{
     const at=Date.parse('2026-09-17T19:50:00Z'),reads:ExplorerReads={assets:async()=>[{symbol:'AAA',name:'Alpha'}],calendar:async()=>fixture.sessions,
       snapshots:vi.fn(async()=>({AAA:{...fixture.snapshot,priceAt:at-90_000}})),bars:async()=>({AAA:fixture.bars})};
-    await new VolumeExplorer(reads,()=>at).scan(DEFAULT_EXPLORER);
+    await new VolumeExplorer(data(reads,()=>at),()=>at).scan(DEFAULT_EXPLORER);
     expect(reads.snapshots).toHaveBeenCalledTimes(2);
   });
   it('requests six calendar months of hourly history and the calendar covering that whole period',async()=>{
     const reads:ExplorerReads={assets:async()=>[{symbol:'AAA',name:'Alpha'}],calendar:vi.fn(async()=>fixture.sessions),
       snapshots:async()=>({AAA:fixture.snapshot}),bars:vi.fn(async()=>({AAA:flat}))};
-    await new VolumeExplorer(reads,()=>EXPLORER_NOW).scan(DEFAULT_EXPLORER);
+    await new VolumeExplorer(data(reads,()=>EXPLORER_NOW),()=>EXPLORER_NOW).scan(DEFAULT_EXPLORER);
     expect(reads.bars).toHaveBeenCalledWith(['AAA'],'1Hour','2026-03-17T20:01:00.000Z','2026-09-17T20:01:00.000Z',expect.any(AbortSignal));
     expect(reads.calendar).toHaveBeenCalledWith('2026-03-03','2026-09-17',expect.any(AbortSignal));
   });
@@ -130,10 +132,24 @@ describe('volume scan lifecycle',()=>{
     await explorer.scan(DEFAULT_EXPLORER);
     const historyReads=reads.bars.mock.calls.length,snapshotReads=reads.snapshots.mock.calls.length;
     snapshots.S109={...snapshots.S109,daily:{...snapshots.S109.daily!,v:1000}};
-    await explorer.scan({...DEFAULT_EXPLORER,minRewardRisk:3});
+    await explorer.scan({...DEFAULT_EXPLORER,minRewardRisk:3},true);
     expect(reads.assets).toHaveBeenCalledOnce();expect(reads.calendar).toHaveBeenCalledOnce();
     expect(reads.bars).toHaveBeenCalledTimes(historyReads);expect(reads.snapshots).toHaveBeenCalledTimes(snapshotReads+1);
     expect(explorer.model.rows[0]).toMatchObject({symbol:'S109',rank:1});
     expect(explorer.model.rows.find(row=>row.symbol==='S104')?.analysis).toMatchObject({qualifies:false});
+  });
+  it('reuses ranking across scan settings but refreshes selected prices before analysis',async()=>{
+    let now=EXPLORER_NOW;
+    const assets=Array.from({length:110},(_,i)=>({symbol:'S'+i,name:'Instrument '+i}));
+    const reads:ExplorerReads={assets:vi.fn(async()=>assets),calendar:async()=>fixture.sessions,bars:async()=>({}),
+      snapshots:vi.fn(async(symbols:string[])=>Object.fromEntries(symbols.map((symbol,i)=>[symbol,{...fixture.snapshot,
+        price:now>EXPLORER_NOW&&symbol==='S0'?.5:100,priceAt:now,daily:{...fixture.snapshot.daily!,v:110-i}}])))};
+    const explorer=new VolumeExplorer(data(reads,()=>now),()=>now);
+    await explorer.scan({...DEFAULT_EXPLORER,count:100});now+=5*60_000;
+    await explorer.scan({...DEFAULT_EXPLORER,count:100,timeframe:'1Day'});
+    expect(reads.assets).toHaveBeenCalledOnce();
+    expect(vi.mocked(reads.snapshots).mock.calls.map(call=>call[0].length)).toEqual([110,100]);
+    expect(explorer.model).toMatchObject({phase:'done',rankedAt:EXPLORER_NOW,rankingReused:true,covered:110});
+    expect(explorer.model.rows).toHaveLength(99);expect(explorer.model.rows[0]).toMatchObject({symbol:'S1',rank:1,snapshot:{priceAt:now}});
   });
 });

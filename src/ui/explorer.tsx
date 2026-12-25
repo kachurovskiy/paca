@@ -17,7 +17,7 @@ export function ExplorerView({session,symbols,changeWatchlist,openChart,view,cha
   const updateView=(patch:Partial<ExplorerViewState>)=>changeView({...view,...patch});
   const setPage=(page:number)=>updateView({page});
   const running=model.phase==='ranking'||model.phase==='analyzing';
-  const scan=()=>{setError('');setPage(0);void session.explorer.scan(settings).catch(e=>setError(String(e instanceof Error?e.message:e)));};
+  const scan=(refresh=false)=>{setError('');setPage(0);void session.explorer.scan(settings,refresh).catch(e=>setError(String(e instanceof Error?e.message:e)));};
   // The session owns this work: opening a chart must not strand the remaining cards.
   useEffect(()=>{if(session.explorer.model.phase==='idle')scan();},[session]);
   const matches=model.rows.filter(row=>row.analysis?.qualifies).length,failed=model.rows.filter(row=>row.state==='error').length;
@@ -41,7 +41,7 @@ export function ExplorerView({session,symbols,changeWatchlist,openChart,view,cha
   return <section class={`feature-page explorer-page${mode==='grid'?' explorer-grid-view':''}`} aria-label="Volume explorer">
     <div class="page-heading"><div><h1>Volume explorer</h1><p>High-volume US equities · $1–$1,000 · recent upside resistance breaks</p></div>
       <button class={onlyMatches?'primary':''} disabled={!hasResults} onClick={()=>updateView({onlyMatches:!onlyMatches,page:0})}>{onlyMatches?'Show all instruments':`Show ${matches} ${matches===1?'match':'matches'}`}</button></div>
-    <form class="explorer-controls" onSubmit={event=>{event.preventDefault();scan();}}>
+    <form class="explorer-controls" onSubmit={event=>{event.preventDefault();scan(true);}}>
       <label>Top instruments<input aria-label="Top instruments by USD volume" type="number" min="100" max="1000" step="100" required value={settings.count} disabled={running} onInput={e=>setSettings({...settings,count:Number(e.currentTarget.value)})}/></label>
       <label>Timeframe<select aria-label="Explorer timeframe" value={settings.timeframe} disabled={running} onChange={e=>setSettings({...settings,timeframe:e.currentTarget.value as ExplorerTimeframe})}><option value="1Hour">1H · hourly</option><option value="1Day">1D · daily</option></select></label>
       <label>Minimum reward/risk<input aria-label="Minimum reward to risk" type="number" min="1" max="10" step="0.1" required value={settings.minRewardRisk} disabled={running} onInput={e=>setSettings({...settings,minRewardRisk:Number(e.currentTarget.value)})}/></label>
@@ -57,9 +57,11 @@ export function ExplorerView({session,symbols,changeWatchlist,openChart,view,cha
       {running&&<progress max={model.total||1} value={model.progress}/>}
     </div>
     {model.volumeDate&&<p class="explorer-caption">Volume session: <strong>{model.volumeDate}</strong> · SIP USD volume{model.phase!=='ranking'?` · ${number(model.covered)} of ${number(model.universe)} instruments had session volume and a $1–$1,000 price at ranking`:''}.
+      {model.rankedAt&&<> Ranking {model.rankingReused?'reused from':'updated'} {stamp(model.rankedAt)}.</>}
       {model.startedAt&&<> Scan started {stamp(model.startedAt)} · {model.options.timeframe==='1Hour'?'1H regular-session':'1D'} · minimum {model.options.minRewardRisk}:1.</>}</p>}
     <details class="explorer-method"><summary>How matches and levels are chosen</summary><p>Two completed closes above a resistance trendline confirm a break. Highlights require a break within the selected candle count, price still above the line and no more than 2 ATR beyond it, and the selected minimum reward/risk.</p>
       <p>USD volume estimates the value traded: session share volume × volume-weighted average price (VWAP), or that session's close when VWAP is unavailable.</p>
+      <p>Rankings are saved across app restarts for 15 minutes during the regular session. A ranking fetched after the close is reused until the next session opens. Refresh scan always updates the ranking. Reused rankings still refresh selected stocks' prices and analyze current completed candles.</p>
       <p>The stop sits below the recent five-candle low, at least 1.5 ATR below entry, and below the broken line. The target is the nearest earlier confirmed swing high above entry. Without an overhead target, a setup is not highlighted. Fresh ask prices are used when available; otherwise the last eligible trade is used. Spreads above 1% are excluded when a current quote is available.</p>
       <p>Hourly scans search six months of regular-session SIP candles for short and long trendlines; daily scans use completed market sessions, including early closes. Ranking uses the current session after the open and the prior session before the open. Prices from $1 through $1,000 are included before selecting the top instruments; unknown prices are excluded. Prices and levels are a scan snapshot; refresh and review the chart before trading. Estimated R/R excludes fees and slippage.</p></details>
     <div class="explorer-filters"><div class="explorer-view-switch" role="group" aria-label="Explorer view"><button aria-pressed={mode==='grid'} onClick={()=>updateView({mode:'grid',page:0})}>Chart grid</button><button aria-pressed={mode==='table'} onClick={()=>updateView({mode:'table',page:0})}>Table</button></div>

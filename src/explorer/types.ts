@@ -19,6 +19,13 @@ export interface ExplorerReads {
   calendar(start: string, end: string, signal: AbortSignal): Promise<ExplorerSession[]>;
   bars(symbols: string[], timeframe: ExplorerTimeframe, start: string, end: string, signal: AbortSignal): Promise<Record<string,Bar[]>>;
 }
+export interface ExplorerRanking {
+  session: ExplorerSession; rankedAt: number; universe: number; covered: number; rows: ExplorerRow[];
+}
+export interface ExplorerData extends Pick<ExplorerReads, 'snapshots' | 'calendar' | 'bars'> {
+  ranking(session: ExplorerSession, signal: AbortSignal, refresh: boolean,
+    progress: (checked: number, total: number) => void): Promise<ExplorerRanking & { reused: boolean }>;
+}
 export interface BreakoutPlan { entry: number; stop: number; target: number; rewardRisk: number; riskPercent: number; entryBasis: 'ask' | 'last trade' }
 export interface ExplorerAnalysis {
   reason: string; qualifies: boolean;

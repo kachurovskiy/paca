@@ -13,6 +13,7 @@ import { isOvernightTime } from '../core/trading-session';
 import type { ExplorerReads } from '../explorer/types';
 import { MarketCalendar } from './calendar';
 import { ScanData } from './scan-data';
+import type { VolumeRankingStore } from './volume-ranking';
 
 export interface MarketModel { quotes: Readonly<Record<string, Quote>>; status: string; error: string; feed: StockFeed;
   historyVersion: Readonly<Record<string, number>>; cacheWarning?: string; cryptoLive?: boolean; cryptoPairs?: readonly string[] }
@@ -40,7 +41,7 @@ export class Market {
   readonly scans?: ScanData;
   model: MarketModel;
   constructor(private readonly reads: MarketReads, private readonly stream: MarketStream, private readonly routeFeed: (feed: StockFeed) => void,
-    private readonly now: () => number = Date.now, store?: CandleStore, scanReads?: ExplorerReads) {
+    private readonly now: () => number = Date.now, store?: CandleStore, scanReads?: ExplorerReads, rankingStore?: VolumeRankingStore) {
     this.model = { quotes: {}, status: 'connecting', error: '', feed: this.expectedFeed(), historyVersion: {} };
     this.charts = new ChartHistory(reads.getBars.bind(reads), now, store, symbol => {
       this.model = {...this.model, cacheWarning: 'Could not save candles for ' + symbol + '. Check browser storage.'};
@@ -48,7 +49,7 @@ export class Market {
     },scanReads?.bars.bind(scanReads));
     if (scanReads) {
       this.calendar = new MarketCalendar(scanReads.calendar.bind(scanReads),now);
-      this.scans = new ScanData(scanReads,this.charts,this.calendar,now);
+      this.scans = new ScanData(scanReads,this.charts,this.calendar,now,rankingStore);
     }
     this.unsubscribe = stream.addListener({
       onStatus: (status, error) => {
