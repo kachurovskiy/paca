@@ -3,7 +3,7 @@ import { quantityUnits } from '../core/precision';
 import type { Order, Position } from '../core/types';
 import type { ManualOrder } from './manual-order';
 
-/** Return only verified OTO stops; null means another order or uncertain evidence conflicts. */
+/** Verified OTO stops, plus simple standalone stops for a full close only. */
 function attachedStops(symbol: string, position: Position | undefined, orders: readonly Order[], closing: boolean,
   price?: number | null): Order[] | null {
   // Account responses may contain nested parents, flat children, or both.
@@ -15,6 +15,10 @@ function attachedStops(symbol: string, position: Position | undefined, orders: r
   const entrySide = position.side === 'long' ? 'buy' : 'sell';
 
   const stops = new Map<string, Order>();
+  if (closing) for (const order of rows) {
+    if (order.symbol === symbol && order.side !== entrySide && ['stop','stop_limit'].includes(order.type) && !order.parentOrderId
+      && !order.legs?.length && (!order.orderClass || order.orderClass === 'simple') && ['day', 'gtc'].includes(order.timeInForce ?? '')) stops.set(order.id, order);
+  }
   for (const parent of rows) {
     const child = parent.legs?.[0];
     if (parent.symbol !== symbol || parent.side !== entrySide || parent.orderClass !== 'oto' || parent.status !== 'filled'
@@ -31,10 +35,11 @@ function attachedStops(symbol: string, position: Position | undefined, orders: r
   for (const order of rows) {
     if (!workingIds.has(order.id)) continue;
     const stop = stops.get(order.id);
-    // Never exempt pending entries, standalone exits, changing/triggered stops or unknown states.
+    // Never exempt pending entries, profit exits, changing/triggered stops or unknown states.
     // Conflicting terminal/working duplicates must not be mistaken for active protection.
     if (!stop || order.symbol !== symbol || order.type !== stop.type || order.side !== stop.side || (order.parentOrderId && order.parentOrderId !== stop.parentOrderId)
-      || order.qty !== stop.qty || order.stopPrice !== stop.stopPrice || order.timeInForce !== stop.timeInForce
+      || order.qty !== stop.qty || order.stopPrice !== stop.stopPrice || order.limitPrice !== stop.limitPrice || order.timeInForce !== stop.timeInForce
+      || order.type === 'stop_limit' && (order.limitPrice == null || !Number.isFinite(order.limitPrice) || order.limitPrice <= 0)
       || order.extendedHours || order.legs?.length || !states.includes(order.status) || !states.includes(stop.status)
       || order.filledQty == null || !Number.isFinite(order.filledQty) || order.filledQty < 0 || order.filledQty >= order.qty!
       || order.filledQty !== stop.filledQty || !closing && order.filledQty !== 0

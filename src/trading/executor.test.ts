@@ -407,7 +407,7 @@ describe('broker-held OTO stops',()=>{
   it('reports removed protection and retains uncertainty when the closing response is lost',async()=>{
     const h=await closingProtection();vi.mocked(h.writes.submitOrder).mockRejectedValueOnce(new BrokerWriteError('close response lost',true));
     const result=await h.trading.submitManual('close',h.close);
-    expect(result.status).toBe('uncertain');expect(result.error).toContain('Attached stops were canceled');
+    expect(result.status).toBe('uncertain');expect(result.error).toContain('Protective stops were canceled');
     await expect(h.trading.submitManual('retry',h.close)).rejects.toThrow('Reconcile uncertain');
     expect(h.writes.submitOrder).toHaveBeenCalledTimes(2);expect(h.writes.cancelOrder).toHaveBeenCalledOnce();
   });
@@ -548,5 +548,65 @@ describe('broker-held OTO stops',()=>{
     const h=await setup();vi.mocked(h.writes.submitOrder).mockImplementation(async request=>({...request,id:'missing-leg',qty:request.qty,filledQty:0,status:'new',submittedAt:new Date(NOW).toISOString(),orderClass:'oto'}));
     expect((await h.trading.submitManual('missing',{...h.draft,stopLossPrice:102})).status).toBe('uncertain');
     await expect(h.trading.submitManual('retry',h.draft)).rejects.toThrow('Reconcile uncertain');expect(h.writes.submitOrder).toHaveBeenCalledOnce();
+  });
+});
+
+
+describe('standalone position protection',()=>{
+  const holding=(short=false,qty=10):Position=>({symbol:'SPY',side:short?'short':'long',qty:short?-qty:qty,avgEntryPrice:100,currentPrice:100,marketValue:qty*100,unrealizedPl:0,unrealizedPlpc:0});
+  const stop=(short=false):ManualOrder=>({symbol:'SPY',intent:'close',type:'stop',side:short?'buy':'sell',quantity:10,stopPrice:short?105:95,timeInForce:'gtc',extendedHours:false});
+  it.each([false,true])('journals a stop, rejects duplicate protection and confirms cancellation before closing (short: %s)',async short=>{
+    const h=await setup();h.positions([holding(short)]);
+    expect(await h.trading.submitManual('protect',stop(short))).toMatchObject({status:'acknowledged',commitmentCents:0,order:{type:'stop',stopPrice:short?105:95}});
+    await expect(h.trading.submitManual('duplicate',stop(short))).rejects.toThrow('existing order');
+    const result=await h.trading.submitManual('close',{...stop(short),type:'market',stopPrice:undefined,closeAll:true});
+    expect(h.writes.cancelOrder).toHaveBeenCalledWith('order-0');
+    expect(result).toMatchObject({status:'acknowledged',order:{type:'market',qty:10}});
+    expect(h.saved.get('protect')).toMatchObject({status:'resolved',order:{status:'canceled'}});
+    expect(h.writes.submitOrder).toHaveBeenCalledTimes(2);
+  });
+  it('reconciles and cancels a broker-converted buy stop before covering',async()=>{
+    const h=await setup();h.positions([holding(true)]);const send=h.writes.submitOrder;
+    h.writes.submitOrder=vi.fn(async request=>{const order=await send(request);if(request.type==='stop'){order.type='stop_limit';order.limitPrice=107.63;}return order;});
+    expect(await h.trading.submitManual('protect',stop(true))).toMatchObject({status:'acknowledged',order:{type:'stop_limit'}});
+    await h.trading.reconcile();
+    expect(await h.trading.submitManual('close',{...stop(true),type:'market',closeAll:true})).toMatchObject({status:'acknowledged'});
+    expect(h.writes.cancelOrder).toHaveBeenCalledWith('order-0');
+  });
+  it('will not silently leave new shares unprotected when the holding grew after review',async()=>{
+    const h=await setup();h.positions([holding(false,20)]);
+    await expect(h.trading.submitManual('protect',{...stop(),closeAll:true})).rejects.toThrow('size increased');
+    expect(h.writes.submitOrder).not.toHaveBeenCalled();
+  });
+  it('does not oversell when a stop fills during cancellation',async()=>{
+    const h=await setup();h.positions([holding()]);await h.trading.submitManual('protect',stop());
+    h.writes.cancelOrder=vi.fn(async()=>{h.orders[0]={...h.orders[0],status:'canceled',filledQty:3};h.positions([holding(false,7)]);});
+    expect(await h.trading.submitManual('close',{...stop(),type:'market',closeAll:true})).toMatchObject({order:{qty:7}});
+  });
+  it('does not close when standalone stop cancellation is unconfirmed',async()=>{
+    const h=await setup();h.positions([holding()]);await h.trading.submitManual('protect',stop());
+    h.writes.cancelOrder=vi.fn(async()=>{h.orders[0]={...h.orders[0],status:'pending_cancel'};});
+    await expect(h.trading.submitManual('close',{...stop(),type:'market',closeAll:true})).rejects.toThrow('not confirmed');
+    expect(h.writes.submitOrder).toHaveBeenCalledOnce();
+  });
+  it.each([false,true])('revalidates the stop side immediately before writing (short: %s)',async short=>{
+    const h=await setup();h.positions([holding(short)]);const save=h.storage.saveManualIntent;
+    h.storage.saveManualIntent=async command=>{await save(command);if(command.status==='pending')h.price(short?106:94);};
+    expect(await h.trading.submitManual('protect',stop(short))).toMatchObject({status:'not_sent'});
+    expect(h.writes.submitOrder).not.toHaveBeenCalled();
+  });
+  it('rejects changed inventory, working exits, stale quotes, closed sessions and unarmed live accounts',async()=>{
+    for(const scenario of ['inventory','order','quote','session','live']){
+      const h=await setup(scenario==='live'?'live':'paper');h.positions([holding(false,scenario==='inventory'?5:10)]);
+      if(scenario==='order')h.orders.push({id:'other',symbol:'SPY',side:'sell',type:'limit',qty:10,filledQty:0,status:'new',submittedAt:new Date(NOW).toISOString()});
+      if(scenario==='quote'){const quote=h.market.quote('SPY')!;h.market.quote=()=>({...quote,tradeAt:NOW-90001});}
+      if(scenario==='session')h.time(Date.parse('2026-09-17T22:00:00Z'));
+      await expect(h.trading.submitManual('protect',stop())).rejects.toThrow();expect(h.writes.submitOrder).not.toHaveBeenCalled();
+    }
+  });
+  it('leaves a lost acknowledgement uncertain and never sends another stop',async()=>{
+    const h=await setup();h.positions([holding()]);h.writes.submitOrder=vi.fn(async()=>{throw new BrokerWriteError('Response lost',true);});
+    expect(await h.trading.submitManual('protect',stop())).toMatchObject({status:'uncertain'});
+    await expect(h.trading.submitManual('again',stop())).rejects.toThrow('uncertain');expect(h.writes.submitOrder).toHaveBeenCalledOnce();
   });
 });

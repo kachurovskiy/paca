@@ -15,6 +15,12 @@ export function stopPriceError(price: number | undefined): string | null {
   return limitPriceError(price)?.replaceAll('limit', 'stop').replaceAll('Limit', 'Stop') ?? null;
 }
 
+export function stopDirectionError(side: 'buy' | 'sell', stop: number, price: number | null | undefined): string | null {
+  if (price == null || !Number.isFinite(price) || price <= 0) return 'A current market price is required to validate the stop.';
+  return (side === 'sell' ? stop >= price : stop <= price)
+    ? `${side === 'sell' ? 'Sell' : 'Buy'} stop must be ${side === 'sell' ? 'below' : 'above'} the current market price.` : null;
+}
+
 /** Alpaca OTO stops must clear both the entry limit and current market price by a cent. */
 export function stopLossDistanceError(side: 'buy' | 'sell', stopPrice: number, basePrice: number | null | undefined,
   reference = 'current market price'): string | null {
@@ -29,7 +35,7 @@ export function executionRulesError(order: OrderRequest): string | null {
   if (order.timeInForce === 'gtc' && !Number.isInteger(order.qty)) return 'GTC orders require whole shares. Choose Day for a fractional close.';
   if (order.type === 'limit') { const error = limitPriceError(order.limitPrice); if (error) return error; }
   if (order.type === 'stop') {
-    const error = order.side !== 'sell' ? 'Stop orders are available for selling holdings.' : stopPriceError(order.stopPrice);
+    const error = stopPriceError(order.stopPrice);
     if (error) return error;
   }
   if (order.stopLoss) {

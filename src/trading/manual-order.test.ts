@@ -1,7 +1,7 @@
 import { describe, expect, it } from 'vitest';
 import type { Account, Position } from '../core/types';
 import type { ExecutionQuote } from '../core/quote';
-import { manualReviewKey, previewManual, suggestedManualLimit, type ManualOrder } from './manual-order';
+import { manualReviewKey, observeManualOrder, previewManual, suggestedManualLimit, type ManualOrder } from './manual-order';
 
 const account: Account = { id: 'test', equity: 10_000, buyingPower: 10_000, cash: 10_000, lastEquity: 10_000, portfolioValue: 10_000, daytradeCount: 0, tradingBlocked: false, createdAt: null };
 const quote: ExecutionQuote = { symbol: 'TEST', price: 100, bid: 99.99, ask: 100.01, tradeAt: 1, quoteAt: 1, receivedAt: 1, feed: 'sip' };
@@ -62,4 +62,22 @@ describe('limit defaults and manual stops', () => {
   it('does not permit an attached stop on a closing order',()=>{
     expect(preview({intent:'close',side:'sell',stopLossPrice:105}).error).toContain('opening order only');
   });
+  it('allows a buy stop only to cover confirmed short shares above market',()=>{
+    const short={...position,side:'short' as const,qty:-10};
+    const stop:ManualOrder={...draft,intent:'close',type:'stop',stopPrice:105,quantity:10,timeInForce:'gtc'};
+    expect(previewManual(stop,account,short,quote,0,'paper').error).toBeNull();
+    expect(previewManual({...stop,stopPrice:100},account,short,quote,0,'paper').error).toContain('above');
+    expect(previewManual({...stop,quantity:11},account,short,quote,0,'paper').error).toContain('inventory');
+    expect(previewManual({...stop,intent:'open_long'},account,undefined,quote,10000,'paper').error).toContain('existing position');
+  });
+});
+
+
+it('accepts only the documented broker conversion of a buy stop and retains its exact limit',()=>{
+  const request={symbol:'TEST',side:'buy' as const,type:'stop' as const,qty:10,stopPrice:105,timeInForce:'gtc' as const};
+  const order={...request,id:'stop',type:'stop_limit',filledQty:0,status:'new',submittedAt:'2026-09-17T15:00:00Z',limitPrice:107.63};
+  expect(observeManualOrder(request,null,order)).toEqual(order);
+  for(const patch of [{limitPrice:110},{limitPrice:106},{stopPrice:104},{timeInForce:'day'},{type:'market'}])expect(()=>observeManualOrder(request,null,{...order,...patch})).toThrow();
+  expect(()=>observeManualOrder(request,order,{...order,limitPrice:107.62})).toThrow();
+  expect(()=>observeManualOrder({...request,side:'sell'},null,{...order,side:'sell'})).toThrow();
 });

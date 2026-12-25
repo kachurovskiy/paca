@@ -1,6 +1,6 @@
 import { stockPosition } from '../core/stock';
 import { automaticLimitPrice } from '../core/auto-order';
-import { executionRulesError, stopLossDistanceError } from '../core/orders';
+import { executionRulesError, limitPriceError, stopDirectionError, stopLossDistanceError } from '../core/orders';
 import type { ExecutionQuote } from '../core/quote';
 import type { Account, Environment, Order, OrderRequest, Position } from '../core/types';
 import { observeOrder } from './facts';
@@ -62,13 +62,14 @@ export function previewManual(draft: ManualOrder, account: Account | null, posit
   const currentPrice = quote?.price;
   const stopError = draft.type === 'stop' || draft.stopLossPrice !== undefined
     ? currentPrice == null || !Number.isFinite(currentPrice) || currentPrice <= 0 ? 'A current market price is required to validate the stop.'
-      : draft.type === 'stop' ? draft.stopPrice! >= currentPrice ? 'Sell stop must be below the current market price.' : null
+      : draft.type === 'stop' ? stopDirectionError(draft.side, draft.stopPrice!, currentPrice)
         : stopLossDistanceError(draft.side, draft.stopLossPrice!, currentPrice)
     : null;
   const error = !account || availableCapital === null ? 'Account balances are unavailable.'
     : position && !stockPosition(position) ? 'Only US stock and ETF positions can be traded here.'
     : !['open_long', 'open_short', 'close'].includes(intent) ? 'Choose an opening or closing action.'
     : closing && draft.stopLossPrice !== undefined ? 'Attach a stop loss to an opening order only.'
+    : draft.type === 'stop' && !closing ? 'Standalone stops can only protect an existing position.'
     : closing && (!positionQty || draft.side !== (positionQty > 0 ? 'sell' : 'buy') || quantity > Math.abs(positionQty)) ? 'Insufficient confirmed inventory to close; refresh the position.'
     : !closing && (intent === 'open_long' ? draft.side !== 'buy' || positionQty < 0 : draft.side !== 'sell' || positionQty > 0) ? 'Close the opposite position before opening a new direction.'
     : intent === 'open_short' && account.shortingEnabled !== true ? 'Short selling is not enabled for this account.'
@@ -85,7 +86,14 @@ export function previewManual(draft: ManualOrder, account: Account | null, posit
 
 /** Reconcile the manual entry and its broker-held stop. */
 export function observeManualOrder(request: OrderRequest, previous: Order | null, next: Order): Order {
-  if (next.type !== request.type || request.type === 'limit' && next.limitPrice !== request.limitPrice
+  // Some Alpaca routes convert buy stops to a capped stop-limit (4% below $50, 2.5% otherwise).
+  // Accept only that documented conversion, with rounding to an adjacent permitted tick.
+  const cap=request.stopPrice!*(request.stopPrice!<50?1.04:1.025),tick=cap>=1?.01:.0001;
+  const converted=request.type==='stop'&&request.side==='buy'&&next.type==='stop_limit'&&next.limitPrice!==undefined
+    &&!limitPriceError(next.limitPrice)&&next.limitPrice>=Math.floor(cap/tick+1e-8)*tick-1e-8
+    &&next.limitPrice<=Math.ceil(cap/tick-1e-8)*tick+1e-8
+    &&(previous?.type!=='stop_limit'||previous.limitPrice===next.limitPrice);
+  if (next.type !== request.type && !converted || request.type === 'limit' && next.limitPrice !== request.limitPrice
     || (request.type === 'stop' || request.stopLoss) && next.timeInForce !== request.timeInForce
     || request.type === 'stop' && next.stopPrice !== request.stopPrice) throw new Error('Broker order does not match its recorded execution rules.');
   let observed = observeOrder(previous ? [previous] : [], next)[0];

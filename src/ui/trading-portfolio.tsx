@@ -5,9 +5,11 @@ import { chartSymbol, validChartSymbol } from '../core/chart-symbol';
 import { stockPosition } from '../core/stock';
 import { isWorkingOrder } from '../core/orders';
 import { suggestedManualLimit } from '../trading/manual-order';
+import { positionStops } from '../trading/position-stop';
 import { INTERVALS } from '../charting/workspace';
 import { OrdersPanel } from './orders';
 import { UncertainOrders } from './uncertain-orders';
+import { PositionStop } from './position-stop';
 import { EmptyRow, Pnl } from './controls';
 import { chartPrice, money, number, useFeature } from './hooks';
 import { useTradingWorkspace } from './trading-workspace';
@@ -16,8 +18,9 @@ import './trading-portfolio.css';
 export function TradingPortfolio({session}:{session:Session}) {
   const portfolio=useFeature(session.portfolio),trading=useFeature(session.trading),market=useFeature(session.market);
   const {workspace,setWorkspace,alertStatuses,rearmAlert,setNotice,portfolioSection,setPortfolioSection,
-    portfolioSymbol:symbol,setPortfolioSymbol,orderFilter,setOrderFilter,openStockChart}=useTradingWorkspace();
-  const [ticker,setTicker]=useState(symbol),[closing,setClosing]=useState<Position>();
+    portfolioSymbol:symbol,setPortfolioSymbol,orderFilter,setOrderFilter,openStockChart,openPortfolio}=useTradingWorkspace();
+  const [ticker,setTicker]=useState(symbol),[closing,setClosing]=useState<Position>(),[protecting,setProtecting]=useState<Position>();
+  useLayoutEffect(()=>setTicker(symbol),[symbol]);
   const [busy,setBusy]=useState(false),sending=useRef(false);
   useLayoutEffect(()=>{
     if(!portfolioSection)return;
@@ -48,11 +51,14 @@ export function TradingPortfolio({session}:{session:Session}) {
     <div class="portfolio-overview"><div class="portfolio-holdings">
     <section class="portfolio-panel" id="portfolio-positions" aria-label="Positions">
       <h2 id="portfolio-positions-heading" tabIndex={-1}>Positions <span>{counts.positions}</span></h2>
-      <div class="portfolio-table"><table><thead><tr><th>Symbol</th><th>Side</th><th class="numeric">Shares</th><th class="numeric">Avg. entry</th><th class="numeric">Last</th><th class="numeric">Position value</th><th class="numeric">Unrealized P/L</th><th/></tr></thead>
+      <div class="portfolio-table"><table><thead><tr><th>Symbol</th><th>Side</th><th class="numeric">Shares</th><th class="numeric">Avg. entry</th><th class="numeric">Last</th><th class="numeric">Position value</th><th class="numeric">Unrealized P/L</th><th>Stop</th><th/></tr></thead>
         <tbody>{positions.map(p=><tr key={p.symbol}><td>{stockPosition(p)?<button class="text-button" onClick={()=>openStockChart(p.symbol)}>{p.symbol}</button>:p.symbol}</td>
           <td class={p.side==='long'?'positive':'negative'}>{p.side.toUpperCase()}</td><td class="numeric">{number(Math.abs(p.qty))}</td><td class="numeric">{money(p.avgEntryPrice)}</td><td class="numeric">{money(p.currentPrice)}</td><td class="numeric">{money(p.marketValue)}</td><td class="numeric"><Pnl value={p.unrealizedPl}/></td>
+          <td>{!stockPosition(p)?'—':positionStops(p,portfolio.orders).length
+            ?<button class="text-button" onClick={()=>openPortfolio('orders',p.symbol)}>View stop</button>
+            :<button disabled={busy} onClick={()=>setProtecting(p)}>Add stop</button>}</td>
           <td><button disabled={!stockPosition(p)||locked||busy} title={!stockPosition(p)?'Only US stock and ETF positions can be traded here':undefined} onClick={()=>setClosing(p)}>{p.side==='short'?'Cover':'Close'}</button></td></tr>)}
-          {!positions.length&&<EmptyRow columns={8}>{symbol?`No open positions in ${symbol}`:'No open positions'}</EmptyRow>}</tbody></table></div>
+          {!positions.length&&<EmptyRow columns={9}>{symbol?`No open positions in ${symbol}`:'No open positions'}</EmptyRow>}</tbody></table></div>
     </section>
     <section class="portfolio-panel" id="portfolio-orders" aria-label="Orders">
       <h2 id="portfolio-orders-heading" tabIndex={-1}>Orders <span>{counts.orders} working</span></h2>
@@ -74,6 +80,7 @@ export function TradingPortfolio({session}:{session:Session}) {
     </section>
     </div>
     {closing&&<ClosePosition key={closing.symbol} session={session} position={closing} close={()=>setClosing(undefined)} notice={setNotice}/>}
+    {protecting&&<PositionStop key={protecting.symbol} session={session} position={protecting} close={()=>setProtecting(undefined)} notice={setNotice}/>}
   </section>;
 }
 

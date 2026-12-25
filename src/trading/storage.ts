@@ -45,7 +45,7 @@ function validateCommand(value: unknown): asserts value is CommandEvidence {
     check(request.extendedHours === undefined || typeof request.extendedHours === 'boolean');
     check(request.timeInForce === undefined || ['day', 'gtc'].includes(String(request.timeInForce)));
     if (request.timeInForce === 'gtc') check(Number.isInteger(request.qty));
-    if (request.type === 'stop') check(request.side === 'sell' && ['day', 'gtc'].includes(String(request.timeInForce)) && !request.extendedHours && positive(request.stopPrice));
+    if (request.type === 'stop') check(['day', 'gtc'].includes(String(request.timeInForce)) && !request.extendedHours && positive(request.stopPrice));
     if (request.stopLoss !== undefined) check(['market', 'limit'].includes(String(request.type))
       && ['day', 'gtc'].includes(String(request.timeInForce)) && Number.isInteger(request.qty) && !request.extendedHours && positive(row(request.stopLoss).stopPrice));
   }

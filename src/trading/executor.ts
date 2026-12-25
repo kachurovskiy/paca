@@ -1,6 +1,6 @@
 import type { AccountReads, BrokerMutations } from '../broker/capabilities';
 import { BrokerWriteError } from '../broker/capabilities';
-import { isWorkingOrder, stopLossDistanceError } from '../core/orders';
+import { isWorkingOrder, stopDirectionError, stopLossDistanceError } from '../core/orders';
 import { tradingSession } from '../core/trading-session';
 import type { AccountObservation, Order, OrderRequest, Position } from '../core/types';
 import { quantityUnits } from '../core/precision';
@@ -77,6 +77,10 @@ export class Trading {
     // Market orders and stop validation still depend on a fresh trade.
     if (request.type !== 'limit' || request.stopLoss) {
       requireFact(freshQuote(this.market.quote(request.symbol), this.now(), 'market'), 'A fresh market price is required.');
+    }
+    if (request.type === 'stop') {
+      const error = stopDirectionError(request.side, request.stopPrice!, this.market.quote(request.symbol)?.price);
+      requireFact(!error, error ?? 'Invalid stop price.');
     }
   }
   tick(): Promise<void> {
@@ -176,12 +180,12 @@ export class Trading {
         await this.saveManual(command);
         const result = await this.sendManual(command, () => { this.sessionGate(facts, request); checkOrders(); });
         if (canceledProtection && ['not_sent', 'rejected', 'uncertain'].includes(result.status)) {
-          const failed = { ...result, error: `Attached stops were canceled. ${result.error ?? 'Check the closing order and remaining position.'}` };
+          const failed = { ...result, error: `Protective stops were canceled. ${result.error ?? 'Check the closing order and remaining position.'}` };
           await this.saveManual(failed); return failed;
         }
         return result;
       } catch (error) {
-        if (canceledProtection) throw new Error(`Closing interrupted after canceling attached stops. Check Orders and the remaining position. ${message(error)}`);
+        if (canceledProtection) throw new Error(`Closing interrupted after canceling protective stops. Check Orders and the remaining position. ${message(error)}`);
         throw error;
       }
     });
@@ -204,12 +208,12 @@ export class Trading {
       for (const stop of stops) {
         this.sessionGate(facts, request);
         const latest = await this.reads.getOrder(stop.id); this.ready();
-        requireFact(latest.id === stop.id, 'Attached stop identity changed. Reconcile before closing.');
+        requireFact(latest.id === stop.id, 'Protective stop identity changed. Reconcile before closing.');
         let observed = observeOrder([stop], latest)[0];
-        requireFact(observed.id === stop.id && observed.type === stop.type && observed.stopPrice === stop.stopPrice, 'Attached stop changed. Reconcile before closing.');
+        requireFact(observed.id === stop.id && observed.type === stop.type && observed.stopPrice === stop.stopPrice && observed.limitPrice === stop.limitPrice, 'Protective stop changed. Reconcile before closing.');
         let cancellation: ManualCommand | undefined;
         if (isWorkingOrder(observed.status)) {
-          requireFact(['new', 'accepted', 'held', 'partially_filled'].includes(observed.status), 'Attached stop is not ready to cancel. Reconcile before closing.');
+          requireFact(['new', 'accepted', 'held', 'partially_filled'].includes(observed.status), 'Protective stop is not ready to cancel. Reconcile before closing.');
           const cancelId = crypto.randomUUID();
           cancellation = { ...this.command(cancelId, { kind: 'cancel', orderId: stop.id, symbol: stop.symbol }),
             key: recordKey(this.scope, cancelId), scope: this.scope, contract: EXECUTION_CONTRACT, commitmentCents: 0, order: observed };
@@ -233,8 +237,10 @@ export class Trading {
         confirmed.set(stop.id, observed);
       }
       // Carry terminal exact-ID evidence into parent journals, even if a list briefly lags.
-      for (const command of this.manual.values()) if (command.status === 'acknowledged' && command.action.kind === 'submit' && command.order?.legs?.some(leg => confirmed.has(leg.id))) {
-        const order = { ...command.order, legs: command.order.legs.map(leg => confirmed.has(leg.id) ? observeOrder([leg], confirmed.get(leg.id)!)[0] : leg) };
+      for (const command of this.manual.values()) if (command.status === 'acknowledged' && command.action.kind === 'submit' && command.order
+        && (confirmed.has(command.order.id) || command.order.legs?.some(leg => confirmed.has(leg.id)))) {
+        const order = confirmed.has(command.order.id) ? observeOrder([command.order], confirmed.get(command.order.id)!)[0]
+          : { ...command.order, legs: command.order.legs!.map(leg => confirmed.has(leg.id) ? observeOrder([leg], confirmed.get(leg.id)!)[0] : leg) };
         await this.saveManual(this.observeManual(command, order));
       }
       const refreshed = await this.facts();
@@ -285,8 +291,6 @@ export class Trading {
           && order.clientOrderId === action.request.clientOrderId && order.qty === action.request.qty, 'The broker acknowledgement does not match the persisted request.');
         observeOrder([], order!);
         observeManualOrder(action.request, null, order!);
-        if (action.request.type === 'stop') requireFact(order!.type === 'stop' && order!.stopPrice === action.request.stopPrice
-          && order!.timeInForce === action.request.timeInForce, 'Broker protection acknowledgement does not match the persisted stop.');
       }
       return { command: { ...command, status: 'acknowledged', brokerOrderId: order?.id ?? (action.kind === 'cancel' ? action.orderId : null) }, order };
     } catch (error) {
