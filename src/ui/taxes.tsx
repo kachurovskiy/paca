@@ -47,6 +47,9 @@ export function TaxesView({ controller, vault }: { controller: TaxReportControll
       onInput={event => changeInput(name, event.currentTarget.value)} />{help && <small id={`tax-${name}-help`}>{help}</small>}</label>;
   };
   const supportMessage = taxSupportMessage(report);
+  const nameChangesNeedReview = !!nameChanges.error || unresolvedChanges.length > 0;
+  const nameChangeStatus = nameChanges.error ? 'Import needs attention' : nameChanges.loading ? 'Importing' : !nameChanges.complete ? 'Import incomplete'
+    : `${nameChangeRows.filter(row => row.status === 'Applied').length} applied${unresolvedChanges.length ? ` · ${unresolvedChanges.length} need review` : ''}`;
   return <div class="feature-page taxes-page">
     <div class="page-heading"><div><span class="eyebrow">YOUR PORTFOLIO</span><h1>Taxes</h1><p>Best-effort estimates for trading gains, dividends and cash interest, with fees and withholding.</p></div>
       <div class="toolbar"><button disabled={!model.historyProgress} onClick={controller.toggleImport}>
@@ -69,7 +72,7 @@ export function TaxesView({ controller, vault }: { controller: TaxReportControll
       <span class="tax-saved" role="status">{saving ? 'Saving settings…' : saveError ? 'Settings not saved' : 'Settings encrypted on this device'}</span></div>
     {saveError && <p class="notice" role="alert">{saveError} <button onClick={() => update(previous => previous)}>Retry save</button></p>}
     <HistoryStatus model={model} />
-    <details class="tax-review tax-name-changes"><summary>Name changes · {nameChanges.loading ? 'Importing' : nameChanges.complete ? `${nameChangeRows.filter(row => row.status === 'Applied').length} applied · ${unresolvedChanges.length} need review` : 'Import incomplete'}</summary>
+    <details class={`tax-name-changes${nameChangesNeedReview ? ' tax-review' : ''}`} open={nameChangesNeedReview}><summary>Name changes · {nameChangeStatus}</summary>
       <p>Matched name changes preserve the original purchase dates, costs and trading fees. Records through {year} are shown because earlier changes can affect this year's sales.</p>
       {nameChanges.error && <p class="notice" role="alert">{nameChanges.error}</p>}
       <button disabled={nameChanges.loading} onClick={controller.refreshNameChanges}>Refresh name changes</button>

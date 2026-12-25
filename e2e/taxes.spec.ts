@@ -88,7 +88,7 @@ const nameChange = () => [
   { id: 'rename-in', activity_type: 'NC', date: '2026-02-03', symbol: 'NINEQ', qty: '903', net_amount: '0', description: 'Name Change from NINE to NINEQ' },
   { id: 'rename-out', activity_type: 'NC', date: '2026-02-03', symbol: 'NINE', qty: '-903', net_amount: '0', description: 'Name Change from NINE to NINEQ' },
 ];
-for (const standalone of [false, true]) test(`${standalone ? 'standalone' : 'development'} taxes carry NINE purchases through the NINEQ name change`, async ({ page }) => {
+for (const standalone of [false, true]) test(`${standalone ? 'standalone' : 'development'} taxes carry NINE purchases through the NINEQ name change`, async ({ page }, info) => {
   const broker = new BrokerFixture();
   broker.activities = [fill('buy-803', 'buy', 803, .62, '2026-01-30', 'NINE'), fill('buy-100', 'buy', 100, .6194, '2026-01-30', 'NINE'),
     fill('sale', 'sell', 903, .5, '2026-02-03', 'NINEQ')];
@@ -101,7 +101,14 @@ for (const standalone of [false, true]) test(`${standalone ? 'standalone' : 'dev
     { date: '2026-01-30', rate: .9, base: 'USD', quote: 'EUR' }, { date: '2026-02-03', rate: .8, base: 'USD', quote: 'EUR' },
   ] }));
   await broker.connected(page); await page.getByRole('link', { name: 'taxes', exact: true }).click();
-  await expect(page.locator('.tax-name-changes summary')).toContainText('1 applied · 0 need review');
+  const changes = page.locator('.tax-name-changes');
+  await expect(changes.locator('summary')).toHaveText('Name changes · 1 applied');
+  await expect(changes).not.toHaveAttribute('open');
+  await expect(changes).not.toHaveClass(/tax-review/);
+  await page.screenshot({path: info.outputPath('resolved-name-change.png')});
+  await changes.locator('summary').click();
+  await expect(changes.getByRole('region', {name: 'Name changes', exact: true})).toBeVisible();
+  await changes.locator('summary').click();
   await expect(page.locator('.tax-summary h2')).toHaveText('$0.00');
   const us = await report(page);
   expect(us.salesWithoutPriorBuy).toEqual([]); expect(us.lots).toHaveLength(2);
@@ -119,7 +126,8 @@ for (const standalone of [false, true]) test(`${standalone ? 'standalone' : 'dev
   expect(pdf).toContain('Name-change import: complete'); expect(pdf).toContain('NINEQ'); expect(pdf).toContain('Applied');
   expect(pdf).not.toContain('Unmatched sales / open shorts');
   await page.reload(); await unlock(page); await broker.ready(page);
-  await expect(page.locator('.tax-name-changes summary')).toContainText('1 applied · 0 need review');
+  await expect(changes.locator('summary')).toHaveText('Name changes · 1 applied');
+  await expect(changes).not.toHaveAttribute('open');
   expect((await report(page)).salesWithoutPriorBuy).toEqual([]);
   expect(broker.requests.filter(url => url.searchParams.get('activity_types') === 'NC,SC')).toHaveLength(1);
   expect(broker.errors).toEqual([]); expect(broker.writes).toEqual([]);
@@ -132,18 +140,25 @@ test('name-change failures and incomplete pairs block estimates until a successf
   await page.route('**/v2/account/activities?*', route => new URL(route.request().url()).searchParams.get('activity_types') === 'NC,SC' && fail
     ? route.fulfill({ status: 403, json: { message: 'Name changes unavailable' } }) : route.fallback());
   await broker.connected(page); await page.getByRole('link', { name: 'taxes', exact: true }).click();
-  await expect(page.locator('.tax-name-changes summary')).toContainText('Import incomplete');
+  const changes = page.locator('.tax-name-changes');
+  await expect(changes.locator('summary')).toContainText('Import needs attention');
+  await expect(changes).toHaveAttribute('open');
+  await expect(changes).toHaveClass(/tax-review/);
   expect((await report(page)).estimate).toBeNull();
-  await page.locator('.tax-name-changes summary').click();
-  await expect(page.locator('.tax-name-changes')).toContainText('coverage is unknown');
+  await expect(changes.getByRole('alert')).toContainText('coverage is unknown');
+  await expect(changes.getByRole('alert')).toBeVisible();
   fail = false; await page.getByRole('button', { name: 'Refresh name changes', exact: true }).click();
   await expect(page.locator('.tax-name-changes summary')).toContainText('0 applied · 1 need review');
+  await expect(changes).toHaveAttribute('open');
+  await expect(changes).toHaveClass(/tax-review/);
   const incomplete = await report(page);
   expect(incomplete.estimate).toBeNull(); expect(incomplete.nameChanges.rows[0].status).toBe('Needs review');
   expect(incomplete.salesWithoutPriorBuy[0].qty).toBe(903);
   broker.nameChangeActivities = nameChange();
   await page.getByRole('button', { name: 'Refresh name changes', exact: true }).click();
-  await expect(page.locator('.tax-name-changes summary')).toContainText('1 applied · 0 need review');
+  await expect(changes.locator('summary')).toHaveText('Name changes · 1 applied');
+  await expect(changes).not.toHaveAttribute('open');
+  await expect(changes).not.toHaveClass(/tax-review/);
   await expect(page.locator('.tax-summary h2')).toHaveText('$0.00');
   expect((await report(page)).salesWithoutPriorBuy).toEqual([]);
 });
