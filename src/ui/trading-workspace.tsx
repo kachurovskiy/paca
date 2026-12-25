@@ -14,15 +14,18 @@ function useWorkspaceState(session: Session, symbols: string[]) {
   useEffect(()=>{session.watch(symbols);},[session,symbols]);
   useEffect(()=>{if(error)setNotice(error);},[error]);
   useEffect(()=>{
-    const event=alerts.notification;
-    if(!event)return;
-    const {alert,price}=event,trendline=alert.kind==='trendline';
-    const body=trendline?`${alert.symbol} crossed its ${alert.line.scale==='log'?'log':'linear'} trend line at ${chartPrice(alert.symbol,price)}.`
-      :`${alert.symbol} crossed ${chartPrice(alert.symbol,price)}.`;
-    setNotice(`${trendline?'Trendline':'Price'} alert: ${body}`);
-    session.alerts.acknowledge(event.id);
-    if(typeof Notification!=='undefined'&&Notification.permission==='granted')try{new Notification(`Paca ${trendline?'trendline':'price'} alert`,{body});}catch{/* In-app alert remains available. */}
-  },[session,alerts.notification]);
+    const events=session.alerts.model.notifications;
+    if(!events.length)return;
+    const messages=events.map(({alert,price})=>{
+      const trendline=alert.kind==='trendline';
+      const body=trendline?`${alert.symbol} crossed its ${alert.line.scale==='log'?'log':'linear'} trend line at ${chartPrice(alert.symbol,price)}.`
+        :`${alert.symbol} crossed ${chartPrice(alert.symbol,price)}.`;
+      if(typeof Notification!=='undefined'&&Notification.permission==='granted')try{new Notification(`Paca ${trendline?'trendline':'price'} alert`,{body});}catch{/* In-app alert remains available. */}
+      return `${trendline?'Trendline':'Price'} alert: ${body}`;
+    });
+    setNotice(messages.join(' · '));
+    events.forEach(event=>session.alerts.acknowledge(event.id));
+  },[session,alerts.notifications]);
   const openPortfolio=(section:PortfolioSection,symbol='')=>{
     setPortfolioSection(section);setPortfolioSymbol(symbol);
     if(section==='orders')setOrderFilter(symbol?'all':'working');

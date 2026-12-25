@@ -8,6 +8,29 @@ const holdings=[
   {symbol:'QQQ',qty:'-3',side:'short',avg_entry_price:'110',current_price:'101.2',market_value:'-303.6',unrealized_pl:'26.4',unrealized_plpc:'.08'},
 ];
 
+test('simultaneous alerts display every crossing and notify once per event',async({page})=>{
+  await page.addInitScript(()=>{
+    const messages:string[]=[];
+    Object.assign(window,{alertMessages:messages,Notification:class {
+      static permission='granted';
+      constructor(_title:string,options:NotificationOptions){messages.push(options.body??'');}
+    }});
+  });
+  const broker=new BrokerFixture();await broker.install(page);await broker.connected(page);
+  for(const price of ['103','104']){
+    await page.getByRole('button',{name:'Alert',exact:true}).click();
+    await page.getByLabel('Alert price').fill(price);await page.getByLabel('Alert condition').selectOption('up');
+    await page.getByRole('button',{name:'Create alert',exact:true}).click();
+  }
+  broker.tradePrice=105;await broker.advance(page,1000);
+  await expect(page.locator('.workspace-notice')).toContainText('SPY crossed $103.00');
+  await expect(page.locator('.workspace-notice')).toContainText('SPY crossed $104.00');
+  const messages=()=>page.evaluate(()=>(window as unknown as {alertMessages:string[]}).alertMessages);
+  await expect.poll(messages).toEqual(['SPY crossed $103.00.','SPY crossed $104.00.']);
+  await broker.advance(page,1000);expect(await messages()).toHaveLength(2);
+  expect(broker.writes).toEqual([]);expect(broker.errors).toEqual([]);
+});
+
 for(const standalone of [false,true])test(`${standalone?'standalone':'development'} Portfolio shows all panels, filters them together and chart shortcuts focus the requested section`,async({page},info)=>{
   const broker=new BrokerFixture();broker.positions=holdings;
   broker.orders=['SPY','QQQ'].map(symbol=>({id:symbol,symbol,status:'new',side:'buy',type:'limit',qty:'1',filled_qty:'0',

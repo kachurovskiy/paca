@@ -40,7 +40,7 @@ it('monitors, persists, rearms and removes a saved line with no UI subscribers',
   const {service, workspace, vault, send, market} = setup([line()]);
   await settle(); expect(service.model.statuses.line).toBe('Watching'); expect(service.model.timelines.line).toBeDefined();
   await send(103);
-  expect(workspace.model.workspace.alerts[0].triggeredAt).toBeTruthy(); expect(service.model.notification?.price).toBe(102);
+  expect(workspace.model.workspace.alerts[0].triggeredAt).toBeTruthy(); expect(service.model.notifications[0]?.price).toBe(102);
   expect(service.model.timelines.line).toBeUndefined(); expect(market.candles.diagnostics().series).toBe(0);
   await vi.advanceTimersByTimeAsync(250); expect(vault.set.mock.calls.at(-1)?.[1]).toMatchObject({alerts: [{triggeredAt: expect.any(String)}]});
   service.rearm('line'); await settle(); await send(104);
@@ -106,4 +106,20 @@ it('stops regular-session trendline monitoring at the exchange early close',asyn
   vi.setSystemTime(Date.parse('2026-09-17T17:00Z')); await send(110);
   expect(service.model.statuses.line).toBe('Outside regular session');
   expect(workspace.model.workspace.alerts[0].triggeredAt).toBeUndefined();
+});
+
+it('queues every simultaneous crossing and preserves later events until individually acknowledged',async()=>{
+  const {service,workspace,send}=setup([price(),{...price(),id:'second',price:103},{...price(),id:'later',price:105}]);
+  await settle();await send(104);
+  expect(workspace.model.workspace.alerts.filter(alert=>alert.triggeredAt)).toHaveLength(2);
+  expect(service.model.notifications.map(event=>event.alert.id)).toEqual(['price','second']);
+  const [first,second]=service.model.notifications;
+  await send(106);
+  expect(service.model.notifications.map(event=>event.alert.id)).toEqual(['price','second','later']);
+  service.acknowledge(second.id);
+  expect(service.model.notifications.map(event=>event.alert.id)).toEqual(['price','later']);
+  service.acknowledge(first.id);service.acknowledge(first.id);
+  expect(service.model.notifications.map(event=>event.alert.id)).toEqual(['later']);
+  service.acknowledge(service.model.notifications[0].id);expect(service.model.notifications).toEqual([]);
+  await send(107);expect(service.model.notifications).toEqual([]);
 });

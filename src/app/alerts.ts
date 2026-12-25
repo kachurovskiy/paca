@@ -7,7 +7,7 @@ import type { WorkspaceStore } from './workspace-store';
 
 export interface AlertModel {
   statuses: Record<string, string>; timelines: AlertTimelines;
-  notification?: {id: number; alert: ChartAlert; price: number};
+  notifications: readonly {id: number; alert: ChartAlert; price: number}[];
 }
 const samePaths = (a: AlertTimelines, b: AlertTimelines) => Object.keys(a).length === Object.keys(b).length &&
   Object.entries(b).every(([id, path]) => a[id] === path || !!path && a[id]?.latest === path.latest &&
@@ -15,7 +15,7 @@ const samePaths = (a: AlertTimelines, b: AlertTimelines) => Object.keys(a).lengt
 
 /** Monitors saved alerts for the entire session, independently of chart or route mounting. */
 export class AlertService {
-  model: AlertModel = {statuses: {}, timelines: {}};
+  model: AlertModel = {statuses: {}, timelines: {}, notifications: []};
   private listeners = new Set<() => void>();
   private histories = new Map<string, CandleSubscription>();
   private prices = new Map<string, {alert: PriceAlert; quote: Quote}>();
@@ -34,7 +34,10 @@ export class AlertService {
   }
   subscribe(listener: () => void) { this.listeners.add(listener); return () => this.listeners.delete(listener); }
   private publish(patch: Partial<AlertModel>) { this.model = {...this.model, ...patch}; for (const listener of this.listeners) listener(); }
-  acknowledge(id: number) { if (this.model.notification?.id === id) this.publish({notification: undefined}); }
+  acknowledge(id: number) {
+    const notifications=this.model.notifications.filter(event=>event.id!==id);
+    if(notifications.length!==this.model.notifications.length)this.publish({notifications});
+  }
   rearm = (id: string) => {
     this.prices.delete(id); this.crossings.reset(id);
     this.workspace.update(w => ({...w, alerts: w.alerts.map(a => a.id === id ? {...a, triggeredAt: undefined} : a)}));
@@ -108,7 +111,7 @@ export class AlertService {
     if (fired.length) {
       const triggered = new Set(fired.map(item => item.alert.id));
       this.workspace.update(w => ({...w, alerts: w.alerts.map(a => triggered.has(a.id) ? {...a, triggeredAt: new Date(now).toISOString()} : a)}));
-      patch.notification = {id: ++this.sequence, ...fired.at(-1)!};
+      patch.notifications = [...this.model.notifications,...fired.map(event=>({id:++this.sequence,...event}))];
     }
     if (Object.keys(patch).length) this.publish(patch);
   }
