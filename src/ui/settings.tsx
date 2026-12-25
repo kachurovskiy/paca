@@ -13,7 +13,7 @@ export function SettingsView({ai}: {ai: AiIntegration}) {
     setError(''); setNotice('');
     try {
       await ai.configure({apiKey, model, count, scanEnabled, opinionsEnabled}, forget); setKey('');
-      if (forget) {setModel(''); setCount(10); setScan(true); setOpinions(true);}
+      if (forget) {setModel(ai.model.model); setCount(ai.model.count); setScan(ai.model.scanEnabled); setOpinions(ai.model.opinionsEnabled);}
       setNotice(forget ? 'OpenRouter key removed. AI features are inactive.' : 'AI settings saved.');
     } catch (e) {setError(e instanceof Error ? e.message : 'Settings could not be saved.');}
   };

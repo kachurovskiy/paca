@@ -77,6 +77,7 @@ for(const standalone of [false,true])test(`${standalone?'standalone':'developmen
   await page.getByRole('link',{name:'settings',exact:true}).click();
   await settings.getByRole('button',{name:'Remove API key'}).click();
   await expect(settings.getByRole('status')).toContainText('removed');
+  await expect(settings.getByLabel('OpenRouter model',{exact:true})).toHaveValue('anthropic/claude-opus-5.5');
   await page.getByRole('link',{name:'explore',exact:true}).click();
   await panel.locator(':scope > summary').click();
   await expect(panel.getByRole('button',{name:'Scan daily charts',exact:true})).toBeDisabled();

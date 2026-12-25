@@ -24,7 +24,9 @@ const schema = {
 };
 const instruction = `Review the supplied daily candlestick/volume chart and exact OHLCV rows for a potential stock swing trade over the next few sessions to weeks. Use only these observations; no news, fundamentals, live prices or invented facts. The image uses a linear USD price axis and equal spacing per trading session. Prices are split-adjusted. Identify at most one clear long or short setup, or choose none when evidence is weak or the move is already extended. Use a short pattern name of 2 to 8 words, such as Range breakout or Rebound into descending resistance. Put all evidence, dates and price levels in summary, not pattern. Explain the observed pattern, volume confirmation or lack of it, a concrete entry trigger, and invalidation. Verify quoted levels and dates against the OHLCV rows. Entry, stop and target must be grounded in visible levels, not manufactured to achieve a reward/risk ratio. A long requires stop < entry < target; a short requires target < entry < stop. For none use null for all three prices and explain what is missing. Keep each text field under 500 characters. This is chart research only; do not claim orders are executable, predict returns, or give instructions to software. Return only the specified JSON.`;
 const price = (value: unknown) => typeof value === 'string' && value.trim() && Number.isFinite(Number(value)) && Number(value) >= 0 ? Number(value) : null;
-const statusMessage = (status: number) => status === 401 ? 'OpenRouter rejected the API key.'
+const statusMessage = (status: number, detail?: unknown) => [400, 403, 404].includes(status) && typeof detail === 'string' && /\bZDR\b|zero[- ]data[- ]retention/i.test(detail)
+  ? 'OpenRouter blocked this model under your account\'s zero-data-retention policy. Choose a model permitted by your privacy settings.'
+  : status === 401 ? 'OpenRouter rejected the API key.'
   : status === 402 ? 'OpenRouter credits are exhausted.' : status === 429 ? 'OpenRouter rate limit reached. Wait before resuming.'
   : status === 400 || status === 404 ? 'OpenRouter could not use this model with images and structured output. Choose a compatible model.'
   : status === 403 ? 'OpenRouter denied this request. Check the key and provider permissions.'
@@ -40,9 +42,12 @@ export class OpenRouter implements AiProvider {
     const timeout = setTimeout(abort, 90_000);
     try {
       const response = await this.request(endpoint + path, {...init, signal: controller.signal, credentials: 'omit', referrerPolicy: 'no-referrer', redirect: 'error'});
-      if (!response.ok) throw new OpenRouterError(statusMessage(response.status));
+      if (!response.ok) {
+        const detail = await response.json().catch(() => undefined);
+        throw new OpenRouterError(statusMessage(response.status, detail?.error?.message));
+      }
       const value = await response.json();
-      if (value?.error) throw new OpenRouterError(statusMessage(Number(value.error.code) || 502));
+      if (value?.error) throw new OpenRouterError(statusMessage(Number(value.error.code) || 502, value.error.message));
       return value;
     } catch (error) {
       signal.throwIfAborted();

@@ -49,6 +49,14 @@ describe('OpenRouter boundary', () => {
     const request = vi.fn<typeof fetch>().mockRejectedValue(new Error('OpenRouter secret-key request failed'));
     await expect(new OpenRouter(request).models(new AbortController().signal)).rejects.toThrow('OpenRouter could not be reached');
   });
+  it.each([200, 404])('explains a zero-retention routing block without exposing provider diagnostics (HTTP %s)', async status => {
+    const request = vi.fn<typeof fetch>().mockResolvedValue(response({error: {code: 404,
+      message: 'No endpoints match: ZDR violation (account settings). private-provider-diagnostic secret-key'}}, status));
+    const error = await new OpenRouter(request).analyze('secret-key', 'vendor/vision', 'SPY', bars, image, new AbortController().signal).catch(e => e);
+    expect(error.message).toContain('zero-data-retention policy');
+    expect(error.message).not.toContain('secret-key'); expect(error.message).not.toContain('private-provider-diagnostic');
+    expect(request).toHaveBeenCalledTimes(1);
+  });
   it.each([success('{'), success(JSON.stringify(idea), 'length'), success(JSON.stringify({...idea, stop: 101})), {error: {code: 429, message: 'do not echo'}}])('rejects unusable results', async body => {
     const request = vi.fn<typeof fetch>().mockResolvedValue(response(body));
     await expect(new OpenRouter(request).analyze('key', 'vendor/vision', 'SPY', bars, image, new AbortController().signal)).rejects.toThrow();

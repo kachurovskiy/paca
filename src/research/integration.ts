@@ -3,7 +3,7 @@ import type { Vault } from '../core/vault';
 import type { AiModel, AiProvider, AiSettings } from './types';
 import type { PendingTrade } from './opinion-types';
 
-export const AI_DEFAULTS: AiSettings = {apiKey: '', model: '', count: 10, scanEnabled: true, opinionsEnabled: true};
+export const AI_DEFAULTS: AiSettings = {apiKey: '', model: 'anthropic/claude-opus-5.5', count: 10, scanEnabled: true, opinionsEnabled: true};
 export interface AiIntegrationState extends Omit<AiSettings, 'apiKey'> {
   configured: boolean; saving: boolean; models: AiModel[]; loadingModels: boolean; error: string; revision: number;
 }
