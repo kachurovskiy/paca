@@ -50,9 +50,9 @@ function ReferencePanel({symbol,session}:{symbol:string; session:Session}) {
   </section>;
 }
 
-export function QuickTrade({session,chart,setup,replaying,notice,onCloseReady}:{
+export function QuickTrade({session,chart,setup,replaying,notice}:{
   session:Session;chart:ChartConfig;setup:TradeSetup;
-  replaying:boolean;notice:(message:string)=>void;onCloseReady?:(close:(position:Position)=>Promise<void>)=>void;
+  replaying:boolean;notice:(message:string)=>void;
 }){
   const {symbol}=chart;
   const [applied,setApplied]=useState<TradePlan>();
@@ -107,8 +107,6 @@ export function QuickTrade({session,chart,setup,replaying,notice,onCloseReady}:{
     }catch(e){const message=e instanceof Error?e.message:'Order failed.';setLast(message);notice(message);}
     finally{sending.current=false;setBusy(false);}
   };
-  const sendRef=useRef(send);sendRef.current=send;
-  useEffect(()=>{onCloseReady?.(p=>sendRef.current('close',p));},[onCloseReady]);
   useEffect(()=>{if(!hotkeys)return;const key=(event:KeyboardEvent)=>{
     if(!event.altKey||event.repeat||event.defaultPrevented||disabled||document.querySelector('dialog[open],[role="dialog"],[role="alertdialog"],[role="menu"]')
       ||event.target instanceof HTMLElement&&event.target.closest('input,textarea,select,[contenteditable],dialog,[role=dialog]'))return;
@@ -151,6 +149,12 @@ export function QuickTrade({session,chart,setup,replaying,notice,onCloseReady}:{
       :<p class="trade-help">{!entryWorking&&'Existing stops keep their current quantities. Attach a stop loss to protect added shares. '}Full close cancels attached stops first. Manage stops in Orders before a partial close.</p>)}
     {position?<div class="active-position"><div><span class={position.side==='long'?'positive':'negative'}>{position.side.toUpperCase()} {number(Math.abs(position.qty))}</span><Pnl value={position.unrealizedPl}/></div><small>Average {money(position.avgEntryPrice)}</small><div class="close-actions"><button disabled={disabled||working||Math.floor(Math.abs(position.qty)*.25)<1} onClick={()=>void send('close',position,.25)}>Close 25%</button><button disabled={disabled||working||Math.floor(Math.abs(position.qty)*.5)<1} onClick={()=>void send('close',position,.5)}>50%</button><button disabled={disabled||working&&!protectedClose} onClick={()=>void send('close',position)}>Close 100%</button></div></div>:<p class="trade-help">No position in {symbol}</p>}
     <div class="trade-estimate"><span>Buying power</span><strong>{money(portfolio.account?.buyingPower)}</strong></div>
+    <button class="text-button" disabled={busy} onClick={async()=>{
+      if(sending.current)return;sending.current=true;setBusy(true);
+      try{await session.trading.reconcile();await session.portfolio.refresh();}
+      catch(e){notice(e instanceof Error?e.message:'Reconciliation failed.');}
+      finally{sending.current=false;setBusy(false);}
+    }}>Reconcile</button>
     <label class="checkbox hotkeys"><input type="checkbox" checked={hotkeys} onChange={e=>setHotkeys(e.currentTarget.checked)}/>Hotkeys: Alt+L / S / X</label>
     {last&&<p class="trade-feedback" role="status">{last}</p>}
   </section>;

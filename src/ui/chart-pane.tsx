@@ -25,7 +25,9 @@ import { INTERVALS, type ChartConfig, type Drawing, type DrawingTool, type Trend
 import { ViewRangeLink, candleAt, candleIndex, defaultViewRange, indexAtTime, timeAtIndex } from '../charting/view-range';
 import { SeriesData } from '../charting/series-data';
 import { autoTrendlines, autoTrendlineStart, autoTrendlineStyle, AUTO_TRENDLINE_BARS, AUTO_TRENDLINE_MIN_BARS } from '../charting/auto-trendlines';
-import { chartPrice, useFeature } from './hooks';
+import { useTradingWorkspace } from './trading-workspace';
+import { Pnl } from './controls';
+import { chartPrice, number, useFeature } from './hooks';
 import { positionLevels } from '../charting/position-drawing';
 import { positionTool } from '../charting/tools';
 import { PositionEditor } from './position-editor';
@@ -66,6 +68,8 @@ export function ChartPane({ session, config, active, maximized, tool, magnet, li
   change: (patch: Partial<ChartConfig>) => void; activate: () => void; maximize: () => void; indicators: () => void; orders: () => void; replayChanged: (replaying: boolean) => void;
 }) {
   const market=useFeature(session.market), portfolio=useFeature(session.portfolio);
+  const {workspace,openPortfolio}=useTradingWorkspace();
+  const holding=portfolio.positions.find(p=>p.symbol===config.symbol);
   const host=useRef<HTMLDivElement>(null), runtime=useRef<ChartRuntime>(), current=useRef({config,tool,magnet,change,active,syncCrosshair,activate,done,hidden,locked});
   current.current={config,tool,magnet,change,active,syncCrosshair,activate,done,hidden,locked};
   const dataRef=useRef<Candle[]>([]),input=useRef<ReturnType<typeof attachDrawingInput>>();
@@ -486,10 +490,15 @@ export function ChartPane({ session, config, active, maximized, tool, magnet, li
     }}>
     <div class="chart-heading"><button class="chart-symbol" onClick={activate}>{config.symbol}</button><span>{INTERVALS.find(t=>t.value===config.timeframe)?.label}</span><span class="chart-source">{ref?(config.symbol==='DXY'?'ESTIMATE · ECB':isIndex(config.symbol)?'INDEX':ref.source):cryptoPair?'CRYPTO':(config.symbol==='BTC'?'ETF · ':'')+market.feed.toUpperCase()}</span>
       {(config.symbol==='BTC'||market.cryptoPairs?.includes(config.symbol+'/USD'))&&<button class="spot-link" title={`Open spot ${config.symbol}/USD`} onClick={()=>change({symbol:config.symbol+'/USD'})}>View {config.symbol}/USD</button>}
-      <div class="chart-actions">{!chartOnly(config.symbol) && <button aria-label={`Orders for ${config.symbol}`} title="View working and past orders" onClick={orders}>Orders</button>}<button class="auto-trendlines" aria-label={`Auto trendlines for ${config.symbol}`}
-        title={locked?'Unlock drawings to add automatic trendlines':hidden?'Show drawings to add automatic trendlines':'Find up to 3 resistance and 2 support lines across short and long swings. Hourly charts include six months of loaded history, even outside the view; daily charts include a year. R ↑ marks an upside break. Replaces previous automatic lines; manual drawings stay.'}
+      <div class="chart-actions"><button class="auto-trendlines" aria-label={`Auto trendlines for ${config.symbol}`}
+        title={locked?'Unlock drawings to add automatic trendlines':hidden?'Show drawings to add automatic trendlines':'Find up to 2 resistance lines and 1 support line across short and long swings. Hourly charts include six months of loaded history, even outside the view; daily charts include a year. R ↑ marks an upside break. Replaces previous automatic lines; manual drawings stay.'}
         disabled={locked||hidden||loading||loadingOlder||observation||bars.length<=AUTO_TRENDLINE_MIN_BARS} onClick={placeTrendlines}><Icon name="trend" size={15}/>Auto lines</button>
         <button class="icon-button" title="Indicators" aria-label={`Indicators for ${config.symbol}`} onClick={indicators}><Icon name="indicators" size={16}/></button><button class="icon-button" title="Save chart as PNG" aria-label={`Save ${config.symbol} chart`} onClick={saveImage}><Icon name="camera" size={16}/></button><button class="icon-button" title="Maximize chart" aria-label={maximized?'Restore charts':`Maximize ${config.symbol}`} onClick={maximize}><Icon name={maximized?'collapse':'expand'} size={16}/></button></div></div>
+    <div class="chart-portfolio" role="group" aria-label={`${config.symbol} portfolio`}>
+      {holding&&<button aria-label={`Position for ${config.symbol}`} title="View position in Portfolio" onClick={()=>openPortfolio('positions',config.symbol)}>{holding.side.toUpperCase()} {number(Math.abs(holding.qty))} · <Pnl value={holding.unrealizedPl}/></button>}
+      {!chartOnly(config.symbol)&&<button aria-label={`Orders for ${config.symbol}`} title="View working and past orders" onClick={orders}>Orders {portfolio.orders.filter(o=>o.symbol===config.symbol&&isWorkingOrder(o.status)).length}</button>}
+      <button aria-label={`Alerts for ${config.symbol}`} title="Manage alerts in Portfolio" onClick={()=>openPortfolio('alerts',config.symbol)}>Alerts {workspace.alerts.filter(a=>a.symbol===config.symbol&&!a.triggeredAt).length}</button>
+    </div>
     {forecast && hoveredPath ? <div class="chart-ohlc projected"><strong>Projection · {chartLabels(cryptoPair).crosshairDate.format(forecast.time*1000)} · {projectedPrice(config.symbol, hoveredPath, forecast.median)}</strong> {hover?.time === forecast.time ? <>· Actual {projectedPrice(config.symbol, hoveredPath, hover.close)}</> : <>· Middle 50% {chartPrice(config.symbol,forecast.low)} – {chartPrice(config.symbol,forecast.high)}</>}</div> :
     <div class="chart-ohlc">{last?observation?<span>{chartPrice(config.symbol,last.close)} · {new Date(last.time*1000).toISOString().slice(0,ref?.monthly?7:10)}</span>:<><span>O <b>{last.open.toFixed(precision)}</b></span><span>H <b>{last.high.toFixed(precision)}</b></span><span>L <b>{last.low.toFixed(precision)}</b></span><span>C <b class={last.close>=last.open?'positive':'negative'}>{last.close.toFixed(precision)}</b></span></>:<span>{loading?'Loading candles…':cryptoPair?`No candles for ${config.symbol} · Check the pair and timeframe`:'No candles'}</span>}</div>}
     <ProjectionLegend state={projected} remove={()=>change({projection:undefined})} anchor={projectionStart}

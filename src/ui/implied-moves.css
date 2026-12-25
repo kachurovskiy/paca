@@ -2,13 +2,14 @@
 .implied-legend>button {font-size:.75rem;min-height:21px;padding:1px 5px;color:#147080;border:0;background:#edf7f8;white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
 .implied-legend>.implied-summary {min-width:0}
 .implied-legend>button:last-of-type {flex-shrink:0}
-.implied-details {position:absolute;z-index:7;left:8px;top:82px;max-height:calc(100% - 92px);overflow:auto;width:min(410px,calc(100% - 16px));padding:12px;background:var(--surface);color:var(--secondary);border:1px solid var(--line);border-radius:6px;font-size:.8125rem;line-height:1.45;box-shadow:0 6px 20px #11192d18}
+.implied-details {position:absolute;z-index:7;left:8px;top:108px;max-height:calc(100% - 118px);overflow:auto;width:min(410px,calc(100% - 16px));padding:12px;background:var(--surface);color:var(--secondary);border:1px solid var(--line);border-radius:6px;font-size:.8125rem;line-height:1.45;box-shadow:0 6px 20px #11192d18}
 .implied-details>.icon-button {position:absolute;top:4px;right:4px}
 .implied-details p {margin:8px 0}
 .implied-details table {width:100%;font-size:.75rem;font-variant-numeric:tabular-nums}
 .implied-details th,.implied-details td {padding:5px 3px;white-space:normal}
 .implied-details .implied-source,.implied-details small {font-size:.72rem}
-.chart-pane:has(.implied-legend) .indicator-legend {top:84px}
-.chart-pane:has(.implied-legend):has(.projection-legend) .indicator-legend {top:109px}
+.chart-pane:has(.implied-legend) .indicator-legend {top:110px}
+.chart-pane:has(.implied-legend):has(.projection-legend) .indicator-legend {top:135px}
+.chart-pane:has(.implied-legend):has(.projection-legend) :is(.implied-details,.projection-details) {top:133px;max-height:calc(100% - 143px)}
 .workspace-toolbar>select[aria-label="Implied moves"] {max-width:160px;flex-shrink:0}
 @media(min-width:1101px) and (max-width:1400px){.workspace-toolbar>select[aria-label="Implied moves"]{width:120px}}

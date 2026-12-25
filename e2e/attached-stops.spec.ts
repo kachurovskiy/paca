@@ -1,3 +1,4 @@
+import { openPortfolio } from './support/portfolio';
 import { expect, test } from '@playwright/test';
 import { BrokerFixture, unlock } from './support/broker';
 
@@ -23,8 +24,8 @@ for (const standalone of [false, true]) for (const side of ['buy', 'sell'] as co
       type: side === 'buy' ? 'market' : 'limit', time_in_force: side === 'buy' ? 'day' : 'gtc',
       extended_hours: false, stop_loss: { stop_price: stop } });
     expect(broker.orders[0].legs?.[0].side).toBe(side === 'buy' ? 'sell' : 'buy');
-    await page.locator('.dock-tabs button').filter({ hasText: /^orders/ }).click();
-    const stopRow = page.locator('.dock-table tbody tr').filter({ hasText: 'stop' });
+    await openPortfolio(page,'Orders');
+    const stopRow = page.locator('.portfolio-table tbody tr').filter({ hasText: 'stop' });
     await expect(stopRow).toContainText('held');
     broker.orders[0].status = 'partially_filled'; broker.orders[0].filled_qty = '5';
     await page.getByRole('button', { name: 'Reconcile', exact: true }).click();
@@ -33,7 +34,7 @@ for (const standalone of [false, true]) for (const side of ['buy', 'sell'] as co
     await page.getByRole('button', { name: 'Reconcile', exact: true }).click();
     await expect(stopRow).toContainText('new');
     await page.reload(); await unlock(page); await broker.ready(page);
-    await page.locator('.dock-tabs button').filter({ hasText: /^orders/ }).click();
+    await openPortfolio(page,'Orders');
     await expect(stopRow).toContainText(side === 'buy' ? 'SELL' : 'BUY');
     await expect(stopRow).toContainText(`$${Number(stop).toFixed(2)}`);
     expect(broker.writes).toHaveLength(1);

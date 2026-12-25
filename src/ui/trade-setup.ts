@@ -8,7 +8,7 @@ import { isWorkingOrder } from '../core/orders';
 import { freshQuote } from '../core/quote';
 import { tradingSession } from '../core/trading-session';
 import { capitalAvailable } from '../trading/capital';
-import { money, number } from './hooks';
+import { money, number, useFeature } from './hooks';
 import type { SetupPlot } from '../charting/setup-plot';
 
 type SetupMode = 'regular' | 'extended' | 'draft' | 'preview';
@@ -17,6 +17,9 @@ export const dollars = (price: number) => price < 1 ? '$' + price.toFixed(4) : m
 
 export function useTradeSetup(session: Session, chart: ChartConfig, bars: readonly Candle[] | null,
   riskPercent: number, changeRisk: (percent: number) => void, replaying: boolean) {
+  // Account and execution changes must update the preview even without a portfolio table mounted.
+  useFeature(session.portfolio);
+  useFeature(session.trading);
   // Keep the preview current even when the sidebar is collapsed or quotes stop.
   const [now, setNow] = useState(Date.now);
   useEffect(() => {

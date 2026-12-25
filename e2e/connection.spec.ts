@@ -1,3 +1,4 @@
+import { openPortfolio } from './support/portfolio';
 import { test, expect } from '@playwright/test';
 import { BrokerFixture, unlock } from './support/broker';
 
@@ -126,10 +127,11 @@ test('account holdings outside the stock feed stay visible without breaking char
   ];
   await broker.install(page);
   await broker.connected(page);
-  await expect(page.locator('.dock-table')).toContainText('SPY261218C00600000');
+  await openPortfolio(page);
+  await expect(page.locator('.portfolio-table')).toContainText('SPY261218C00600000');
   await expect.poll(() => broker.subscribed(page,'trades')).toContain('MSFT');
   for (const symbol of ['SPY261218C00600000','BTCUSD']) {
-    const row = page.locator('.dock-table tr').filter({hasText:symbol});
+    const row = page.locator('.portfolio-table tr').filter({hasText:symbol});
     await expect(row.getByRole('button',{name:'Close',exact:true})).toBeDisabled();
     expect(broker.subscribed(page,'trades')).not.toContain(symbol);
     expect(broker.requests.some(url => url.searchParams.get('symbols')?.includes(symbol))).toBe(false);

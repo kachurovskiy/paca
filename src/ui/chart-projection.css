@@ -20,10 +20,10 @@
 .projection-score dd {margin:0;text-align:right;font-weight:600;font-variant-numeric:tabular-nums}
 .projection-score dd:nth-of-type(2) {color:#2063ad}
 .projection-score small {display:block;color:var(--secondary);font-size:.73rem}
-.chart-pane:has(.projection-legend) .indicator-legend {top:84px}
+.chart-pane:has(.projection-legend) .indicator-legend {top:110px}
 .chart-ohlc.projected {color:#6033b5;gap:5px}
 .projection-details {
-  position:absolute;z-index:6;left:8px;top:82px;max-height:calc(100% - 92px);overflow:auto;
+  position:absolute;z-index:6;left:8px;top:108px;max-height:calc(100% - 118px);overflow:auto;
   width:min(340px,calc(100% - 16px));padding:12px;background:var(--surface);
   color:var(--secondary);border:1px solid var(--line);border-radius:6px;font-size:.8125rem;line-height:1.45;
   box-shadow:0 6px 20px #11192d18

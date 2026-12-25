@@ -1,6 +1,7 @@
 import { test, expect } from '@playwright/test';
 import { readFile } from 'node:fs/promises';
 import { BrokerFixture, stored, unlock } from './support/broker';
+import { openPortfolio, openTerminal } from './support/portfolio';
 
 for (const standalone of [false, true]) {
   const build = standalone ? 'standalone' : 'development';
@@ -35,7 +36,9 @@ for (const standalone of [false, true]) {
     await page.unroute('**/v2/orders');
     await page.reload(); await unlock(page); await broker.ready(page);
     await page.getByRole('button', { name: 'Reconcile', exact: true }).click();
+    await openPortfolio(page);
     await page.getByRole('button', { name: 'Close', exact: true }).click();
+    await page.getByRole('dialog', { name: 'Close QQQ position' }).getByRole('button', { name: 'Close position', exact: true }).click();
     await expect.poll(() => broker.writes.length).toBe(1);
     expect(broker.writes[0].body).toMatchObject({ symbol: 'QQQ', side: 'sell', qty: '10' });
     if (standalone) await page.setViewportSize({ width: 390, height: 844 });
@@ -55,6 +58,7 @@ for (const standalone of [false, true]) {
     expect(records.find(record => record.status === 'reviewed_absent')).toMatchObject({ absenceReview: { clientOrderId: clientId, basis: 'confirmed_with_broker' } });
     await page.reload(); await unlock(page); await broker.ready(page);
     await expect(page.getByRole('button', { name: 'Review missing order' })).toHaveCount(0);
+    await openTerminal(page);
     await page.locator('.buy-button').click();
     await expect.poll(() => broker.writes.length).toBe(2);
     expect(broker.writes[1].body?.client_order_id).not.toBe(clientId);

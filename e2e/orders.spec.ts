@@ -1,3 +1,4 @@
+import { openPortfolio, openTerminal, filterPortfolio } from './support/portfolio';
 import { expect, test, type Page } from '@playwright/test';
 import { BrokerFixture } from './support/broker';
 
@@ -16,11 +17,14 @@ for(const standalone of [false,true])test(`${standalone?'standalone':'developmen
   // The account's latest 100 closed orders are all QQQ; SPY needs its own history query.
   broker.orders=[open,canceled,parent,...Array.from({length:120},(_,i)=>({...rawOrder(`recent-${i}`,'QQQ'),submitted_at:'2026-09-17T14:00:00Z'}))];
   await broker.install(page,standalone);await broker.connected(page);
-  await page.locator('.dock-tabs button').filter({hasText:/^orders/}).click();
+  await openPortfolio(page,'Orders');
   await expect(panel(page).locator('tbody tr')).toHaveCount(1);
   expect(historyRequests(broker)).toHaveLength(0);
+  await openTerminal(page);
   await page.getByRole('button',{name:'Orders for SPY',exact:true}).click();
-  await expect(page.getByLabel('Order scope')).toHaveValue('chart');
+  await expect(page.getByLabel('Portfolio symbol')).toHaveValue('SPY');
+  await expect(page).toHaveURL(/#portfolio$/);
+  await expect(page.locator('.workspace')).toHaveCount(0);
   await expect(page.getByLabel('Order status')).toHaveValue('all');
   await expect(panel(page).locator('[data-order-id="parent"]')).toContainText('$98.75');
   await expect(panel(page).locator('[data-order-id="partially-canceled"]')).toContainText('4.000001 / 10');
@@ -33,10 +37,12 @@ for(const standalone of [false,true])test(`${standalone?'standalone':'developmen
   await page.getByLabel('Order status').selectOption('past');
   await expect(panel(page).locator('tbody tr')).toHaveCount(3);
   await expect(panel(page).getByRole('button',{name:'Cancel',exact:true})).toHaveCount(0);
+  await openTerminal(page);
   await page.getByRole('button',{name:'Orders for QQQ',exact:true}).click();
   await expect(panel(page).locator('[data-order-id="parent"]')).toHaveCount(0);
   await expect(panel(page).locator('tbody tr')).toHaveCount(100);
-  await expect(page.getByLabel('Order scope')).toContainText('QQQ');
+  await expect(page.getByLabel('Portfolio symbol')).toHaveValue('QQQ');
+  await openTerminal(page);
   await page.getByRole('button',{name:'Orders for SPY',exact:true}).click();
   await page.getByLabel('Order status').selectOption('working');
   await expect(panel(page).locator('tbody tr')).toHaveCount(1);
@@ -67,7 +73,7 @@ test('order history pages equal timestamps without gaps, preserves rows on failu
   await expect(panel(page).getByRole('button',{name:'Load older',exact:true})).toHaveCount(0);
   await expect(panel(page).getByRole('alert')).toHaveCount(0);
   expect(historyRequests(broker).at(-1)?.searchParams.get('before_order_id')).toBe('same-time-005');
-  await page.getByLabel('Order scope').selectOption('all');
+  await filterPortfolio(page,'');
   await expect.poll(()=>historyRequests(broker).at(-1)?.searchParams.has('symbols')).toBe(false);
   await expect(panel(page).locator('tbody tr')).toHaveCount(100);
   await panel(page).getByRole('button',{name:'Refresh',exact:true}).click();
@@ -86,6 +92,7 @@ test('switching charts during a history request never shows the previous stock a
   });
   await broker.connected(page);await page.getByRole('button',{name:'Orders for SPY',exact:true}).click();
   await expect(panel(page).getByRole('status')).toHaveText('Loading…');
+  await openTerminal(page);
   await page.getByRole('button',{name:'Orders for QQQ',exact:true}).click();
   await expect(panel(page).locator('[data-order-id="qqq"]')).toBeVisible();
   release();

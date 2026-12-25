@@ -1,3 +1,4 @@
+import { openPortfolio } from './support/portfolio';
 import { expect, test, type Page } from '@playwright/test';
 import { BrokerFixture, unlock } from './support/broker';
 
@@ -20,15 +21,18 @@ async function protectedPosition(page: Page, standalone = false, side: 'buy' | '
 for (const standalone of [false, true]) for (const side of ['buy', 'sell'] as const) {
   test(`${standalone ? 'standalone' : 'development'} fully closes a protected ${side} from ${standalone ? 'the sidebar' : 'Positions'}`, async ({ page }) => {
     const { broker, stop } = await protectedPosition(page, standalone, side);
-    const close = standalone ? page.getByRole('button', { name: 'Close 100%', exact: true })
-      : page.locator('.dock-table').getByRole('button', { name: side === 'buy' ? 'Close' : 'Cover', exact: true });
-    await close.dblclick();
+    if(standalone)await page.getByRole('button', { name: 'Close 100%', exact: true }).dblclick();
+    else {
+      await openPortfolio(page);
+      await page.locator('.portfolio-table').getByRole('button', { name: side === 'buy' ? 'Close' : 'Cover', exact: true }).click();
+      await page.getByRole('dialog').getByRole('button',{name:side==='buy'?'Close position':'Cover position',exact:true}).dblclick();
+    }
     await expect.poll(() => broker.writes.length).toBe(3);
     expect(broker.writes[1]).toMatchObject({ method: 'DELETE', path: `/v2/orders/${stop.id}` });
     expect(broker.writes[2]).toMatchObject({ method: 'POST', path: '/v2/orders', body: { side: side === 'buy' ? 'sell' : 'buy', qty: '10' } });
     expect(broker.writes[2].body).not.toHaveProperty('stop_loss');
     expect(stop.status).toBe('canceled');
-    await expect(page.locator('.trade-feedback')).toContainText('new');
+    await expect(page.locator(standalone?'.trade-feedback':'.workspace-notice')).toContainText('new');
     await page.reload(); await unlock(page); await broker.ready(page);
     expect(broker.writes).toHaveLength(3); expect(broker.errors).toEqual([]);
   });

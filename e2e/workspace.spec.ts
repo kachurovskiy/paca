@@ -79,7 +79,7 @@ test('drawing rail, object tree, focus mode and responsive workspace remain usab
   await expect(page.getByLabel('Chart ticker',{exact:true})).toHaveValue('SPY');
   await expect(page.locator('.object-list')).toContainText('Horizontal');
   await page.getByRole('button',{name:'Focus charts',exact:true}).click();
-  await expect(page.locator('.workspace-sidebar')).toHaveCount(0);await expect(page.locator('.dock-table')).toBeHidden();
+  await expect(page.locator('.workspace-sidebar')).toHaveCount(0);await expect(page.locator('.trading-dock')).toHaveCount(0);
   await page.getByRole('button',{name:'Focus charts',exact:true}).click();await page.getByRole('button',{name:'Back to watchlist',exact:true}).click();
   await page.screenshot({path:info.outputPath('workspace-single.png'),fullPage:true});
   await page.setViewportSize({width:390,height:844});

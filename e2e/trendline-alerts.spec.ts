@@ -1,3 +1,4 @@
+import { openPortfolio, openTerminal } from './support/portfolio';
 import { test, expect, type Page } from '@playwright/test';
 import { BrokerFixture, OPEN, PASSWORD, unlock } from './support/broker';
 import { VaultCipher } from '../src/core/vault';
@@ -50,7 +51,9 @@ async function setup(page:Page,standalone=false,log=false) {
   };
   const send=async(price:number)=>{
     broker.tradePrice=price;await broker.advance(page,1000);
-    await expect(page.locator('.chart-live-price').first()).toContainText(price.toFixed(2));
+    // Market publishes display quotes in batches. Observe each sample before sending the next.
+    const displayed=await page.locator('.alert-price').count()?page.locator('.alert-price').first():page.locator('.chart-live-price').first();
+    await expect(displayed).toContainText(price.toFixed(2));
     await page.evaluate(()=>new Promise<void>(done=>requestAnimationFrame(()=>requestAnimationFrame(()=>done()))));
   };
   return {broker,drawing,open,saved,send};
@@ -62,16 +65,19 @@ for(const standalone of [false,true])test(`${standalone?'standalone':'developmen
   await expect(dialog).toContainText('saved copy');
   await dialog.getByLabel('Alert condition').selectOption('up');
   await dialog.getByRole('button',{name:'Create alert',exact:true}).click();
-  const row=page.locator('.dock-table tbody tr').filter({hasText:'Crossing up trend line'});
+  await openPortfolio(page,'Alerts');
+  const row=page.locator('.portfolio-table tbody tr').filter({hasText:'Crossing up trend line'});
   await expect(row).toContainText('Watching');
   await expect.poll(async()=>(await saved()).alerts[0]).toMatchObject({kind:'trendline',symbol:'SPY',direction:'up',line:{
     timeframe:'1Min',scale:'linear',points:drawing.points.map(({time,price})=>({time,price})),
   }});
   await send(101.5);await expect(row).toContainText('Watching');
+  await openTerminal(page);
   await page.getByRole('button',{name:'Object tree',exact:true}).click();
   await page.getByRole('button',{name:'Delete Trend line drawing',exact:true}).click();
   await page.getByLabel('Chart ticker',{exact:true}).fill('QQQ');await page.getByLabel('Chart ticker',{exact:true}).press('Enter');
   await expect(page.locator('.chart-heading')).toContainText('QQQ');
+  await openPortfolio(page,'Alerts');
   await send(102.5);
   await expect(row).toContainText('Triggered');
   await expect(page.locator('.workspace-notice')).toContainText('Trendline alert: SPY');
@@ -82,7 +88,7 @@ for(const standalone of [false,true])test(`${standalone?'standalone':'developmen
   await page.screenshot({path:info.outputPath('trendline-alert.png')});
 
   await page.reload();await unlock(page);await broker.ready(page);
-  await page.locator('.dock-tabs').getByRole('button',{name:/^alerts/}).click();
+  await openPortfolio(page,'Alerts');
   await expect(row).toContainText('Triggered');
   await row.getByRole('button',{name:'Rearm',exact:true}).click();
   await expect(row).toContainText('Watching');
@@ -105,10 +111,13 @@ test('a log trendline alert uses the saved scale and only the requested break di
   await page.setViewportSize({width:1440,height:1100});
   await dialog.getByLabel('Alert condition').selectOption('down');
   await dialog.getByRole('button',{name:'Create alert',exact:true}).click();
-  const row=page.locator('.dock-table tbody tr').filter({hasText:'Crossing down trend line'});
+  await openPortfolio(page,'Alerts');
+  const row=page.locator('.portfolio-table tbody tr').filter({hasText:'Crossing down trend line'});
   await expect(row).toContainText('Watching');
   // At this candle the log line is 200; linear would be 250.
+  await openTerminal(page);
   await page.getByLabel('Price scale',{exact:true}).selectOption('normal');
+  await openPortfolio(page,'Alerts');
   await send(230);await expect(row).toContainText('Watching');
   await send(190);await expect(row).toContainText('Triggered');
   await expect(page.locator('.workspace-notice')).toContainText('log trend line at $200.00');
@@ -122,7 +131,8 @@ test('a new candle can cross a sloped line even when the live price stays unchan
   const dialog=await open();
   await dialog.getByLabel('Alert condition').selectOption('down');
   await dialog.getByRole('button',{name:'Create alert',exact:true}).click();
-  const row=page.locator('.dock-table tbody tr').filter({hasText:'Crossing down trend line'});
+  await openPortfolio(page,'Alerts');
+  const row=page.locator('.portfolio-table tbody tr').filter({hasText:'Crossing down trend line'});
   await expect(row).toContainText('Watching');
   // The line rises from 102 to 102.50 between these two live candle centers.
   await broker.advance(page,60_000);

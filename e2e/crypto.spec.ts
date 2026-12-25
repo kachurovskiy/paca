@@ -1,3 +1,4 @@
+import { openPortfolio, openTerminal } from './support/portfolio';
 import { expect, test, type WebSocketRoute } from '@playwright/test';
 import { BrokerFixture, unlock } from './support/broker';
 
@@ -74,7 +75,9 @@ test('crypto pairs share a live feed and retain their price units across watchli
   await page.getByRole('button',{name:'Alert',exact:true}).click();
   await page.getByLabel('Alert price').fill('0.00001255');
   await page.getByRole('button',{name:'Create alert',exact:true}).click();
-  await expect(page.locator('.dock-table')).toContainText('$0.00001255');
+  await openPortfolio(page,'Alerts');
+  await expect(page.locator('.portfolio-table')).toContainText('$0.00001255');
+  await openTerminal(page);
 
   const compare = page.getByLabel('Compare symbol');
   await compare.fill('ethbtc');

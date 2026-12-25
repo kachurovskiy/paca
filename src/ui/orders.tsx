@@ -7,18 +7,17 @@ import { EmptyRow, Timestamp } from './controls';
 import { useFeature } from './hooks';
 import './orders.css';
 
-export type OrderScope = 'all' | 'chart';
 export type OrderFilter = 'working' | 'all' | 'past';
 const price = (value: number | undefined) => value === undefined ? '—' : '$'+value.toLocaleString('en-US', {minimumFractionDigits:2, maximumFractionDigits:8});
 const quantity = (value: number | null) => value === null ? '—' : value.toLocaleString('en-US', {maximumFractionDigits:12});
 
-export function OrdersPanel({history,current,symbol,scope,filter,changeScope,changeFilter,locked,cancel,reconcile,choose}: {
-  history: OrderHistory; current: readonly Order[]; symbol: string; scope: OrderScope; filter: OrderFilter;
-  changeScope: (scope: OrderScope) => void; changeFilter: (filter: OrderFilter) => void;
+export function OrdersPanel({history,current,symbol,filter,changeFilter,locked,cancel,reconcile,choose}: {
+  history: OrderHistory; current: readonly Order[]; symbol?: string; filter: OrderFilter;
+  changeFilter: (filter: OrderFilter) => void;
   locked: boolean; cancel: (id: string) => void; reconcile: () => void; choose: (symbol: string) => void;
 }) {
-  const model = useFeature(history), ticker = scope === 'chart' ? symbol : undefined;
-  const unsupported = scope === 'chart' && chartOnly(symbol), past = filter !== 'working';
+  const model = useFeature(history), ticker = symbol || undefined;
+  const unsupported = !!symbol && chartOnly(symbol), past = filter !== 'working';
   const matching = model.symbol === ticker;
   useEffect(() => { if (past && !unsupported) history.select(ticker); }, [history, ticker, past, unsupported]);
   const orders = useMemo(() => unsupported ? [] : mergeOrders(past && matching ? model.orders : [], current, ticker)
@@ -32,9 +31,6 @@ export function OrdersPanel({history,current,symbol,scope,filter,changeScope,cha
     : older ? 'No matching orders in the loaded history. Load older orders to continue.' : 'No orders found';
   return <section class="orders-panel" aria-label="Stock orders">
     <div class="order-controls">
-      <label>Show<select aria-label="Order scope" value={scope} onChange={event => changeScope(event.currentTarget.value as OrderScope)}>
-        <option value="all">All symbols</option><option value="chart">Chart · {symbol}</option>
-      </select></label>
       <select aria-label="Order status" value={filter} onChange={event => changeFilter(event.currentTarget.value as OrderFilter)}>
         <option value="working">Working</option><option value="all">All orders</option><option value="past">Past orders</option>
       </select>
