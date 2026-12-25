@@ -133,7 +133,10 @@ for(const standalone of [false,true])test(`${standalone?'standalone':'developmen
   const downloaded=requests(),ranked=rankings(),catalogReads=broker.requests.filter(request=>request.pathname==='/v2/assets').length;
   await explorer.getByRole('button',{name:'Open BRKX chart',exact:true}).click();
   const chart=page.locator('[data-chart-id="chart-1"]');
-  await expect(chart.locator('.bar-count')).toHaveText(`${explorerBars().bars.length.toLocaleString('en-US')} bars`);
+  // The scan holds completed candles; Terminal also receives the current live candle.
+  // Deliver that trade explicitly so the assertion does not race socket subscription.
+  await expect.poll(()=>broker.subscribed(page,'trades')).toContain('BRKX');broker.quote(page);
+  await expect(chart.locator('.bar-count')).toHaveText(`${(explorerBars().bars.length+1).toLocaleString('en-US')} bars`);
   await expect.poll(()=>reads.length).toBeGreaterThan(0);
   expect(reads.every(read=>read.start===explorerBars().bars.at(-2)!.t||
     (read.end!==null&&Date.parse(read.end)<Date.parse(explorerBars().bars[0].t)))).toBe(true);
@@ -157,11 +160,9 @@ for(const standalone of [false,true])test(`${standalone?'standalone':'developmen
   await expect(explorer.getByLabel('Minimum reward to risk')).toHaveValue('2');
   await expect(explorer.getByRole('status')).toHaveText('110 ranked · 1 match',{timeout:30_000});
   await explorer.getByRole('button',{name:'Table',exact:true}).click();
-  await expect(explorer.locator('tbody tr')).toHaveCount(50);
+  await expect(explorer.locator('tbody tr')).toHaveCount(110);
   await expect(explorer.getByRole('columnheader',{name:'USD volume',exact:true})).toBeVisible();
   await expect(explorer.locator('tbody tr').first().locator('td').nth(2)).toHaveText('$110M');
-  await explorer.getByRole('button',{name:'Next',exact:true}).click();
-  await explorer.getByRole('button',{name:'Next',exact:true}).click();
   const match=explorer.locator('tr.explorer-match');
   await expect(match).toContainText('BRKX');await expect(match.locator('td').first()).toHaveText('105');
   await expect(match).toContainText('2.07:1');
@@ -194,14 +195,14 @@ for(const standalone of [false,true])test(`${standalone?'standalone':'developmen
   expect(broker.errors).toEqual([]);expect(broker.writes).toEqual([]);
 });
 
-for(const standalone of [false,true])test(`${standalone?'standalone':'development'} volume chart grid filters prices, pages without new requests and remembers the view`,async({page},info)=>{
+for(const standalone of [false,true])test(`${standalone?'standalone':'development'} volume grid scrolls continuously with bounded charts and restores the selected stock on return`,async({page},info)=>{
   test.setTimeout(60_000);
   const {broker,requests}=await setup(page,standalone,true);
   await page.getByRole('link',{name:'explore',exact:true}).click();
   const explorer=page.getByRole('region',{name:'Volume explorer'}),cards=explorer.locator('.explorer-card');
   await expect(explorer.getByRole('status')).toHaveText('107 ranked · 1 match',{timeout:30_000});
   await expect(explorer.getByRole('button',{name:'Chart grid',exact:true})).toHaveAttribute('aria-pressed','true');
-  await expect(cards).toHaveCount(24);
+  await expect(cards).toHaveCount(107);
   await expect(cards.first()).toHaveAttribute('aria-label','V004 USD volume rank 1');
   await expect(cards.first().locator('.explorer-card-price strong')).toHaveText('$1,000.00');
   await expect(cards.first().locator('.explorer-card-price small')).toHaveText('$1.06B vol');
@@ -210,24 +211,41 @@ for(const standalone of [false,true])test(`${standalone?'standalone':'developmen
   expect(await explorer.locator('.tv-lightweight-charts').count()).toBeLessThan(24);
   const completedRequests=requests();
   await page.screenshot({path:info.outputPath('volume-chart-grid.png')});
-  await explorer.getByLabel('Charts per page').selectOption('12');await expect(cards).toHaveCount(12);
-  await explorer.getByLabel('Charts per page').selectOption('48');await expect(cards).toHaveCount(48);
-  const pages=explorer.getByRole('navigation',{name:'Explorer chart pages',exact:true});
-  await pages.getByRole('button',{name:'Next',exact:true}).click();
-  await explorer.getByRole('navigation',{name:'Explorer pages',exact:true}).getByRole('button',{name:'Next',exact:true}).click();
-  await expect(cards.first()).toBeInViewport();
-  await expect(cards).toHaveCount(11);await expect(pages).toContainText('97–107 of 107');
+  await expect(explorer.getByLabel('Charts per page')).toHaveCount(0);
+  await expect(explorer.getByRole('button',{name:'Next',exact:true})).toHaveCount(0);
   const cheap=explorer.getByRole('article',{name:'V003 USD volume rank 106',exact:true});
+  await cheap.scrollIntoViewIfNeeded();
+  await expect(cheap.locator('.tv-lightweight-charts')).toBeVisible();
+  await expect(cards.first().locator('.tv-lightweight-charts')).toHaveCount(0);
+  expect(await explorer.locator('.tv-lightweight-charts').count()).toBeLessThan(24);
   await expect(cheap.locator('.explorer-card-price strong')).toHaveText('$1.00');
   await expect(cheap.locator('.explorer-card-price small')).toHaveText('$1.07M vol');
   const match=explorer.getByRole('article',{name:'BRKX USD volume rank 101',exact:true});
   await expect(match).toHaveClass(/explorer-match/);await expect(match).toContainText('2.07:1 R/R');
   await match.getByRole('button',{name:'Add BRKX to watchlist'}).click();
   await expect(match.getByRole('button',{name:'Remove BRKX from watchlist'})).toHaveAttribute('aria-pressed','true');
-  await match.getByRole('button',{name:'Open BRKX chart'}).click();
+  await match.scrollIntoViewIfNeeded();
+  const top=await page.evaluate(()=>window.scrollY),offset=(await match.boundingBox())!.y;
+  expect(top).toBeGreaterThan(5000);
+  await match.getByRole('button',{name:'BRKX',exact:true}).click();
   await expect(page.getByLabel('Chart ticker',{exact:true})).toHaveValue('BRKX');
   await page.getByRole('link',{name:'explore',exact:true}).click();
-  await expect(pages).toContainText('Page 3 / 3');await expect(explorer.getByLabel('Charts per page')).toHaveValue('48');
+  await expect.poll(async()=>Math.abs((await match.boundingBox())!.y-offset)).toBeLessThan(2);
+  await expect.poll(async()=>Math.abs(await page.evaluate(()=>window.scrollY)-top)).toBeLessThan(2);
+  await expect(match.locator('.tv-lightweight-charts')).toBeVisible();
+  await expect(cards.first().locator('.tv-lightweight-charts')).toHaveCount(0);
+  // Browser Back restores the same location too, without another scan.
+  await match.getByRole('button',{name:'BRKX',exact:true}).click();
+  await expect(page.getByLabel('Chart ticker',{exact:true})).toHaveValue('BRKX');
+  await page.goBack();
+  await expect.poll(async()=>Math.abs((await match.boundingBox())!.y-offset)).toBeLessThan(2);
+  await expect(match.locator('.tv-lightweight-charts')).toBeVisible();
+  // Keep the stock in place even if the responsive grid gains or loses columns.
+  await match.getByRole('button',{name:'BRKX',exact:true}).click();
+  await expect(page.getByLabel('Chart ticker',{exact:true})).toHaveValue('BRKX');
+  await page.setViewportSize({width:1000,height:1100});
+  await page.getByRole('link',{name:'explore',exact:true}).click();
+  await expect.poll(async()=>Math.abs((await match.boundingBox())!.y-offset)).toBeLessThan(2);
   expect(requests()).toBe(completedRequests);
   await explorer.getByLabel('Find explorer instrument').fill('Breakout example');
   await expect(cards).toHaveCount(1);await expect(match.locator('.tv-lightweight-charts')).toBeVisible();
@@ -258,10 +276,11 @@ for(const standalone of [false,true])test(`${standalone?'standalone':'developmen
     await page.getByRole('link',{name:'explore',exact:true}).click();
     await expect(explorer.getByRole('status')).toHaveText('110 ranked · 1 match',{timeout:30_000});
     expect(rankings()).toBe(1);
-    await expect(explorer.locator('.explorer-card')).toHaveCount(24);
+    await expect(explorer.locator('.explorer-card')).toHaveCount(110);
     await expect(explorer.locator('.explorer-chart-placeholder')).toHaveCount(0);
     await expect(explorer.getByText('Not scanned',{exact:true})).toHaveCount(0);
-    await explorer.getByRole('navigation',{name:'Explorer chart pages',exact:true}).getByRole('button',{name:'Next',exact:true}).click();
+    await explorer.locator('.explorer-card').last().scrollIntoViewIfNeeded();
+    await expect(explorer.locator('.explorer-card').last().locator('.tv-lightweight-charts')).toBeVisible();
     await expect(explorer.locator('.explorer-chart-placeholder')).toHaveCount(0);
     expect(broker.errors).toEqual([]);expect(broker.writes).toEqual([]);
   }finally{release();}

@@ -19,8 +19,7 @@
 .explorer-match{background:#e8f7f1}.explorer-match td:first-child{box-shadow:inset 3px 0 #089981}
 .explorer-levels{display:grid;gap:3px;font-size:.6875rem}.explorer-levels b{font-weight:550}.explorer-levels small{display:inline}
 .explorer-actions{display:grid;gap:4px}.explorer-actions button{font-size:.6875rem;min-height:26px;padding:3px 7px}
-.explorer-pagination{display:flex;align-items:center;justify-content:flex-end;gap:12px;margin:14px 0;font-size:.8125rem}
-.explorer-pagination>span:first-child{margin-right:auto}
+.explorer-count{margin:14px 0;font-size:.8125rem;color:var(--secondary)}
 .explorer-view-switch{display:flex;gap:4px}.explorer-view-switch [aria-pressed=true]{color:var(--accent-text);background:var(--selected);border-color:var(--accent)}
 .explorer-chart-grid{display:grid;grid-template-columns:repeat(auto-fill,minmax(min(100%,340px),1fr));gap:16px}
 .explorer-card{border:1px solid var(--line);border-radius:8px;overflow:hidden;min-width:0;background:var(--surface)}
@@ -31,7 +30,7 @@
 .explorer-rank{color:var(--muted);font-size:.75rem}.explorer-card-price{text-align:right;font-size:.875rem;flex-shrink:0}
 .explorer-mini-chart{position:relative;height:220px;width:100%;overflow:hidden}
 .explorer-chart-placeholder{position:absolute;inset:0;display:grid;place-items:center;color:var(--muted);font-size:.8125rem;background:var(--surface)}
-.explorer-card-footer{display:flex;gap:10px;justify-content:space-between;align-items:start;border-top:1px solid var(--line);padding:10px 12px;min-height:80px}
+.explorer-card-footer{display:flex;gap:10px;justify-content:space-between;align-items:start;border-top:1px solid var(--line);padding:10px 12px;min-height:132px}
 .explorer-card-status{font-size:.75rem;min-width:0}.explorer-card-status strong{font-weight:550}
 .explorer-card .explorer-actions{flex-shrink:0}.explorer-card-plan{display:grid;gap:4px;margin-top:6px;line-height:1.5;font-size:.6875rem}
-@media(max-width:760px){.explorer-page{padding:16px 10px}.explorer-page .page-heading{align-items:start;flex-wrap:wrap;gap:12px}.explorer-controls{gap:10px}.explorer-progress{flex-wrap:wrap;gap:8px}.explorer-pagination{gap:6px;font-size:.75rem}.explorer-pagination button{padding:5px 8px}}
+@media(max-width:760px){.explorer-page{padding:16px 10px}.explorer-page .page-heading{align-items:start;flex-wrap:wrap;gap:12px}.explorer-controls{gap:10px}.explorer-progress{flex-wrap:wrap;gap:8px}}
