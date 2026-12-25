@@ -7,6 +7,7 @@ import { ChartHistory } from './chart-history';
 import { MarketCalendar } from './calendar';
 import { SharedRequest } from './shared-request';
 import { VolumeRankings, type VolumeRankingStore } from './volume-ranking';
+import { settledHistorySince } from './history-freshness';
 
 /** Scan reads use the same raw candle repository as full charts. Filtering happens only in analysis. */
 export class ScanData implements ExplorerData {
@@ -47,7 +48,7 @@ export class ScanData implements ExplorerData {
       const bar = bars[lowerBound(bars,expected,bar=>Date.parse(bar.t))];
       return !!bar && (timeframe === '1Day' ? new Date(bar.t).toISOString().slice(0,10) === context.closed.date : Date.parse(bar.t) === expected);
     };
-    return this.history.range(symbols,timeframe,start,end,completedThrough,current,signal,cached);
+    return this.history.range(symbols,timeframe,start,end,completedThrough,current,signal,cached,settledHistorySince(sessions,timeframe,at));
   };
   dispose() { this.disposed = true; this.pending?.controller.abort(); this.rankings.dispose(); this.catalog = undefined; }
 }

@@ -150,6 +150,35 @@ for(const standalone of [false,true])test(`${standalone?'standalone':'developmen
   expect(broker.errors).toEqual([]);expect(broker.writes).toEqual([]);
 });
 
+for(const standalone of [false,true])test(`${standalone?'standalone':'development'} Explore reopens settled hourly and daily charts overnight without candle requests`,async({page})=>{
+  const {broker,requests}=await setup(page,standalone);
+  broker.assetCatalog=broker.assetCatalog.filter(asset=>['V000','V001','BRKX'].includes(String(asset.symbol)));
+  // Both regular and extended sessions have ended, including the late-data allowance.
+  await broker.advance(page,4*3600_000+10*60_000);
+  await page.getByRole('link',{name:'explore',exact:true}).click();
+  const explorer=page.getByRole('region',{name:'Volume explorer'});
+  await expect(explorer.getByRole('status')).toHaveText('3 ranked · 1 match');
+  await explorer.getByLabel('Explorer timeframe').selectOption('1Day');
+  await explorer.getByRole('button',{name:'Refresh scan',exact:true}).click();
+  await expect(explorer.locator('.explorer-mini-chart').first()).toHaveAttribute('aria-label',/daily candlestick/);
+  await expect(explorer.getByRole('status')).toHaveText('3 ranked · 1 match');
+  const downloaded=requests();
+  await broker.advance(page,7*3600_000);
+  // Any unnecessary history refresh would now fail despite the intact persisted cache.
+  let unexpectedRequests=0;
+  await page.route('**/v2/stocks/bars?*',async route=>{unexpectedRequests++;await route.abort('failed');});
+  await page.reload();await unlock(page);await broker.ready(page);
+  await expect(explorer.getByRole('status')).toHaveText('3 ranked · 1 match');
+  await explorer.getByLabel('Explorer timeframe').selectOption('1Day');
+  await explorer.getByRole('button',{name:'Refresh scan',exact:true}).click();
+  await expect(explorer.locator('.explorer-mini-chart').first()).toHaveAttribute('aria-label',/daily candlestick/);
+  await expect(explorer.getByRole('status')).toHaveText('3 ranked · 1 match');
+  await expect(explorer.locator('.explorer-card').first().locator('.tv-lightweight-charts')).toBeVisible();
+  expect(requests()).toBe(downloaded);
+  expect(unexpectedRequests).toBe(0);
+  expect(broker.errors).toEqual([]);expect(broker.writes).toEqual([]);
+});
+
 for(const standalone of [false,true])test(`${standalone?'standalone':'development'} Explore keeps saved charts through a network failure after reopening hours later and retries in place`,async({page},info)=>{
   const {broker,rankings}=await setup(page,standalone);
   broker.assetCatalog=broker.assetCatalog.slice(0,16);

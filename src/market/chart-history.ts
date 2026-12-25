@@ -13,7 +13,7 @@ import { SharedRequest } from './shared-request';
 
 type Stored = Pick<CandleStore, 'load' | 'save' | 'clear'>;
 type Cached = (bars: Bar[]) => void;
-interface Range { start: number; end: number; completedThrough: number; current: (bars: Bar[]) => boolean }
+interface Range { start: number; end: number; completedThrough: number; current: (bars: Bar[]) => boolean; settledSince?: number }
 interface Options { extendedHistory?: boolean; signal?: AbortSignal; older?: boolean; feed?: StockFeed; onCached?: Cached; range?: Range;
   restored?: {value?: History; generation:number} }
 type Request = SharedRequest<Bar[]> & {older: boolean; listeners: Cached[]; range?: Range};
@@ -22,8 +22,10 @@ const cancelled = () => new DOMException('Chart request cancelled.', 'AbortError
 const time = (bar: Bar) => Date.parse(bar.t);
 const same = (a: Bar, b: Bar) => a.o === b.o && a.h === b.h && a.l === b.l && a.c === b.c && a.v === b.v;
 const freshRange = (cached: History, range: Range, now: number) => cached.refreshedAt !== undefined &&
-  now >= cached.refreshedAt && now-cached.refreshedAt < 600_000 && tradingDate(now) === tradingDate(cached.refreshedAt) &&
-  (cached.fetchedThrough ?? 0) >= range.completedThrough && range.current(cached.bars);
+  now >= cached.refreshedAt && (cached.fetchedThrough ?? 0) >= range.completedThrough && range.current(cached.bars) &&
+  ((now-cached.refreshedAt < 600_000 && tradingDate(now) === tradingDate(cached.refreshedAt)) ||
+    (range.settledSince !== undefined && now >= range.settledSince && cached.refreshedAt >= range.settledSince &&
+      (cached.fetchedThrough ?? 0) >= range.settledSince));
 const normalized = (ticker: string) => {
   const symbol = chartSymbol(ticker);
   if (!validChartSymbol(symbol)) throw new Error('Invalid chart history request.');
@@ -46,8 +48,8 @@ export class ChartHistory {
 
   async range(symbols: string[], timeframe: ExplorerTimeframe, start: string, end: string,
     completedThrough: number, current: Range['current'], signal: AbortSignal,
-    onCached?: (symbol: string, bars: Bar[]) => void): Promise<Record<string,BarHistoryResult>> {
-    const range = {start:Date.parse(start),end:Date.parse(end),completedThrough,current};
+    onCached?: (symbol: string, bars: Bar[]) => void, settledSince?: number): Promise<Record<string,BarHistoryResult>> {
+    const range = {start:Date.parse(start),end:Date.parse(end),completedThrough,current,settledSince};
     if (!Number.isFinite(range.start) || !Number.isFinite(range.end) || range.start > range.end)
       throw new Error('Invalid candle range.');
     signal.throwIfAborted();
@@ -215,12 +217,15 @@ export class ChartHistory {
     const tail = previous.slice(-2), start = tail.length ? time(tail[0]) : floor;
     const reuseRecent = !!(range && cached && freshRange(cached,range,now));
     let recent = reuseRecent ? tail : await read(start, cached || range ? Number.MAX_SAFE_INTEGER : CHART_PAGE_BARS);
+    // The overlap includes candles we already have. An empty response cannot
+    // certify that their final values were fetched after the market closed.
+    if (range && cached && !recent.length) throw new Error('Candle refresh returned no history. Saved candles are shown.');
     let coverageStart = cached?.coverageStart ?? (cached ? floor : recent.length < CHART_PAGE_BARS || range ? floor : time(recent[0]));
     let checkedAt = cached?.checkedAt ?? now;
     // A changed opening price on the completed overlap can indicate a split. Also sample the
     // oldest candle periodically to catch adjustments published after the live window moved on.
     let replace = !cached || (start > floor && recent.some(b => time(b) === start && b.o !== tail[0].o));
-    if (cached && (now < checkedAt || now - checkedAt >= 15 * 60_000 || tradingDate(now) !== tradingDate(checkedAt))) {
+    if (cached && !reuseRecent && (now < checkedAt || now - checkedAt >= 15 * 60_000 || tradingDate(now) !== tradingDate(checkedAt))) {
       if (!replace && start > floor) {
         const [anchor] = await read(floor, 1, floor + 1);
         replace = !!anchor && time(anchor) === floor && !same(anchor, previous[0]);
