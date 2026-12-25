@@ -1,9 +1,10 @@
-import type { Order, Position } from '../core/types';
+import type { Candle, Order, Position } from '../core/types';
 import { stockPosition, validSymbol } from '../core/stock';
 import { chartOnly } from '../core/chart-symbol';
 import { positionStops } from '../core/orders';
 import { parseAlertSuggestions, type AlertSuggestion } from './alert-suggestions';
 import { parsePositionActions, type PositionAction } from './position-actions';
+import { parseChartReferences, type ChartReference } from './chart-references';
 
 export interface HeldPosition {
   symbol: string; side: 'long' | 'short'; quantity: number; averageEntry: number;
@@ -14,11 +15,14 @@ export interface PositionOpinion {
   summary: string; trend: string; protection: string; invalidation: string;
   strengths: string[]; concerns: string[]; alerts: AlertSuggestion[];
   actions?: PositionAction[];
+  chartReferences?: ChartReference[];
 }
 export interface PositionFinding {
   position: HeldPosition; opinion: PositionOpinion; fingerprint: string; model: string;
   asOf: string; createdAt: number; cost: number | null;
 }
+/** Candle snapshot for rendering; the shared candle repository owns persistence. */
+export interface PositionReview extends PositionFinding {bars: readonly Candle[]}
 const positive = (v: unknown) => typeof v === 'number' && Number.isFinite(v) && v > 0;
 const optionalPrice = (v: unknown) => v === null || positive(v);
 
@@ -42,7 +46,7 @@ export function heldPosition(position: Position, orders: readonly Order[]): Held
       quantity: o.qty !== null && o.filledQty !== null && o.qty > o.filledQty ? o.qty - o.filledQty : null,
       stopPrice: o.stopPrice ?? null, limitPrice: o.limitPrice ?? null, status: o.status}))});
 }
-export function parsePositionOpinion(value: unknown, context?: {side: 'long' | 'short'; lastClose: number}): PositionOpinion {
+export function parsePositionOpinion(value: unknown, context?: {side: 'long' | 'short'; lastClose: number; dates?: ReadonlySet<string>}): PositionOpinion {
   const v = value as PositionOpinion;
   const invalid = () => {throw new Error('The model returned an invalid position opinion.');};
   if (!v || !['constructive', 'caution', 'weakening', 'insufficient_data'].includes(v.assessment)) return invalid();
@@ -51,6 +55,7 @@ export function parsePositionOpinion(value: unknown, context?: {side: 'long' | '
   for (const key of ['strengths', 'concerns'] as const)
     if (!Array.isArray(v[key]) || v[key].length > 6 || !v[key].every(s => typeof s === 'string' && !!s.trim() && s.length <= 800)) return invalid();
   const actions = parsePositionActions(v.actions, context);
+  const chartReferences = parseChartReferences(v.chartReferences, context?.dates);
   return {assessment: v.assessment, summary: v.summary, trend: v.trend, protection: v.protection, invalidation: v.invalidation,
-    strengths: [...v.strengths], concerns: [...v.concerns], alerts: parseAlertSuggestions(v.alerts), ...(actions ? {actions} : {})};
+    strengths: [...v.strengths], concerns: [...v.concerns], alerts: parseAlertSuggestions(v.alerts), ...(actions ? {actions} : {}), ...(chartReferences ? {chartReferences} : {})};
 }

@@ -2,7 +2,7 @@ import type { Candle } from '../core/types';
 import type { ExplorerData } from '../explorer/types';
 import type { AiIntegration } from './integration';
 import { dailyHistory, researchFingerprint } from './daily-history';
-import { positionTerms, type HeldPosition, type PositionFinding } from './position-types';
+import { positionTerms, type HeldPosition, type PositionFinding, type PositionReview } from './position-types';
 import type { PositionResearchStorage } from './position-store';
 
 /** Manual existing-position reviews. Shares the integration's paid queue; has no broker capabilities. */
@@ -22,7 +22,7 @@ export class PositionReviews {
     });
     this.unwatch = integration.subscribe(() => {if (integration.model.saving) for (const request of this.requests) request.abort();});
   }
-  async review(input: HeldPosition, signal: AbortSignal): Promise<PositionFinding> {
+  async review(input: HeldPosition, signal: AbortSignal): Promise<PositionReview> {
     const position = positionTerms(input), model = this.integration.model.model, revision = this.integration.model.revision;
     const controller = new AbortController(), abort = () => controller.abort();
     signal.addEventListener('abort', abort, {once: true}); if (signal.aborted) abort(); this.requests.add(controller);
@@ -34,7 +34,7 @@ export class PositionReviews {
     try {
       await this.ready; active(); if (this.loadError) throw new Error(this.loadError);
       const {bars, asOf} = await dailyHistory(this.data, position.symbol, controller.signal, this.now()); active();
-      const fingerprint = await researchFingerprint([2, model, position, bars]); active();
+      const fingerprint = await researchFingerprint([3, model, position, bars]); active();
       const task = this.tail.catch(() => {}).then(async () => {
         active();
         if (this.unsaved) {await this.store.save(this.cache); this.unsaved = false; active();}
@@ -45,7 +45,7 @@ export class PositionReviews {
           this.cache = [finding, ...this.cache].slice(0, 200); this.unsaved = true;
           await this.store.save(this.cache); this.unsaved = false;
         }
-        active(); return finding;
+        active(); return {...finding, bars};
       });
       this.tail = task;
       return await task;

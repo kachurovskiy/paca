@@ -30,8 +30,12 @@ describe('manual existing-position reviews', () => {
     await s.enable(); expect(s.provider.reviewPosition).not.toHaveBeenCalled();
     const [a, b] = await Promise.all([s.service.review(position, signal()), s.service.review(position, signal())]);
     expect(a).toEqual(b); expect(s.provider.reviewPosition).toHaveBeenCalledTimes(1); expect(a.asOf).toBe('2026-09-17');
+    expect(a.bars).toEqual(s.provider.reviewPosition.mock.calls[0][3]);
+    expect(new Date(a.bars.at(-1)!.time * 1000).toISOString().slice(0, 10)).toBe(a.asOf);
+    expect(s.store.save.mock.calls[0][0][0]).not.toHaveProperty('bars');
     expect(s.provider.review).not.toHaveBeenCalled(); expect(JSON.stringify(s.store.save.mock.calls)).not.toContain('synthetic-key');
-    await s.service.dispose(); const next = s.create(); await next.review(position, signal());
+    await s.service.dispose(); const next = s.create(); const restored = await next.review(position, signal());
+    expect(restored.bars).toEqual(a.bars);
     expect(s.provider.reviewPosition).toHaveBeenCalledTimes(1);
     await next.review({...position, quantity: 11}, signal());
     await next.review({...position, side: 'short'}, signal());

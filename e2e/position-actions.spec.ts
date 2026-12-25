@@ -22,7 +22,7 @@ async function setup(page: Page, short = false, standalone = false, live = false
   await page.route('https://openrouter.ai/api/v1/chat/completions', route => {
     const schema = route.request().postDataJSON().response_format.json_schema.name; requests.push(schema);
     const opinion = schema === 'existing_position_opinion'
-      ? {assessment: 'caution', summary: 'Synthetic actionable analysis.', trend: 'Range.', protection: 'Review protection.', invalidation: 'Beyond the range.', strengths: [], concerns: [], alerts: [],
+      ? {assessment: 'caution', summary: 'Synthetic actionable analysis.', trend: 'Range.', protection: 'Review protection.', invalidation: 'Beyond the range.', strengths: [], concerns: [], alerts: [], chartReferences: [],
         actions: [{type: 'set_stop', price: short ? 105 : 95, fraction: null, reason: 'Beyond the range edge.'},
           {type: 'take_profit', price: short ? 90 : 110, fraction: .5, reason: 'At the next range boundary.'},
           {type: 'reduce', price: null, fraction: .25, reason: 'Reduce exposure while the thesis is uncertain.'}]}
@@ -39,6 +39,9 @@ async function setup(page: Page, short = false, standalone = false, live = false
   const analysis = page.getByRole('dialog', {name: 'SPY AI position analysis'});
   await analysis.getByRole('button', {name: 'Analyse position', exact: true}).click();
   await expect(analysis).toContainText('Synthetic actionable analysis.');
+  const chart = analysis.getByRole('region', {name: 'SPY reviewed daily chart'});
+  await expect(chart.locator('.tv-lightweight-charts')).toBeVisible();
+  await expect(chart).toContainText('Suggested stop'); await expect(chart).toContainText('Suggested take profit');
   expect(broker.writes).toEqual([]);
   return {broker, analysis, requests};
 }

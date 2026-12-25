@@ -15,11 +15,13 @@ for (const standalone of [false, true]) for (const short of [false, true]) test(
       .map(s => ({date: s.date, open: '09:30', close: '16:00'}))});
   });
   await page.route('**/v2/stocks/bars?*', route => route.fulfill({json: {bars: {SPY: daily.bars}, next_page_token: null}}));
-  const requests: any[] = [];
+  const requests: any[] = []; let evidenceDate = '', evidencePrice = 0, evidenceClose = 0, firstCandle = '', candleCount = 0;
   await page.route('https://openrouter.ai/api/v1/chat/completions', route => {
     const body = route.request().postDataJSON(); requests.push(body);
     expect(body.response_format.json_schema.name).toBe('existing_position_opinion');
     const data = JSON.parse(body.messages[1].content[0].text);
+    evidenceDate = data.candles[10][0]; evidencePrice = data.candles[10][2]; evidenceClose = data.candles[10][4];
+    firstCandle = data.candles[0][0]; candleCount = data.candles.length;
     expect(data.position).toMatchObject({symbol: 'SPY', side: short ? 'short' : 'long', quantity: requests.length === 1 ? 10 : 9,
       averageEntry: 100, stops: [{quantity: 5, stopPrice: short ? 105 : 95, status: 'held'}]});
     expect(data.trade).toBeUndefined(); expect(data.candles.at(-1)[0]).toBe('2026-09-17');
@@ -28,6 +30,7 @@ for (const standalone of [false, true]) for (const short of [false, true]) test(
       summary: 'Synthetic existing-position analysis.', trend: short ? 'A rebound threatens the short.' : 'The long is near resistance.',
       protection: 'The known stop is held and covers only part of the position.', invalidation: 'Watch the range boundary.',
       actions: [{type: 'hold', price: null, fraction: null, reason: 'Review the existing protection before changing it.'}],
+      chartReferences: [{label: 'Cited swing high', price: evidencePrice, date: evidenceDate}, {label: 'Volume event', price: null, date: evidenceDate}],
       strengths: [], concerns: ['Partial protection'], alerts: [{price: short ? 105 : 95, direction: short ? 'up' : 'down', label: 'Range boundary', reason: 'Prior range edge.'}]})}}], usage: {cost: .002}}});
   });
   await broker.connected(page); await openPortfolio(page);
@@ -42,6 +45,19 @@ for (const standalone of [false, true]) for (const short of [false, true]) test(
   await dialog.getByRole('button', {name: 'Analyse position', exact: true}).click();
   await expect(dialog).toContainText('Synthetic existing-position analysis.');
   await expect(dialog).toContainText('Partial protection'); expect(requests).toHaveLength(1);
+  const chart = dialog.getByRole('region', {name: 'SPY reviewed daily chart'});
+  await expect(chart.locator('.tv-lightweight-charts')).toBeVisible();
+  await expect(chart).toContainText(`${candleCount} completed daily candles`);
+  await expect(chart).toContainText('Average entry'); await expect(chart).toContainText('Broker snapshot'); await expect(chart).toContainText('held');
+  await chart.getByRole('button', {name: /Cited swing high/}).click();
+  await expect(chart.getByRole('status')).toContainText(evidenceDate);
+  await expect(chart.getByLabel('Selected daily candle')).toContainText(evidenceDate);
+  await expect(chart.getByLabel('Selected daily candle')).toContainText(`C $${evidenceClose.toFixed(2)}`);
+  await chart.screenshot({path: info.outputPath('position-analysis-chart.png')});
+  await chart.getByRole('button', {name: /Volume event/}).click();
+  await expect(chart.getByRole('status')).toContainText(evidenceDate);
+  await chart.getByRole('button', {name: 'Fit chart', exact: true}).click();
+  expect(firstCandle < evidenceDate).toBe(true); expect(requests).toHaveLength(1);
   const suggestions = dialog.getByRole('region', {name: 'SPY AI alert suggestions'});
   await expect(page.locator('#portfolio-alerts')).toContainText('0 active');
   await suggestions.getByRole('button', {name: 'Review alert'}).click();
@@ -75,6 +91,19 @@ for (const standalone of [false, true]) for (const short of [false, true]) test(
   await page.reload(); await unlock(page); await broker.ready(page); await openPortfolio(page); await open.click();
   await dialog.getByRole('button', {name: 'Analyse position', exact: true}).click();
   await expect(dialog).toContainText('Synthetic existing-position analysis.'); expect(requests).toHaveLength(1);
+  await expect(chart.locator('.tv-lightweight-charts')).toBeVisible();
+  await chart.getByRole('button', {name: /Cited swing high/}).click(); await expect(chart.getByRole('status')).toContainText(evidenceDate);
+  if (standalone && !short) {
+    await page.setViewportSize({width: 390, height: 844});
+    await expect(chart.locator('.tv-lightweight-charts')).toBeVisible();
+    expect(await page.evaluate(() => document.documentElement.scrollWidth)).toBeLessThanOrEqual(390);
+    expect(await dialog.evaluate(el => el.scrollWidth <= el.clientWidth)).toBe(true);
+    expect(await chart.getByLabel('Analysis chart references').evaluate(el => el.scrollWidth <= el.clientWidth)).toBe(true);
+    await chart.getByRole('button', {name: /Cited swing high/}).click();
+    await expect(chart.getByLabel('Selected daily candle')).toContainText(evidenceDate);
+    await chart.screenshot({path: info.outputPath('position-analysis-chart-mobile.png')});
+    await page.setViewportSize({width: 1440, height: 1100});
+  }
   await dialog.getByRole('button', {name: 'Close', exact: true}).click();
   broker.positions[0].qty = short ? '-9' : '9';
   await page.getByRole('button', {name: 'Reconcile', exact: true}).click();

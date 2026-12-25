@@ -1,9 +1,11 @@
-import { useLayoutEffect, useRef, useState } from 'preact/hooks';
+import { useLayoutEffect, useMemo, useRef, useState } from 'preact/hooks';
 import type { Session } from '../app/session';
 import type { Position } from '../core/types';
 import type { AiFinding } from '../research/types';
 import type { PositionAction } from '../research/position-actions';
-import { heldPosition, type HeldPosition, type PositionFinding } from '../research/position-types';
+import { heldPosition, type HeldPosition, type PositionReview } from '../research/position-types';
+import { ResearchChart } from './research-chart';
+import { positionChartLevels } from './position-chart-levels';
 import { AiAlertSuggestions } from './ai-alert-suggestions';
 import { PositionStop } from './position-stop';
 import { PositionExit } from './position-exit';
@@ -41,7 +43,8 @@ export function PositionAnalysis({session, symbol, close}: {session: Session; sy
   let terms: HeldPosition | undefined, termsError = '';
   try {if (position) terms = heldPosition(position, portfolio.orders); else termsError = 'This position is no longer open.';}
   catch (e) {termsError = e instanceof Error ? e.message : 'Position unavailable.';}
-  const review = useReview<PositionFinding>(JSON.stringify(terms), settings.revision), result = review.finding, o = result?.opinion;
+  const review = useReview<PositionReview>(JSON.stringify(terms), settings.revision), result = review.finding, o = result?.opinion;
+  const levels = useMemo(() => result ? positionChartLevels(result) : [], [result]);
   const enabled = settings.configured && settings.opinionsEnabled && !settings.saving;
   const reviewOrders = () => {close(); openPortfolio('orders', symbol);};
   if (ticket && ticket.action.type !== 'hold') {
@@ -50,7 +53,7 @@ export function PositionAnalysis({session, symbol, close}: {session: Session; sy
       ? <PositionStop session={session} position={captured} recommendation={{price: action.price, reason: action.reason, asOf}} close={back} notice={setNotice} reviewOrders={reviewOrders}/>
       : <PositionExit session={session} position={captured} recommendation={{quantity: exitSize(Math.abs(captured.qty), action.fraction), price: action.price, reason: action.reason, asOf}} close={back} notice={setNotice} reviewOrders={reviewOrders}/>;
   }
-  return <div class="modal-backdrop"><section class="panel ai-research-dialog" role="dialog" aria-modal="true" aria-label={`${symbol} AI position analysis`}
+  return <div class="modal-backdrop"><section class={`panel ai-research-dialog${result ? ' ai-position-dialog' : ''}`} role="dialog" aria-modal="true" aria-label={`${symbol} AI position analysis`}
     onKeyDown={e => {if (e.key === 'Escape') close();}}>
     <header><h2>AI position analysis · {symbol}</h2><button autoFocus type="button" onClick={close}>Close</button></header>
     {terms && <p>{terms.side.toUpperCase()} · {number(terms.quantity)} shares · Average entry {chartPrice(symbol, terms.averageEntry)} · {terms.stops.length} known stop {terms.stops.length === 1 ? 'order' : 'orders'}</p>}
@@ -60,7 +63,9 @@ export function PositionAnalysis({session, symbol, close}: {session: Session; sy
     <button class="primary" disabled={!enabled || !terms || review.busy} onClick={() => {if (terms) void review.run(signal => session.positionReviews.review(terms!, signal));}}>
       {review.busy ? 'Analysing position…' : result ? 'Refresh analysis' : 'Analyse position'}</button>
     {review.error && <p role="alert">{review.error}</p>}
-    {result && o && <div class="ai-position-result">
+    {result && o && <div class="ai-position-layout">
+      <ResearchChart key={result.fingerprint} symbol={symbol} bars={result.bars} levels={levels} asOf={result.asOf}/>
+      <div class="ai-position-result">
       <h3>{assessments[o.assessment]}</h3><p>{o.summary}</p>
       {o.actions && position && <section class="ai-position-actions" aria-label={`${symbol} suggested actions`}>
         <h3>Suggested actions</h3>
@@ -82,7 +87,7 @@ export function PositionAnalysis({session, symbol, close}: {session: Session; sy
       {!!o.concerns.length && <><strong>Concerns</strong><ul>{o.concerns.map(s => <li key={s}>{s}</li>)}</ul></>}
       <ResearchStamp finding={result}/>
       <AiAlertSuggestions key={result.fingerprint} symbol={symbol} suggestions={o.alerts}/>
-    </div>}
+    </div></div>}
   </section></div>;
 }
 

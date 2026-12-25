@@ -16,6 +16,7 @@ describe('OpenRouter boundary', () => {
     const opinion = {assessment: 'caution', summary: 'Partial stop coverage.', trend: 'Support below.', protection: 'One share is not covered by the known stop.',
       invalidation: 'Above resistance.', strengths: [], concerns: ['Partial coverage'],
       actions: [{type: 'set_stop', price: 105, fraction: null, reason: 'Review partial coverage at resistance.'}],
+      chartReferences: [{label: 'Range high', price: 100, date: '2026-09-15'}],
       alerts: [{price: 105, direction: 'up', label: 'Resistance', reason: 'Prior high.'}]};
     const request = vi.fn<typeof fetch>().mockResolvedValue(response(success(JSON.stringify(opinion))));
     const result = await new OpenRouter(request).reviewPosition('key', 'vendor/vision', position as HeldPosition, bars, image, new AbortController().signal);
@@ -23,10 +24,13 @@ describe('OpenRouter boundary', () => {
     const body = JSON.parse(request.mock.calls[0][1]!.body as string), data = JSON.parse(body.messages[1].content[0].text);
     expect(body.response_format.json_schema.name).toBe('existing_position_opinion');
     expect(body.response_format.json_schema.schema.required).toContain('actions');
+    expect(body.response_format.json_schema.schema.required).toContain('chartReferences');
     expect(data.position).toMatchObject({side: 'short', quantity: 3, stops: [{quantity: 2, stopPrice: 105}]});
     expect(data.trade).toBeUndefined(); expect(JSON.stringify(body)).not.toContain('private-'); expect(body.tools).toBeUndefined();
     request.mockResolvedValue(response(success(JSON.stringify({...opinion, alerts: [{price: '105'}]}))));
     await expect(new OpenRouter(request).reviewPosition('key', 'vendor/vision', position as HeldPosition, bars, image, new AbortController().signal)).rejects.toThrow('invalid alert');
+    request.mockResolvedValue(response(success(JSON.stringify({...opinion, chartReferences: [{label: 'Invented session', price: 100, date: '2026-09-16'}]}))));
+    await expect(new OpenRouter(request).reviewPosition('key', 'vendor/vision', position as HeldPosition, bars, image, new AbortController().signal)).rejects.toThrow('invalid chart references');
   });
   it('whitelists trade terms and validates structured opinions before returning them', async () => {
     const trade = {symbol: 'SPY', side: 'sell', purpose: 'exit', type: 'limit', quantity: 2, limitPrice: 100, stopPrice: null,
