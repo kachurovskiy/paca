@@ -1,4 +1,5 @@
 import type { Quote, Timeframe } from '../core/types';
+import { chartOnly } from '../core/chart-symbol';
 import { crossed, type ChartAlert, type PriceAlert } from '../charting/workspace';
 import { alertBarTime, freshAlertQuote, trendlineData, trendlinePrice, TrendlineCrossings, type AlertTimelines } from '../charting/trendline-alerts';
 import type { Market } from '../market/service';
@@ -83,6 +84,9 @@ export class AlertService {
       let state = 'Watching', priceAt: ((quote: Quote) => number | undefined) | undefined, price: number | undefined;
       if (primary.error || comparison?.error) state = 'Candle data unavailable';
       else if (!primary.ready || comparison && !comparison.ready) state = 'Loading candles';
+      else if (!chartOnly(alert.symbol) && !alert.line.extended && /(?:Min|Hour)$/.test(timeframe)
+        && !primary.calendar)
+        state=primary.calendarLoading?'Loading calendar':'Calendar data unavailable';
       else if (primary.history[0]?.time > earliest) state = primary.moreHistory ? 'Loading earlier anchors' : 'Earlier anchors unavailable';
       else if (comparison && comparison.moreHistory && comparison.history[0]?.time > earliest) state = 'Loading earlier anchors';
       else {
@@ -91,7 +95,8 @@ export class AlertService {
         if (earliest < (times[0] ?? Infinity)) state = primary.moreHistory ? 'Loading earlier anchors' : 'Earlier anchors unavailable';
         else {
           if (bars.length) timelines[alert.id] = {times, latest: bars.at(-1)!.time};
-          if (!live) state = 'Waiting for live price';
+          if (regularOnly && (primary.calendarError || comparison?.calendarError)) state = 'Calendar data unavailable';
+          else if (!live) state = 'Waiting for live price';
           else if (regularOnly && !regular({time: Date.parse(quote.timestamp) / 1000})) state = 'Outside regular session';
           else if (alertBarTime(quote, timeframe, bars) === undefined) state = 'Waiting for current bar';
           else {

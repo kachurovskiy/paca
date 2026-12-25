@@ -151,7 +151,22 @@ it('retains downloaded candles if their calendar is temporarily unavailable',asy
   const store=new CandleSubscriptions(async()=>[bar(17)],source,undefined,async()=>{throw new Error('Calendar offline');}); stores.push(store);
   const subscription=store.subscribe('SPY','1Hour',vi.fn()); await settle();
   expect(subscription.model.bars).toHaveLength(1);
-  expect(subscription.model.error).toContain('Calendar offline');
+  expect(subscription.model.error).toBe('');expect(subscription.model.loading).toBe(false);
+  expect(subscription.model.calendarError).toContain('Calendar offline');
+});
+
+it('renders restored regular candles and retries only calendar metadata while candles are settled',async()=>{
+  vi.setSystemTime(Date.parse('2026-09-19T12:00Z'));
+  const calendar=new SessionCalendar(['2026-09-17','2026-09-18','2026-09-21'].map(date=>({date,open:Date.parse(date+'T13:30Z'),close:Date.parse(date+'T20:00Z')})));
+  const metadata=vi.fn<NonNullable<ConstructorParameters<typeof CandleSubscriptions>[3]>>()
+    .mockImplementationOnce(async(_s,_bars,_signal,cached)=>{cached?.(calendar);throw new Error('Calendar offline');}).mockResolvedValue(calendar);
+  const read=vi.fn(async()=>[bar(17)]),store=new CandleSubscriptions(read,source,undefined,metadata);stores.push(store);
+  const selected=store.subscribe('SPY','1Hour',vi.fn());await settle();
+  expect(selected.model.bars.filter(selected.model.calendar!.regularCandle)).toHaveLength(1);
+  expect(selected.model.error).toBe('');expect(selected.model.calendarError).toBe('Calendar offline');
+  await vi.advanceTimersByTimeAsync(30_000);
+  expect(metadata).toHaveBeenCalledTimes(2);expect(read).toHaveBeenCalledOnce();expect(selected.model.calendarError).toBe('');
+  await vi.advanceTimersByTimeAsync(60_000);expect(metadata).toHaveBeenCalledTimes(2);expect(read).toHaveBeenCalledOnce();
 });
 
 it('stops closed-session polls, resumes at the next open, and gives a joined chart priority over an alert',async()=>{

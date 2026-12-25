@@ -70,14 +70,17 @@ export function ChartPane({ services, config, active, maximized, tool, magnet, l
   const [hoverTime,setHoverTime]=useState<number>();
   const compared = useChartHistory(services.market, config.compare, config.timeframe);
   const primary = useChartHistory(services.market, config.symbol, config.timeframe, compared.loadOlder);
-  const {history, loading, loadingOlder, moreHistory, loadOlder, source, ready} = primary;
+  const {history, loading, loadingOlder, moreHistory, loadOlder, source} = primary;
   const comparison = compared.history;
-  const error = primary.error || (compared.error && `Compare ${config.compare}: ${compared.error}`);
   const cryptoPair=isCryptoPair(config.symbol);
   const ref=reference(config.symbol), observation=isObservation(config.symbol);
+  const needsCalendar=!cryptoPair&&!ref&&!config.extended&&INTERVALS.find(t=>t.value===config.timeframe)!.seconds<86400;
+  const ready=primary.ready&&(!needsCalendar||!!primary.calendar&&!primary.calendarError);
+  const error = primary.error || (needsCalendar&&primary.calendarError&&`Session calendar unavailable. ${primary.calendarError}`)
+    || (compared.error && `Compare ${config.compare}: ${compared.error}`);
   const studies=useMemo(()=>ref?config.indicators.filter(i=>!['volume','vwap','vwapbands'].includes(i.type)):config.indicators,[ref,config.indicators]);
   const calendarRef=useRef(primary.calendar); calendarRef.current=primary.calendar;
-  const visibleHistory=useMemo(()=>cryptoPair||ref||config.extended||INTERVALS.find(t=>t.value===config.timeframe)!.seconds>=86400?history:history.filter(b=>primary.calendar?.regularCandle(b)??false),[history,primary.calendar,config.timeframe,config.extended,cryptoPair,ref]);
+  const visibleHistory=useMemo(()=>needsCalendar?history.filter(b=>primary.calendar?.regularCandle(b)??false):history,[history,primary.calendar,needsCalendar]);
   const [hover,setHover]=useState<Candle>(), [now,setNow]=useState(Date.now());
   const {replay,setReplay,playing,setPlaying,speed,setSpeed,toggleReplay}=useChartReplay(source,visibleHistory.length,replayChanged);
   const [menu,setMenu]=useState<MenuSpec>();

@@ -16,6 +16,7 @@ import { MarketCalendar } from './calendar';
 import { ReadScheduler } from './read-scheduler';
 import { marketRefreshDue, settledMarketSince } from './refresh-policy';
 import { SessionCalendar } from '../core/session-calendar';
+import type { CalendarStore } from './calendar-store';
 
 export interface MarketModel { quotes: Readonly<Record<string, Quote>>; status: string; error: string; feed: StockFeed;
   historyVersion: Readonly<Record<string, number>>; cacheWarning?: string; cryptoLive?: boolean; cryptoPairs?: readonly string[] }
@@ -47,7 +48,7 @@ export class Market {
   readonly history: Pick<ChartHistory, 'range'>;
   model: MarketModel;
   constructor(private readonly reads: MarketReads, private readonly stream: MarketStream, private readonly routeFeed: (feed: StockFeed) => void,
-    private readonly now: () => number = Date.now, store?: CandleStore, batchReads?: BatchMarketReads) {
+    private readonly now: () => number = Date.now, store?: CandleStore, batchReads?: BatchMarketReads, calendarStore?: CalendarStore) {
     this.reads = Object.freeze<MarketReads>({
       getBars:(symbol,timeframe,options)=>this.scheduler.run(signal=>reads.getBars(symbol,timeframe,{...options,signal}),()=>this.candles?.priority(symbol,timeframe)??'visible',options?.signal),
       getSnapshots:symbols=>this.scheduler.run(()=>reads.getSnapshots(symbols),'alert'),
@@ -69,19 +70,22 @@ export class Market {
       this.publish();
     },this.batch?.bars.bind(this.batch),async(series,at,signal)=>{
       if(!this.calendar || (series.feed!=='sip' && series.feed!=='boats'))return undefined;
-      await this.calendar.get(nextDate(new Date(at).toISOString().slice(0,10),-14),nextDate(new Date(at).toISOString().slice(0,10),7),signal);
+      try { await this.calendar.get(nextDate(new Date(at).toISOString().slice(0,10),-14),nextDate(new Date(at).toISOString().slice(0,10),7),signal); }
+      catch { signal.throwIfAborted(); return undefined; }
       return settledMarketSince(this.calendar.current,series.feed,at);
     });
     this.history = Object.freeze({range:this.charts.range.bind(this.charts)});
     this.candles = new CandleSubscriptions(this.bars.bind(this), (symbol, timeframe) => {
       const intraday = timeframe.endsWith('Min') || timeframe.endsWith('Hour');
       return `${symbol}/${timeframe}/${chartFeed(symbol, intraday ? this.feed : 'sip')}/${this.model.historyVersion[symbol] ?? 0}`;
-    }, symbol => this.model.quotes[symbol],async(symbol,bars,signal)=>{
+    }, symbol => this.model.quotes[symbol],async(symbol,bars,signal,onCached)=>{
       if(chartOnly(symbol)||!this.calendar||!bars.length)return undefined;
       const from=nextDate(bars[0].t.slice(0,10),-1),to=nextDate(new Date(Math.max(this.now(),Date.parse(bars.at(-1)!.t))).toISOString().slice(0,10),7);
-      return new SessionCalendar(await this.calendar.get(from,to,signal));
+      return new SessionCalendar(await this.calendar.get(from,to,signal,()=>{
+        if(this.calendar?.cached(from,bars.at(-1)!.t.slice(0,10)))onCached?.(this.calendar.current!);
+      }));
     },now);
-    if (this.batch) this.calendar = new MarketCalendar(this.batch.calendar.bind(this.batch),now);
+    if (this.batch) this.calendar = new MarketCalendar(this.batch.calendar.bind(this.batch),now,calendarStore);
     this.unsubscribe = stream.addListener({
       onStatus: (status, error) => {
         if (this.disposed) return;

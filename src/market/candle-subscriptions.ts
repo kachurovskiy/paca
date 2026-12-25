@@ -10,6 +10,7 @@ import type { SessionCalendar } from '../core/session-calendar';
 export type CandleState = Readonly<{
   source: string; bars: readonly Candle[]; loading: boolean; loadingOlder: boolean; moreHistory: boolean; error: string;
   calendar?: SessionCalendar;
+  calendarError?: string; calendarLoading?: boolean;
 }>;
 export interface CandleSubscription {
   readonly model: CandleState;
@@ -22,9 +23,10 @@ interface Entry {
   symbol: string; timeframe: Timeframe; model: CandleState; listeners: Map<Listener,ReadPriority>; refreshedAt: number; retryAt: number; failures: number; controller: AbortController;
   history?: Bar[];
   timer?: ReturnType<typeof setInterval>; refreshing?: Promise<void>; extending?: Promise<void>;
+  calendarRequest?: {history:Bar[];promise:Promise<void>}; calendarRetryAt?:number; calendarFailures?:number;
 }
 const initial = (source: string, symbol: string): CandleState =>
-  ({source, bars: [], loading: true, loadingOlder: false, moreHistory: !isObservation(symbol), error: ''});
+  ({source, bars: [], loading: true, loadingOlder: false, moreHistory: !isObservation(symbol), error: '',calendar:undefined,calendarError:'',calendarLoading:false});
 
 /** One canonical live series and refresh schedule. Raw storage and read coalescing remain in ChartHistory. */
 export class CandleSubscriptions {
@@ -34,7 +36,7 @@ export class CandleSubscriptions {
   private joins = 0;
   constructor(private readonly read: Read, readonly source: (symbol: string, timeframe: Timeframe) => string,
     private readonly quote: (symbol: string) => Quote | undefined = () => undefined,
-    private readonly calendar?: (symbol: string, bars: Bar[], signal: AbortSignal) => Promise<SessionCalendar | undefined>,
+    private readonly calendar?: (symbol: string, bars: Bar[], signal: AbortSignal, cached?: (calendar:SessionCalendar)=>void) => Promise<SessionCalendar | undefined>,
     private readonly now: () => number = Date.now) {}
 
   subscribe(ticker: string, timeframe: Timeframe, listener: Listener, priority: ReadPriority = 'visible'): CandleSubscription {
@@ -79,6 +81,7 @@ export class CandleSubscriptions {
       }
       entry.controller.abort(); entry.controller = new AbortController();
       entry.refreshing = entry.extending = entry.history = undefined;
+      entry.calendarRequest=undefined;entry.calendarRetryAt=entry.calendarFailures=0;
       entry.refreshedAt=entry.retryAt=entry.failures=0;
       this.publish(entry, initial(source, entry.symbol));
       void this.refresh(entry, 'initial');
@@ -104,8 +107,12 @@ export class CandleSubscriptions {
     if (entry.refreshing || entry.extending) return entry.refreshing ?? entry.extending!;
     if (entry.controller.signal.aborted) return Promise.resolve();
     const {signal} = entry.controller;
-    if (reason==='poll' && (this.now()<entry.retryAt || (!entry.model.error && !!entry.model.bars.length && !marketRefreshDue(entry.model.calendar,
-      chartFeed(entry.symbol,entry.model.source.includes('/boats/')?'boats':'sip'),entry.refreshedAt,this.now())))) return Promise.resolve();
+    if(reason==='poll') {
+      if(this.now()<entry.retryAt)return Promise.resolve();
+      if(!entry.model.error && !!entry.model.bars.length && !marketRefreshDue(entry.model.calendar,
+        chartFeed(entry.symbol,entry.model.source.includes('/boats/')?'boats':'sip'),entry.refreshedAt,this.now()))
+        return entry.model.calendarError && entry.history?this.loadCalendar(entry,entry.history,signal):Promise.resolve();
+    }
     const pending = Promise.resolve().then(async () => {
       if (signal.aborted) return;
       this.reads[reason]++;
@@ -113,14 +120,13 @@ export class CandleSubscriptions {
         const bars = await this.read(entry.symbol, entry.timeframe, signal, false, entry.model.loading ? bars => {
           if (!signal.aborted) {
             this.history(entry, bars);
-            void this.loadCalendar(entry,bars,signal).catch(() => { /* The full read reports failures below. */ });
+            void this.loadCalendar(entry,bars,signal);
           }
         } : undefined);
-        if (!signal.aborted) this.history(entry,bars);
-        const calendar = await this.loadCalendar(entry,bars,signal);
         if (!signal.aborted) {
           entry.refreshedAt=this.now(); entry.retryAt=entry.failures=0;
-          this.history(entry, bars, {loading: false, error: '',calendar});
+          this.history(entry, bars, {loading: false, error: ''});
+          await this.loadCalendar(entry,bars,signal);
         }
       } catch (error) { if (!signal.aborted) this.failed(entry, error); }
     }).finally(() => { if (entry.refreshing === pending) entry.refreshing = undefined; });
@@ -139,9 +145,8 @@ export class CandleSubscriptions {
       try {
         const bars = await this.read(entry.symbol, entry.timeframe, signal, true);
         if (!signal.aborted) this.history(entry,bars);
-        const calendar = await this.loadCalendar(entry,bars,signal);
+        await this.loadCalendar(entry,bars,signal);
         if (!signal.aborted) this.history(entry, bars, {loading: false, error: '',
-          calendar,
           moreHistory: !!bars.length && (first === undefined || Date.parse(bars[0].t) / 1000 < first)});
       } catch (error) { if (!signal.aborted) this.failed(entry, error); }
     }).finally(() => {
@@ -153,10 +158,24 @@ export class CandleSubscriptions {
     this.publish(entry, {loadingOlder: true});
     return pending;
   }
-  private async loadCalendar(entry: Entry, bars: Bar[], signal: AbortSignal) {
-    const calendar = await this.calendar?.(entry.symbol,bars,signal);
-    if (!signal.aborted && entry.history === bars) this.publish(entry,{calendar});
-    return calendar;
+  private loadCalendar(entry: Entry, bars: Bar[], signal: AbortSignal):Promise<void> {
+    if(!this.calendar || signal.aborted || this.now()<(entry.calendarRetryAt??0))return Promise.resolve();
+    if(entry.calendarRequest?.history===bars)return entry.calendarRequest.promise;
+    const active=()=>!signal.aborted && entry.history===bars;
+    this.publish(entry,{calendarLoading:true});
+    const promise=Promise.resolve().then(async()=>{
+      try {
+        const calendar=await this.calendar!(entry.symbol,bars,signal,calendar=>{if(active())this.publish(entry,{calendar});});
+        if(active()) {entry.calendarRetryAt=entry.calendarFailures=0;this.publish(entry,{calendar,calendarError:'',calendarLoading:false});}
+      }catch(error){
+        if(active()) {
+          const failures=entry.calendarFailures??0;entry.calendarFailures=failures+1;
+          entry.calendarRetryAt=this.now()+Math.min(300_000,30_000*2**Math.min(failures,4));
+          this.publish(entry,{calendarLoading:false,calendarError:error instanceof Error?error.message:'Session calendar unavailable.'});
+        }
+      }
+    }).finally(()=>{if(entry.calendarRequest?.promise===promise)entry.calendarRequest=undefined;});
+    entry.calendarRequest={history:bars,promise};return promise;
   }
   private failed(entry: Entry, error: unknown) {
     entry.retryAt=this.now()+Math.min(300_000,30_000*2**Math.min(entry.failures++,4));

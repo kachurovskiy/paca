@@ -20,13 +20,14 @@ const cleanup: (() => Promise<void>)[] = [];
 const settle = () => vi.advanceTimersByTimeAsync(0);
 beforeEach(() => { vi.useFakeTimers(); vi.setSystemTime(at); });
 afterEach(async () => { for (const stop of cleanup.splice(0)) await stop(); vi.useRealTimers(); });
-function setup(alerts: ChartAlert[], read = vi.fn<ConstructorParameters<typeof CandleSubscriptions>[0]>(async () => bars), close=open+6.5*3600_000) {
+function setup(alerts: ChartAlert[], read = vi.fn<ConstructorParameters<typeof CandleSubscriptions>[0]>(async () => bars), close=open+6.5*3600_000,
+  calendar:ConstructorParameters<typeof CandleSubscriptions>[3]=async()=>new SessionCalendar([{date:'2026-09-17',open,close}])) {
   const initial = initialWorkspace(['SPY']); initial.alerts = alerts;
   const vault = {get: () => initial, set: vi.fn(async (_key: string, _value: unknown) => {})};
   const workspace = new WorkspaceStore(vault, ['SPY']), listeners = new Set<() => void>();
   const market = {model: {quotes: {SPY: quote(101)}, status: 'ready', error: '', feed: 'sip', historyVersion: {}} as MarketModel,
     subscribe: (listener: () => void) => { listeners.add(listener); return () => listeners.delete(listener); },
-    candles: new CandleSubscriptions(read, (s, tf) => `${s}/${tf}/sip/0`, (symbol): Quote | undefined => market.model.quotes[symbol], async () => new SessionCalendar([{date: '2026-09-17', open, close}]))};
+    candles: new CandleSubscriptions(read, (s, tf) => `${s}/${tf}/sip/0`, (symbol): Quote | undefined => market.model.quotes[symbol], calendar)};
   const service = new AlertService(market, workspace);
   const publish = () => { market.candles.sync(); listeners.forEach(listener => listener()); };
   const send = async (value: number) => {
@@ -122,4 +123,17 @@ it('queues every simultaneous crossing and preserves later events until individu
   expect(service.model.notifications.map(event=>event.alert.id)).toEqual(['later']);
   service.acknowledge(service.model.notifications[0].id);expect(service.model.notifications).toEqual([]);
   await send(107);expect(service.model.notifications).toEqual([]);
+});
+
+it('keeps saved regular alert geometry but pauses crossings on calendar failure without blocking extended alerts',async()=>{
+  const regular=line();regular.id='regular';regular.line.extended=false;
+  const cached=new SessionCalendar([{date:'2026-09-17',open,close:open+6.5*3600_000}]);
+  const {service,workspace,send}=setup([regular,line()],undefined,undefined,async(_symbol,_bars,_signal,onCached)=>{
+    onCached?.(cached);throw new Error('Calendar offline');
+  });
+  await settle();expect(service.model.timelines.regular).toBeDefined();
+  expect(service.model.statuses.regular).toBe('Calendar data unavailable');expect(service.model.statuses.line).toBe('Watching');
+  await send(103);
+  expect(workspace.model.workspace.alerts.find(alert=>alert.id==='regular')?.triggeredAt).toBeUndefined();
+  expect(workspace.model.workspace.alerts.find(alert=>alert.id==='line')?.triggeredAt).toBeTruthy();
 });

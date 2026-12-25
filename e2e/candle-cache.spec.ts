@@ -1,6 +1,21 @@
 import { expect, test, type Route } from '@playwright/test';
 import { BrokerFixture, unlock } from './support/broker';
 
+test('regular-hours candles restore with their calendar after reload during a calendar outage',async({page})=>{
+  const broker=new BrokerFixture();await broker.install(page);await broker.connected(page);
+  const chart=page.locator('[data-chart-id="chart-1"]');
+  await page.getByLabel('Ext',{exact:true}).uncheck();
+  await expect(chart.locator('.bar-count')).toHaveText(/[1-9][\d,]* bars/);
+  await broker.advance(page,2*3600_000);
+  await page.route('**/v2/calendar?*',route=>route.fulfill({status:403,json:{message:'Calendar temporarily unavailable'}}));
+  await page.reload();await unlock(page);await broker.ready(page);
+  await page.getByLabel('Ext',{exact:true}).uncheck();
+  await expect(chart.locator('.bar-count')).toHaveText(/[1-9][\d,]* bars/);
+  await expect(chart.locator('.chart-error')).toContainText('Session calendar unavailable');
+  await expect(chart.locator('.chart-ohlc')).toContainText('O ');
+  expect(broker.errors).toEqual([]);expect(broker.writes).toEqual([]);
+});
+
 test('standalone restores earlier candles before a refresh and clears just the requested ticker across intervals', async ({page}, info) => {
   test.setTimeout(60_000);
   const broker = new BrokerFixture();
