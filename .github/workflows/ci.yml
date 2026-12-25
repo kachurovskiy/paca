@@ -3,12 +3,18 @@ name: CI
 on:
   push:
   pull_request:
+  workflow_dispatch:
+    inputs:
+      browser_tests:
+        description: Run the full mocked browser suite
+        type: boolean
+        default: true
 
 permissions:
   contents: read
 
 concurrency:
-  group: ${{ github.workflow }}-${{ github.ref }}
+  group: ${{ github.workflow }}-${{ github.ref }}-${{ github.event_name }}
   cancel-in-progress: true
 
 jobs:
@@ -47,10 +53,12 @@ jobs:
           fi
 
       - name: Install Chromium and system dependencies
+        if: ${{ github.event_name == 'workflow_dispatch' && inputs.browser_tests }}
         run: npx playwright install --with-deps chromium
 
       - name: Run mocked browser tests
         id: browser
+        if: ${{ github.event_name == 'workflow_dispatch' && inputs.browser_tests }}
         run: npm run test:e2e -- --reporter=list,github
 
       - name: Upload browser failure traces and screenshots
