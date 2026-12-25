@@ -2,13 +2,30 @@ import { describe, expect, it, vi } from 'vitest';
 import { OpenRouter } from './openrouter';
 import { parseIdea, rewardRisk } from './types';
 import type { PendingTrade } from './opinion-types';
+import type { HeldPosition } from './position-types';
 
-const idea = {direction: 'long', pattern: 'Range breakout', summary: 'Price consolidates below resistance.', trigger: 'Close above 100 with volume.', invalidation: 'Below 95.', entry: 100, stop: 95, target: 110};
+const idea = {direction: 'long', pattern: 'Range breakout', summary: 'Price consolidates below resistance.', trigger: 'Close above 100 with volume.', invalidation: 'Below 95.', entry: 100, stop: 95, target: 110, alerts: []};
 const bars = [{time: 1789473600, open: 98, high: 100, low: 97, close: 99, volume: 1000}];
 const image = 'data:image/png;base64,cHVibGljLWNoYXJ0';
 const success = (content = JSON.stringify(idea), finish = 'stop') => ({choices: [{finish_reason: finish, message: {content}}], usage: {cost: .002}});
 const response = (value: unknown, status = 200) => new Response(JSON.stringify(value), {status, headers: {'Content-Type': 'application/json'}});
 describe('OpenRouter boundary', () => {
+  it('sends an existing holding as position context with stop terms, without private broker or account data', async () => {
+    const position = {symbol: 'SPY', side: 'short', quantity: 3, averageEntry: 102, accountId: 'private-account',
+      stops: [{type: 'stop', quantity: 2, stopPrice: 105, limitPrice: null, status: 'new', id: 'private-stop'}]};
+    const opinion = {assessment: 'caution', summary: 'Partial stop coverage.', trend: 'Support below.', protection: 'One share is not covered by the known stop.',
+      invalidation: 'Above resistance.', strengths: [], concerns: ['Partial coverage'],
+      alerts: [{price: 105, direction: 'up', label: 'Resistance', reason: 'Prior high.'}]};
+    const request = vi.fn<typeof fetch>().mockResolvedValue(response(success(JSON.stringify(opinion))));
+    const result = await new OpenRouter(request).reviewPosition('key', 'vendor/vision', position as HeldPosition, bars, image, new AbortController().signal);
+    expect(result).toEqual({opinion, cost: .002});
+    const body = JSON.parse(request.mock.calls[0][1]!.body as string), data = JSON.parse(body.messages[1].content[0].text);
+    expect(body.response_format.json_schema.name).toBe('existing_position_opinion');
+    expect(data.position).toMatchObject({side: 'short', quantity: 3, stops: [{quantity: 2, stopPrice: 105}]});
+    expect(data.trade).toBeUndefined(); expect(JSON.stringify(body)).not.toContain('private-'); expect(body.tools).toBeUndefined();
+    request.mockResolvedValue(response(success(JSON.stringify({...opinion, alerts: [{price: '105'}]}))));
+    await expect(new OpenRouter(request).reviewPosition('key', 'vendor/vision', position as HeldPosition, bars, image, new AbortController().signal)).rejects.toThrow('invalid alert');
+  });
   it('whitelists trade terms and validates structured opinions before returning them', async () => {
     const trade = {symbol: 'SPY', side: 'sell', purpose: 'exit', type: 'limit', quantity: 2, limitPrice: 100, stopPrice: null,
       attachedStop: null, takeProfit: null, timeInForce: 'day', extendedHours: false, accountId: 'private-account', clientOrderId: 'private-order'};

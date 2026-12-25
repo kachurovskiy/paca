@@ -1,14 +1,6 @@
 import { automaticLimitPrice } from '../core/auto-order';
-import { isWorkingOrder } from '../core/orders';
-import type { Candle, Order, Position } from '../core/types';
-
-/** Include nested and flat broker stops once; pending stops still block duplicates. */
-export function positionStops(position: Position, orders: readonly Order[]): Order[] {
-  const side = position.side === 'long' ? 'sell' : 'buy';
-  return [...new Map(orders.flatMap(order => [order, ...(order.legs ?? [])])
-    .filter(order => order.symbol === position.symbol && order.side === side && isWorkingOrder(order.status)
-      && ['stop', 'stop_limit', 'trailing_stop'].includes(order.type)).map(order => [order.id, order])).values()];
-}
+import type { Candle, Position } from '../core/types';
+export { positionStops } from '../core/orders';
 
 const exchangeDate = new Intl.DateTimeFormat('en-CA', {timeZone:'America/New_York', year:'numeric', month:'2-digit', day:'2-digit'});
 export interface StopSuggestion { price: number; basis: 'atr' | 'percent'; distance: number }

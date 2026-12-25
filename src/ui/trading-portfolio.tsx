@@ -11,6 +11,7 @@ import { INTERVALS } from '../charting/workspace';
 import { OrdersPanel } from './orders';
 import { UncertainOrders } from './uncertain-orders';
 import { PositionStop } from './position-stop';
+import { PositionAnalysis } from './ai-research';
 import { EmptyRow, Pnl } from './controls';
 import { chartPrice, money, number, useFeature } from './hooks';
 import { useTradingWorkspace } from './trading-workspace';
@@ -21,6 +22,7 @@ export function TradingPortfolio({session}:{session:Session}) {
   const {workspace,setWorkspace,alertStatuses,rearmAlert,setNotice,portfolioSection,setPortfolioSection,
     portfolioSymbol:symbol,setPortfolioSymbol,orderFilter,setOrderFilter,openStockChart,openPortfolio}=useTradingWorkspace();
   const [ticker,setTicker]=useState(symbol),[closing,setClosing]=useState<Position>(),[protecting,setProtecting]=useState<Position>();
+  const [analysing,setAnalysing]=useState<string>();
   useLayoutEffect(()=>setTicker(symbol),[symbol]);
   const [busy,setBusy]=useState(false),sending=useRef(false);
   useLayoutEffect(()=>{
@@ -58,7 +60,8 @@ export function TradingPortfolio({session}:{session:Session}) {
           <td>{!stockPosition(p)?'—':positionStops(p,portfolio.orders).length
             ?<button class="text-button" onClick={()=>openPortfolio('orders',p.symbol)}>View stop</button>
             :<button disabled={busy} onClick={()=>setProtecting(p)}>Add stop</button>}</td>
-          <td><button disabled={!stockPosition(p)||locked||busy} title={!stockPosition(p)?'Only US stock and ETF positions can be traded here':undefined} onClick={()=>setClosing(p)}>{p.side==='short'?'Cover':'Close'}</button></td></tr>)}
+          <td>{stockPosition(p)&&<button aria-label={`Analyse ${p.symbol} position with AI`} onClick={()=>setAnalysing(p.symbol)}>AI analysis</button>}
+            <button disabled={!stockPosition(p)||locked||busy} title={!stockPosition(p)?'Only US stock and ETF positions can be traded here':undefined} onClick={()=>setClosing(p)}>{p.side==='short'?'Cover':'Close'}</button></td></tr>)}
           {!positions.length&&<EmptyRow columns={9}>{symbol?`No open positions in ${symbol}`:'No open positions'}</EmptyRow>}</tbody></table></div>
     </section>
     <section class="portfolio-panel" id="portfolio-orders" aria-label="Orders">
@@ -82,6 +85,7 @@ export function TradingPortfolio({session}:{session:Session}) {
     </div>
     {closing&&<ClosePosition key={closing.symbol} session={session} position={closing} close={()=>setClosing(undefined)} notice={setNotice}/>}
     {protecting&&<PositionStop key={protecting.symbol} session={session} position={protecting} close={()=>setProtecting(undefined)} notice={setNotice}/>}
+    {analysing&&<PositionAnalysis key={analysing} session={session} symbol={analysing} close={()=>setAnalysing(undefined)}/>}
   </section>;
 }
 

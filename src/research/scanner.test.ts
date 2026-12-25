@@ -18,7 +18,7 @@ function setup(count = 3) {
       rows: Array.from({length: 15}, (_, i) => ({symbol: `S${i}`, name: `Stock ${i}`, rank: i + 1, state: 'pending', dollarVolume: 1000 - i, snapshot: fixture.snapshot}))})),
     bars: vi.fn<ExplorerData['bars']>(async symbols => Object.fromEntries(symbols.map(symbol => [symbol, history[symbol]]))),
   };
-  const provider = {review: vi.fn(), models: vi.fn(async () => []), analyze: vi.fn(async () => ({idea, cost: .001}))};
+  const provider = {review: vi.fn(), reviewPosition: vi.fn(), models: vi.fn(async () => []), analyze: vi.fn(async () => ({idea, cost: .001}))};
   const store = {load: vi.fn(async () => archive), save: vi.fn(async (value: AiArchive) => {archive = structuredClone(value);})};
   const vault = {get: vi.fn(() => saved), set: vi.fn(async (_key: string, value: unknown) => {saved = value as AiSettings | undefined;}), assertUnlocked: vi.fn()};
   const render = vi.fn(() => 'data:image/png;base64,chart');
@@ -29,6 +29,27 @@ function setup(count = 3) {
   return {scanner, integration, configure, data, provider, store, vault, render, create, history, fixture, setNow: (value: number) => {at = value;}};
 }
 describe('optional AI scanning', () => {
+  it('shares single-symbol and volume scan results across concurrent work and reloads without changing the ranked list', async () => {
+    const s = setup(2); await s.configure();
+    const signal = () => new AbortController().signal;
+    const [first, second] = await Promise.all([s.scanner.review('S0', signal()), s.scanner.review('S0', signal()), s.scanner.start()]);
+    expect(first).toEqual(second); expect(s.provider.analyze).toHaveBeenCalledTimes(2);
+    expect(s.scanner.model.rows.map(r => r.symbol)).toEqual(['S0', 'S1']);
+    await s.scanner.dispose(); const next = s.create();
+    await next.review('S0', signal()); expect(s.provider.analyze).toHaveBeenCalledTimes(2);
+    await next.review('S2', signal()); expect(s.provider.analyze).toHaveBeenCalledTimes(3);
+    expect(next.model.rows.map(r => r.symbol)).toEqual(['S0', 'S1']); await next.dispose();
+  });
+  it('cancels a single-chart review on key removal and rejects unsupported symbols before reading data', async () => {
+    const s = setup(); await s.configure();
+    await expect(s.scanner.review('BTC/USD', new AbortController().signal)).rejects.toThrow('stocks and ETFs');
+    expect(s.data.bars).not.toHaveBeenCalled();
+    let finish!: (value: {idea: TradeIdea; cost: number}) => void;
+    s.provider.analyze.mockImplementationOnce(() => new Promise(resolve => {finish = resolve;}));
+    const request = s.scanner.review('S0', new AbortController().signal), rejected = expect(request).rejects.toMatchObject({name: 'AbortError'});
+    await vi.waitFor(() => expect(s.provider.analyze).toHaveBeenCalledTimes(1)); await s.integration.configure({}, true);
+    finish({idea, cost: .002}); await rejected; expect(s.store.save).not.toHaveBeenCalled(); await s.scanner.dispose();
+  });
   it('does no market/provider work until explicitly started and never puts keys in observable state', async () => {
     const s = setup(); await vi.waitFor(() => expect(s.scanner.model.loading).toBe(false));
     expect(s.data.ranking).not.toHaveBeenCalled(); expect(s.provider.analyze).not.toHaveBeenCalled(); expect(s.provider.models).not.toHaveBeenCalled();

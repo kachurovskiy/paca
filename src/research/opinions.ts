@@ -1,9 +1,7 @@
 import type { Candle } from '../core/types';
-import { nextDate, tradingDate } from '../core/exchange-session';
-import { completedBars, scanContext } from '../explorer/analysis';
 import type { ExplorerData } from '../explorer/types';
 import type { AiIntegration } from './integration';
-import { AI_SCAN_BARS } from './types';
+import { dailyHistory, researchFingerprint } from './daily-history';
 import { tradeTerms, type OpinionFinding, type PendingTrade } from './opinion-types';
 import type { OpinionStorage } from './opinion-store';
 
@@ -87,16 +85,8 @@ export class TradeOpinions {
     const active = () => {controller.signal.throwIfAborted(); if (!this.enabled) throw new DOMException('AI trade opinions are disabled.', 'AbortError');};
     try {
       await this.ready; active(); if (this.loadError) throw new Error(this.loadError);
-      const at = this.now(), start = new Date(at - 550 * 86400_000).toISOString(), end = new Date(at).toISOString();
-      const sessions = await this.data.calendar(nextDate(start.slice(0, 10), -14), tradingDate(at), controller.signal); active();
-      const context = scanContext(sessions, at);
-      const history = (await this.data.bars([trade.symbol], '1Day', start, end, controller.signal))[trade.symbol]; active();
-      const bars = completedBars(history?.bars ?? [], '1Day', context, at, sessions).slice(-AI_SCAN_BARS);
-      const asOf = bars.length ? new Date(bars.at(-1)!.time * 1000).toISOString().slice(0, 10) : '';
-      if (history?.error || bars.length < 60 || asOf !== context.closed.date)
-        throw new Error(history?.error || 'Review needs at least 60 daily candles through the latest completed session.');
-      const digest = await crypto.subtle.digest('SHA-256', new TextEncoder().encode(JSON.stringify([1, model, trade, bars])));
-      const fingerprint = Array.from(new Uint8Array(digest), b => b.toString(16).padStart(2, '0')).join(''); active();
+      const {bars, asOf} = await dailyHistory(this.data, trade.symbol, controller.signal, this.now()); active();
+      const fingerprint = await researchFingerprint([1, model, trade, bars]); active();
       // Recheck the cache inside the queue: a ticket and working order can have identical terms.
       const task = this.tail.catch(() => {}).then(async () => {
         active();

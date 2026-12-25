@@ -1,0 +1,10 @@
+.ai-research-dialog{width:min(760px,calc(100vw - 32px));max-height:90dvh;overflow:auto;padding:24px;line-height:1.55}
+.ai-research-dialog>header{display:flex;align-items:center;justify-content:space-between;gap:16px}
+.ai-research-dialog h2{margin:0}.ai-research-dialog p{margin:14px 0}
+.ai-position-result dl>div{margin:12px 0}.ai-position-result dt{font-weight:600}.ai-position-result dd{margin:4px 0}
+.ai-alert-suggestions{margin-top:20px}.ai-alert-suggestions h3{margin:0 0 8px}
+.ai-alert-suggestions article{border-top:1px solid var(--line);padding:14px 0}
+.ai-alert-heading{display:flex;flex-wrap:wrap;align-items:baseline;gap:8px 16px}.ai-alert-heading>span{color:var(--muted);font-size:13px}
+.ai-alert-suggestions form{display:flex;flex-wrap:wrap;align-items:end;gap:12px;margin-top:12px}
+.ai-alert-suggestions label{display:grid;gap:5px}.ai-alert-suggestions input{max-width:180px}
+.ai-alert-suggestions .dialog-actions{margin:0}.ai-alert-suggestions small{flex-basis:100%}

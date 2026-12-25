@@ -1,8 +1,16 @@
-import type { OrderRequest } from './types';
+import type { Order, OrderRequest, Position } from './types';
 
 /** Unknown broker states are working, never evidence of completion. */
 export const isWorkingOrder = (status: string): boolean =>
   !['filled', 'canceled', 'expired', 'rejected', 'replaced'].includes(status);
+
+/** Include nested and flat broker stops once; pending stops still block duplicates. */
+export function positionStops(position: Position, orders: readonly Order[]): Order[] {
+  const side = position.side === 'long' ? 'sell' : 'buy';
+  return [...new Map(orders.flatMap(order => [order, ...(order.legs ?? [])])
+    .filter(order => order.symbol === position.symbol && order.side === side && isWorkingOrder(order.status)
+      && ['stop', 'stop_limit', 'trailing_stop'].includes(order.type)).map(order => [order.id, order])).values()];
+}
 
 /** Alpaca US equity ticks: cents at $1 and above, ten-thousandths below $1. */
 export function limitPriceError(price: number | undefined): string | null {

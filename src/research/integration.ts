@@ -2,6 +2,7 @@ import type { Candle } from '../core/types';
 import type { Vault } from '../core/vault';
 import type { AiModel, AiProvider, AiSettings } from './types';
 import type { PendingTrade } from './opinion-types';
+import type { HeldPosition } from './position-types';
 
 export const AI_DEFAULTS: AiSettings = {apiKey: '', model: 'anthropic/claude-opus-5.5', count: 10, scanEnabled: true, opinionsEnabled: true};
 export interface AiIntegrationState extends Omit<AiSettings, 'apiKey'> {
@@ -82,6 +83,9 @@ export class AiIntegration {
   }
   review(model: string, trade: PendingTrade, bars: readonly Candle[], image: string, signal: AbortSignal) {
     return this.queued('opinionsEnabled', model, signal, (key, active) => this.provider.review(key, model, trade, bars, image, active));
+  }
+  reviewPosition(model: string, position: HeldPosition, bars: readonly Candle[], image: string, signal: AbortSignal) {
+    return this.queued('opinionsEnabled', model, signal, (key, active) => this.provider.reviewPosition(key, model, position, bars, image, active));
   }
   dispose() {
     this.disposed = true; this.lifecycle.abort(); this.catalog?.abort(); this.listeners.clear(); this.settings = {...AI_DEFAULTS};

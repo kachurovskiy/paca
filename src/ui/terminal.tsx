@@ -24,6 +24,7 @@ import { DrawingRail, initialControls, toolIcon } from './drawing-rail';
 import { DrawingSession } from './drawing-session';
 import { DrawingScale } from './drawing-scale';
 import { AlertDialog, type AlertTarget } from './alert-dialog';
+import { ChartAiAlerts } from './ai-research';
 import { useTradingWorkspace } from './trading-workspace';
 import { Icon } from './icons';
 import { Watchlist } from './watchlist';
@@ -34,6 +35,7 @@ export function TerminalView({session,symbols,changeWatchlist,openChart,chartOpe
   const {workspace,setWorkspace,setNotice,openPortfolio}=useTradingWorkspace();
   const [maximized,setMaximized]=useState<string>(),[tool,setTool]=useState<DrawingTool>('Cursor'),[controls,setControls]=useState(initialControls);
   const [dialog,setDialog]=useState<string>(),[alertTarget,setAlertTarget]=useState<AlertTarget>();
+  const [aiAlerts,setAiAlerts]=useState<string>();
   useEffect(()=>{if(market.cacheWarning)setNotice(market.cacheWarning);},[market.cacheWarning]);
   const [replays,setReplays]=useState<Record<string,boolean>>({}),[sidebar,setSidebar]=useState(true),[objects,setObjects]=useState(false);
   const [activeBars, setActiveBars] = useState<readonly Candle[] | null>(null);
@@ -109,6 +111,7 @@ export function TerminalView({session,symbols,changeWatchlist,openChart,chartOpe
         update(active.id,{projection});
       }}/>}
       <button class="alert-trigger" onClick={()=>setAlertTarget({symbol:active.symbol,price:market.quotes[active.symbol]?.price})}><Icon name="bell"/><span>Alert</span></button>
+      {!chartOnly(active.symbol)&&<button onClick={()=>setAiAlerts(active.symbol)}>AI alerts</button>}
       <div class="toolbar-spacer"/><div class="layout-controls" role="group" aria-label="Chart layout">{[1,2,3,4,5,6].map(n=><button aria-label={`${n} ${n===1?'chart':'charts'}`} aria-pressed={workspace.count===n} onClick={()=>{setMaximized(undefined);setWorkspace(w=>({...w,count:n,active:w.charts.slice(0,n).some(c=>c.id===w.active)?w.active:w.charts[0].id}));}}><span class={`layout-icon count-${n}`}>{Array.from({length:n},()=> <i/>)}</span>{n}</button>)}</div>
       <details class="sync-menu"><summary>Sync</summary><div>{(['syncSymbol','syncTimeframe','syncCrosshair','syncViewRange'] as const).map(key=><label class="checkbox"><input type="checkbox" checked={workspace[key]} onChange={e=>setWorkspace(w=>({...w,[key]:e.currentTarget.checked}))}/>{key==='syncSymbol'?'Symbol':key==='syncTimeframe'?'Timeframe':key==='syncCrosshair'?'Crosshair':'View range'}</label>)}</div></details>
       <button class="icon-button" aria-label="Toggle watchlist and trading" aria-pressed={sidebar} title="Watchlist and trading" onClick={()=>setSidebar(!sidebar)}><Icon name="sidebar"/></button>
@@ -183,5 +186,6 @@ export function TerminalView({session,symbols,changeWatchlist,openChart,chartOpe
     {alertTarget&&<AlertDialog target={alertTarget} close={()=>setAlertTarget(undefined)} save={alert=>{
       setWorkspace(w=>({...w,alerts:[...w.alerts,alert]}));setAlertTarget(undefined);setNotice(`${alert.symbol} alert created. Manage it in Portfolio → Alerts.`);
     }}/>}
+    {aiAlerts&&<ChartAiAlerts key={aiAlerts} session={session} symbol={aiAlerts} close={()=>setAiAlerts(undefined)}/>}
   </div>;
 }

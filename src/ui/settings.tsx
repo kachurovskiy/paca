@@ -33,10 +33,10 @@ export function SettingsView({ai}: {ai: AiIntegration}) {
         {selected && <p class="muted">Catalog pricing per million tokens: input {price(selected.inputPrice)}, output {price(selected.outputPrice)}. Image and provider charges may vary.</p>}
         <div class="settings-features">
           <div><label class="checkbox"><input type="checkbox" checked={scanEnabled} disabled={state.saving} onChange={e => setScan(e.currentTarget.checked)}/>Daily chart scanning</label>
-            <p>Enable the manual AI scanner in Explore. It sends public daily charts and OHLCV data when you start a scan.</p>
+            <p>Enable the manual AI scanner in Explore and alert-level suggestions on charts. They share saved results and send public daily charts and OHLCV data on request.</p>
             <label>Top stocks<input aria-label="AI stock count" type="number" min="1" max="100" step="1" required value={count} disabled={state.saving} onInput={e => setCount(Number(e.currentTarget.value))}/></label></div>
           <div><label class="checkbox"><input type="checkbox" checked={opinionsEnabled} disabled={state.saving} onChange={e => setOpinions(e.currentTarget.checked)}/>AI trade opinions</label>
-            <p>Automatically review working stock orders while connected, and review a prepared ticket on request. Sends order terms such as symbol, side, quantity and prices with daily chart data; account IDs, balances and credentials are excluded.</p></div>
+            <p>Automatically review working stock orders while connected, and review a prepared ticket or existing position on request. Sends order terms or the position’s side, size, average entry and known stops with daily chart data; account IDs, balances and credentials are excluded.</p></div>
         </div>
         <p class="muted">Enabled trade opinions can use credits when you connect or change an order. Unchanged inputs reuse encrypted results. AI never submits, cancels or changes an order. Changing these settings stops in-flight AI work; a submitted request may still incur a charge.</p>
         <div class="settings-actions"><button class="primary" disabled={state.saving}>{state.saving ? 'Saving…' : 'Save AI settings'}</button>

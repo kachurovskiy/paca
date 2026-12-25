@@ -2,6 +2,7 @@ import { useState } from 'preact/hooks';
 import type { AiScanner } from '../research/scanner';
 import { rewardRisk } from '../research/types';
 import { useFeature } from './hooks';
+import { AiAlertSuggestions } from './ai-alert-suggestions';
 import './ai-scan.css';
 
 const usd = (value: number) => value.toLocaleString('en-US', {style: 'currency', currency: 'USD', maximumFractionDigits: 4});
@@ -35,6 +36,7 @@ export function AiScanPanel({scanner, openChart}: {scanner: AiScanner; openChart
           {idea.pattern.length > 100 && <p>{idea.pattern}</p>}<p>{idea.summary}</p>
           {ratio !== null && <p class="ai-levels">Entry {usd(idea.entry!)} · Stop {usd(idea.stop!)} · Target {usd(idea.target!)}<br/><strong>{ratio.toFixed(2)}:1 reward/risk</strong></p>}
           <p><b>Trigger:</b> {idea.trigger}</p><p><b>Invalidation:</b> {idea.invalidation}</p>
+          <AiAlertSuggestions key={finding.fingerprint} symbol={row.symbol} suggestions={idea.alerts}/>
         </>}
         <button onClick={() => openChart(row.symbol)} aria-label={`Review ${row.symbol} daily chart`}>Review daily chart</button>
       </article>;

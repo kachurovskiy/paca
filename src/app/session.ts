@@ -32,6 +32,8 @@ import { dailyChartImage } from '../research/chart-image';
 import { TradeOpinions } from '../research/opinions';
 import { OpinionStore } from '../research/opinion-store';
 import { pendingTrades } from '../research/opinion-types';
+import { PositionReviews } from '../research/positions';
+import { PositionResearchStore } from '../research/position-store';
 
 /** Composition and lifetime only. Services own their state, policy and subscriptions. */
 export class Session {
@@ -44,6 +46,7 @@ export class Session {
   readonly taxReport: TaxReportController;
   readonly aiScanner: AiScanner;
   readonly tradeOpinions: TradeOpinions;
+  readonly positionReviews: PositionReviews;
   get apiActivity() { return this.broker.activity; }
   readonly id = crypto.randomUUID();
   private disposed = false;
@@ -64,6 +67,7 @@ export class Session {
     this.explorer=new VolumeExplorer(this.scanData);
     this.aiScanner=new AiScanner(this.scanData,ai,new AiScanStore(db,{broker:'alpaca',accountId,environment}),dailyChartImage);
     this.tradeOpinions=new TradeOpinions(this.scanData,ai,new OpinionStore(db,{broker:'alpaca',accountId,environment}),dailyChartImage);
+    this.positionReviews=new PositionReviews(this.scanData,ai,new PositionResearchStore(db,{broker:'alpaca',accountId,environment}),dailyChartImage);
     this.schedule=new MarketSchedule((start,end,signal)=>market.calendar!.get(start,end,signal));
     this.orderHistory=new OrderHistory(broker.orderHistory);
     this.workspace = new WorkspaceStore(vault, symbols);
@@ -124,9 +128,10 @@ export class Session {
     const taxReportSaved = this.taxReport.dispose();
     const aiSaved = this.aiScanner.dispose();
     const opinionsSaved = this.tradeOpinions.dispose();
+    const positionsSaved = this.positionReviews.dispose();
     const settled = this.trading.dispose();
     clearInterval(this.timer); this.unwatchPositions(); this.portfolio.dispose(); this.market.dispose(); this.taxInstruments.dispose(); this.taxInterest.dispose(); this.taxCash.dispose();
     this.taxNameChanges.dispose(); this.explorer.dispose(); this.scanData.dispose(); this.schedule.dispose(); this.orderHistory.dispose(); this.broker.stopReads();
-    await Promise.all([settled, workspaceSaved, taxReportSaved, aiSaved, opinionsSaved]); this.broker.dispose(); this.db.close();
+    await Promise.all([settled, workspaceSaved, taxReportSaved, aiSaved, opinionsSaved, positionsSaved]); this.broker.dispose(); this.db.close();
   }
 }

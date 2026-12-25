@@ -15,7 +15,7 @@ const order: Order = {id: 'one', symbol: 'SPY', side: 'buy', type: 'limit', stat
 function fixture() {
   const history = explorerBars('1Day'); let at = EXPLORER_NOW, saved: OpinionFinding[] = [];
   const data = {calendar: vi.fn(async () => history.sessions), bars: vi.fn(async () => ({SPY: {bars: history.bars}}))};
-  const provider = {models: vi.fn(async () => []), analyze: vi.fn(), review: vi.fn<AiProvider['review']>(async () => ({opinion, cost: .002}))};
+  const provider = {models: vi.fn(async () => []), analyze: vi.fn(), reviewPosition: vi.fn(), review: vi.fn<AiProvider['review']>(async () => ({opinion, cost: .002}))};
   const vault = {get: vi.fn(), set: vi.fn(async () => {}), assertUnlocked: vi.fn()};
   const ai = new AiIntegration(vault, provider, async () => {});
   const store = {load: vi.fn(async () => saved), save: vi.fn(async (value: OpinionFinding[]) => {saved = structuredClone(value);})};

@@ -38,7 +38,11 @@ function useWorkspaceState(session: Session, symbols: string[]) {
     });
     location.hash='#terminal';
   };
-  return {workspace,setWorkspace,notice,setNotice,alertStatuses:alerts.statuses,alertTimelines:alerts.timelines,rearmAlert:session.alerts.rearm,
+  const saveWorkspace=async()=>{
+    await session.workspace.flush();
+    if(session.workspace.model.error)throw new Error(session.workspace.model.error);
+  };
+  return {workspace,setWorkspace,saveWorkspace,notice,setNotice,alertStatuses:alerts.statuses,alertTimelines:alerts.timelines,rearmAlert:session.alerts.rearm,
     portfolioSection,setPortfolioSection,portfolioSymbol,setPortfolioSymbol,orderFilter,setOrderFilter,openPortfolio,openStockChart};
 }
 const WorkspaceContext=createContext<ReturnType<typeof useWorkspaceState>|null>(null);
