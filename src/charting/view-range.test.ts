@@ -1,5 +1,14 @@
 import { describe, expect, it, vi } from 'vitest';
-import { ViewRangeLink, candleAt, candleIndex, defaultViewRange, indexAtTime, timeAtIndex, type ViewRange } from './view-range';
+import { ViewRangeLink, candleAt, candleIndex, coordinateAtIndex, defaultViewRange, indexAtTime, timeAtIndex, type ViewRange } from './view-range';
+
+it('maps fractional candle positions without passing them to the integer-only chart API',()=>{
+  const coordinate=vi.fn((index:number)=>Number.isInteger(index)?80+index*20:0);
+  for(const index of [-3.75,-.5,0,1.25,10,20.875])expect(coordinateAtIndex(index,coordinate)).toBeCloseTo(80+index*20);
+  expect(coordinate.mock.calls.every(([index])=>Number.isInteger(index))).toBe(true);
+  expect(coordinateAtIndex(NaN,coordinate)).toBeNull();
+  expect(coordinateAtIndex(2,()=>null)).toBeNull();
+  expect(coordinateAtIndex(2.5,index=>index===2?100:null)).toBeNull();
+});
 
 describe('default chart windows',()=>{
   const time=(date:string)=>Date.parse(date)/1000;

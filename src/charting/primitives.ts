@@ -4,7 +4,7 @@ import type { CanvasRenderingTarget2D } from 'fancy-canvas';
 import type { Candle, IndicatorFill } from './types';
 import type { PositionHandle } from './position-drawing';
 import { drawObject, type DrawingHit } from './draw-object';
-import { candleIndex, indexAtTime } from './view-range';
+import { candleIndex, coordinateAtIndex, indexAtTime } from './view-range';
 import { drawingAtInterval } from './drawing-time';
 import { freehand } from './tools';
 import type { Drawing } from './workspace';
@@ -105,14 +105,9 @@ export class DrawingLayer implements ISeriesPrimitive {
       const pointX=(time:number)=>{
         const exact=timeX(time);
         if(exact!==null)return exact;
-        // A future hourly anchor can fall between daily slots. Lightweight Charts
-        // returns x=0 for fractional logical indices, so interpolate in pixels.
+        // A future hourly anchor can fall between daily slots.
         const index=indexAtTime(time,this.times,this.interval);
-        if(!Number.isFinite(index))return null;
-        const left=Math.floor(index), x=ts.logicalToCoordinate(left as Logical);
-        if(x===null||left===index)return x;
-        const next=ts.logicalToCoordinate((left+1) as Logical);
-        return next===null?null:x+(next-x)*(index-left);
+        return coordinateAtIndex(index,value=>ts.logicalToCoordinate(value as Logical));
       };
       const logarithmic=api.series.priceScale().options().mode===PriceScaleMode.Logarithmic;
       const space={...mediaSize,logarithmic,bars:this.bars,times:this.times,interval:this.interval,priceY,timeX,index};

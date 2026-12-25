@@ -1,7 +1,7 @@
 import type { CanvasRenderingTarget2D } from 'fancy-canvas';
 import type { IPrimitivePaneView, ISeriesPrimitive, Logical, SeriesAttachedParameter } from 'lightweight-charts';
 import { trendlinePrice, type AlertTimeline, type AlertTimelines } from './trendline-alerts';
-import { indexAtTime, timeAtIndex, type ViewRange } from './view-range';
+import { coordinateAtIndex, indexAtTime, timeAtIndex, type ViewRange } from './view-range';
 import { INTERVALS, type ChartAlert, type TrendlineAlert } from './workspace';
 
 /** Sample the saved line on the displayed timeline, preserving its original candle spacing and scale. */
@@ -59,7 +59,7 @@ export class AlertLayer implements ISeriesPrimitive {
       for(const alert of this.alerts){
         const path=alert.kind==='trendline'
           ?alertPath(alert,this.timelines[alert.id],this.times,this.interval,this.latest,range,width)
-            .map(p=>({x:scale.logicalToCoordinate(p.index as Logical),y:p.price===undefined?null:api.series.priceToCoordinate(p.price),price:p.price}))
+            .map(p=>({x:coordinateAtIndex(p.index,index=>scale.logicalToCoordinate(index as Logical)),y:p.price===undefined?null:api.series.priceToCoordinate(p.price),price:p.price}))
           :[{x:0,y:api.series.priceToCoordinate(alert.price),price:alert.price},{x:width,y:api.series.priceToCoordinate(alert.price),price:alert.price}];
         ctx.strokeStyle='#7950c7';ctx.lineWidth=1.5;ctx.setLineDash([6,4]);ctx.beginPath();
         let started=false;
@@ -77,7 +77,8 @@ export class AlertLayer implements ISeriesPrimitive {
       const placed:{left:number;right:number;y:number}[]=[];
       for(const label of labels.sort((a,b)=>a.y-b.y)){
         const w=Math.min(width-8,ctx.measureText(label.text).width+14),left=Math.max(4,Math.min(width-w-4,label.x-w-6));
-        const choices=Array.from({length:8},(_,i)=>label.y+(i%2?1:-1)*(12+22*Math.floor(i/2)));
+        // Keep the caption on its price level unless another caption or the pane edge requires a callout.
+        const choices=[label.y,...Array.from({length:8},(_,i)=>label.y+(i%2?1:-1)*22*(1+Math.floor(i/2)))];
         const y=choices.find(y=>y>=11&&y<=height-11&&placed.every(p=>Math.abs(p.y-y)>=22||p.right<left||p.left>left+w));
         if(y===undefined)continue;
         placed.push({left,right:left+w,y});

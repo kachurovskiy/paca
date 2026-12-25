@@ -13,6 +13,16 @@ export function candleAt(bars: readonly Candle[], time: number) {
 
 export interface ViewRange { from: number; to: number }
 
+/** Lightweight Charts maps fractional logical indices to zero. Interpolate between integer coordinates. */
+export function coordinateAtIndex(index: number, coordinate: (index: number) => number | null): number | null {
+  if (!Number.isFinite(index)) return null;
+  const left = Math.floor(index), x = coordinate(left);
+  if (x === null || !Number.isFinite(x)) return null;
+  if (index === left) return x;
+  const next = coordinate(left + 1);
+  return next === null || !Number.isFinite(next) ? null : x + (next - x) * (index - left);
+}
+
 /** Daily and hourly charts open on calendar windows, regardless of session gaps.
  * Short/new listings show all available candles; other intervals retain 100 bars. */
 export function defaultViewRange(times: readonly number[], interval: number): ViewRange {

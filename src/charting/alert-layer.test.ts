@@ -76,3 +76,34 @@ test('overlays show only matching active alerts, disappear on clear, and do not 
   expect('autoscaleInfo' in layer).toBe(false);
   text.mockClear();update([]);draw();expect(text).not.toHaveBeenCalled();
 });
+
+test('a dense log alert stays on its curve and labels the correct price when its endpoint falls between displayed candles',()=>{
+  const display=Array.from({length:20_000},(_,i)=>times[0]+i*3600),latest=display.at(-1)!+1800;
+  const dense:TrendlineAlert={...alert,line:{...alert.line,points:[{time:display[15_000],price:650},{time:latest,price:429.18}]}};
+  const source={times:[...display,latest],latest},range={from:0,to:20_005},width=1000,height=600;
+  const coordinate=vi.fn((index:number)=>Number.isInteger(index)?index/20:0),priceY=(price:number)=>800-price;
+  const lines=vi.fn(),moves=vi.fn(),text=vi.fn();
+  const ctx=new Proxy({measureText:(value:string)=>({width:value.length*6}),fillText:text,moveTo:moves,lineTo:lines},
+    {get:(target,key)=>Reflect.get(target,key)??vi.fn()});
+  const layer=new AlertLayer();
+  layer.attached({chart:{timeScale:()=>({getVisibleLogicalRange:()=>range,logicalToCoordinate:coordinate})},
+    series:{priceToCoordinate:priceY},requestUpdate:vi.fn()} as unknown as SeriesAttachedParameter);
+  layer.update([dense],'SPY',{line:source},display,3600,display.at(-1)!,p=>'$'+p.toFixed(2));
+  const target={useMediaCoordinateSpace:(draw:(scope:unknown)=>void)=>draw({context:ctx,mediaSize:{width,height}})} as CanvasRenderingTarget2D;
+  layer.paneViews()[0].renderer()!.draw(target);
+  const expected=alertPath(dense,source,display,3600,display.at(-1)!,range,width);
+  expect(coordinate.mock.calls.every(([index])=>Number.isInteger(index))).toBe(true);
+  expect(moves.mock.calls[0]).toEqual([750,150]);
+  const curve=lines.mock.calls.slice(0,expected.length-1);
+  expect(curve.length).toBeGreaterThan(100);
+  curve.forEach(([x,y],i)=>{
+    expect(x).toBeCloseTo(expected[i+1].index/20);
+    expect(y).toBeCloseTo(priceY(expected[i+1].price!));
+    expect(x).toBeGreaterThan(i?curve[i-1][0]:750);
+  });
+  expect(moves.mock.calls.at(-1)?.[0]).toBeCloseTo(999.975);
+  expect(moves.mock.calls.at(-1)?.[1]).toBeCloseTo(priceY(429.18));
+  expect(text.mock.calls[0][0]).toBe('Alert 1h Log ↑ $429.18');
+  expect(text.mock.calls[0][1]).toBeGreaterThan(750);
+  expect(text.mock.calls[0][2]).toBeCloseTo(priceY(429.18));
+});
