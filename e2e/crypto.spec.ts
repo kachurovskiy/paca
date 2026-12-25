@@ -76,7 +76,7 @@ test('crypto pairs share a live feed and retain their price units across watchli
   await page.getByLabel('Alert price').fill('0.00001255');
   await page.getByRole('button',{name:'Create alert',exact:true}).click();
   await openPortfolio(page,'Alerts');
-  await expect(page.locator('.portfolio-table')).toContainText('$0.00001255');
+  await expect(page.locator('#portfolio-alerts .portfolio-table')).toContainText('$0.00001255');
   await openTerminal(page);
 
   const compare = page.getByLabel('Compare symbol');

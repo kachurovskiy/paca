@@ -63,6 +63,12 @@ test('order history pages equal timestamps without gaps, preserves rows on failu
   });
   await broker.connected(page);await page.getByRole('button',{name:'Orders for SPY',exact:true}).click();
   await expect(panel(page).locator('tbody tr')).toHaveCount(100);
+  const table=panel(page).locator('.order-table');
+  await table.evaluate(element=>{element.scrollTop=500;});
+  await expect.poll(()=>table.evaluate(element=>element.scrollTop)).toBeGreaterThan(0);
+  const heading=panel(page).getByRole('columnheader',{name:'Submitted',exact:true});
+  await expect(heading).toBeInViewport();
+  expect((await heading.boundingBox())!.y).toBeGreaterThanOrEqual((await panel(page).locator('.order-controls').boundingBox())!.y+(await panel(page).locator('.order-controls').boundingBox())!.height);
   await panel(page).getByRole('button',{name:'Load older',exact:true}).click();
   await expect(panel(page).getByRole('alert')).toBeVisible();
   await expect(panel(page).locator('tbody tr')).toHaveCount(100);

@@ -69,7 +69,7 @@ for(const standalone of [false,true])test(`${standalone?'standalone':'developmen
   await dialog.getByRole('button',{name:'Create alert',exact:true}).click();
   await bell('Alert 1m ↑ $102.00');
   await openPortfolio(page,'Alerts');
-  const row=page.locator('.portfolio-table tbody tr').filter({hasText:'Crossing up trend line'});
+  const row=page.locator('#portfolio-alerts .portfolio-table tbody tr').filter({hasText:'Crossing up trend line'});
   await expect(row).toContainText('Watching');
   await expect.poll(async()=>(await saved()).alerts[0]).toMatchObject({kind:'trendline',symbol:'SPY',direction:'up',line:{
     timeframe:'1Min',scale:'linear',points:drawing.points.map(({time,price})=>({time,price})),
@@ -120,7 +120,7 @@ test('a log trendline alert uses the saved scale and only the requested break di
   await dialog.getByLabel('Alert condition').selectOption('down');
   await dialog.getByRole('button',{name:'Create alert',exact:true}).click();
   await openPortfolio(page,'Alerts');
-  const row=page.locator('.portfolio-table tbody tr').filter({hasText:'Crossing down trend line'});
+  const row=page.locator('#portfolio-alerts .portfolio-table tbody tr').filter({hasText:'Crossing down trend line'});
   await expect(row).toContainText('Watching');
   // At this candle the log line is 200; linear would be 250.
   await openTerminal(page);
@@ -142,7 +142,7 @@ test('a new candle can cross a sloped line even when the live price stays unchan
   await dialog.getByLabel('Alert condition').selectOption('down');
   await dialog.getByRole('button',{name:'Create alert',exact:true}).click();
   await openPortfolio(page,'Alerts');
-  const row=page.locator('.portfolio-table tbody tr').filter({hasText:'Crossing down trend line'});
+  const row=page.locator('#portfolio-alerts .portfolio-table tbody tr').filter({hasText:'Crossing down trend line'});
   await expect(row).toContainText('Watching');
   // The line rises from 102 to 102.50 between these two live candle centers.
   await broker.advance(page,60_000);
@@ -162,6 +162,6 @@ test('armed trendline bells survive reload and remain visible without a fresh qu
   await page.getByLabel('Fit loaded history for SPY').click();
   await bell('Alert 1m ↕ $102.00');
   await openPortfolio(page,'Alerts');
-  await expect(page.locator('.portfolio-table tbody tr')).toContainText('Waiting for live price');
+  await expect(page.locator('#portfolio-alerts .portfolio-table tbody tr')).toContainText('Waiting for live price');
   expect(broker.errors).toEqual([]);expect(broker.writes).toEqual([]);
 });

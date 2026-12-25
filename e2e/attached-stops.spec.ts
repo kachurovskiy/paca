@@ -25,7 +25,7 @@ for (const standalone of [false, true]) for (const side of ['buy', 'sell'] as co
       extended_hours: false, stop_loss: { stop_price: stop } });
     expect(broker.orders[0].legs?.[0].side).toBe(side === 'buy' ? 'sell' : 'buy');
     await openPortfolio(page,'Orders');
-    const stopRow = page.locator('.portfolio-table tbody tr').filter({ hasText: 'stop' });
+    const stopRow = page.locator('#portfolio-orders tbody tr').filter({ hasText: 'stop' });
     await expect(stopRow).toContainText('held');
     broker.orders[0].status = 'partially_filled'; broker.orders[0].filled_qty = '5';
     await page.getByRole('button', { name: 'Reconcile', exact: true }).click();

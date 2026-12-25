@@ -24,7 +24,7 @@ for (const standalone of [false, true]) for (const side of ['buy', 'sell'] as co
     if(standalone)await page.getByRole('button', { name: 'Close 100%', exact: true }).dblclick();
     else {
       await openPortfolio(page);
-      await page.locator('.portfolio-table').getByRole('button', { name: side === 'buy' ? 'Close' : 'Cover', exact: true }).click();
+      await page.locator('#portfolio-positions .portfolio-table').getByRole('button', { name: side === 'buy' ? 'Close' : 'Cover', exact: true }).click();
       await page.getByRole('dialog').getByRole('button',{name:side==='buy'?'Close position':'Cover position',exact:true}).dblclick();
     }
     await expect.poll(() => broker.writes.length).toBe(3);

@@ -1,21 +1,29 @@
-.trading-portfolio{max-width:1800px;margin:0 auto;width:100%;min-width:0}
-.trading-portfolio .page-heading h1{margin-bottom:4px}
-.trading-portfolio .page-heading p{margin:0;color:var(--muted)}
-.portfolio-tools{display:flex;align-items:center;justify-content:space-between;gap:12px;flex-wrap:wrap;margin:20px 0 0;background:var(--surface);border:1px solid var(--line);border-radius:8px 8px 0 0;padding:8px 12px}
-.portfolio-tabs{display:flex;gap:8px}
-.portfolio-tabs button{border:0;border-bottom:2px solid transparent;border-radius:0;background:transparent;padding:10px 12px;white-space:nowrap;color:var(--muted)}
-.portfolio-tabs button[aria-selected=true]{border-bottom-color:var(--accent);color:var(--text)}
-.portfolio-tabs span{font-size:.75rem;margin-left:6px;color:var(--muted)}
+.feature-page.trading-portfolio{max-width:none;width:100%;min-width:0;padding:24px}
+.trading-portfolio .page-heading{gap:16px;flex-wrap:wrap;margin-bottom:20px}
+.trading-portfolio .page-heading h1{margin-bottom:4px;font-size:1.75rem}
+.trading-portfolio .page-heading p{margin:0;color:var(--muted);font-size:.875rem}
+.portfolio-tools{display:flex;align-items:center;gap:16px;flex-wrap:wrap}
+.portfolio-overview{display:grid;grid-template-columns:minmax(0,3fr) minmax(0,2fr);align-items:start;gap:16px}
+.portfolio-holdings{display:grid;gap:16px;min-width:0}
+.portfolio-panel{min-width:0;background:var(--surface);border:1px solid var(--line);border-radius:8px;overflow:hidden}
+.portfolio-panel h2{display:flex;align-items:center;gap:10px;margin:0;padding:12px 14px;font-size:1rem;border-bottom:1px solid var(--line)}
+.portfolio-panel h2:focus-visible{outline:2px solid var(--accent);outline-offset:-3px}
+.portfolio-panel h2 span{font-size:.75rem;font-weight:400;color:var(--muted)}
 .portfolio-filter{display:flex;align-items:center;gap:6px;flex-wrap:wrap}
 .portfolio-filter label{display:flex;align-items:center;gap:8px;font-size:.8125rem}
 .portfolio-filter input{width:125px;text-transform:uppercase}
-.portfolio-table{overflow:auto;min-width:0;background:var(--surface);border:1px solid var(--line);border-top:0;border-radius:0 0 8px 8px}
-.portfolio-table table{font-size:.875rem;white-space:nowrap}
-.portfolio-table th,.portfolio-table td{padding:12px 16px}
-.portfolio-table td button{font-size:.8125rem;min-height:28px;padding:3px 8px}
-.portfolio-table td:last-child button+button{margin-left:6px}
-.portfolio-table .empty-state{padding:48px 16px;white-space:normal}
+.portfolio-table{overflow:auto;min-width:0;max-height:70dvh}
+.portfolio-panel table{font-size:.8125rem;white-space:nowrap}
+.portfolio-panel th,.portfolio-panel td{padding:10px 12px}
+.portfolio-panel td button{font-size:.8125rem;min-height:28px;padding:3px 8px}
+.portfolio-panel td:last-child button+button{margin-left:6px}
+.portfolio-panel .empty-state{padding:24px 16px;white-space:normal}
+.portfolio-alerts td:nth-child(2),.portfolio-alerts td:nth-child(4){white-space:normal;min-width:120px;line-height:1.5}
+.portfolio-alerts td:last-child{white-space:normal;min-width:85px}
+.portfolio-alerts td:last-child button{margin:2px 0}
+.portfolio-alerts td:last-child button+button{margin-left:0}
 .chart-portfolio{display:flex;align-items:center;gap:6px;height:26px;overflow-x:auto;white-space:nowrap;scrollbar-width:none;padding:0 12px 4px;flex-shrink:0}
 .chart-portfolio button{flex-shrink:0;background:transparent;border:0;border-radius:3px;padding:2px 4px;min-height:22px;font-size:.6875rem;color:var(--muted)}
 .chart-portfolio button:hover{background:var(--hover);color:var(--accent-text)}
-@media(max-width:760px){.portfolio-tools{padding:6px;gap:8px}.portfolio-tabs{gap:0}.portfolio-tabs button{padding:8px}.portfolio-filter{padding:0 4px 4px}.portfolio-table th,.portfolio-table td{padding:10px}.app-header nav{max-width:100%;overflow-x:auto;white-space:nowrap;scrollbar-width:thin}}
+@media(max-width:1279px){.portfolio-overview{grid-template-columns:minmax(0,1fr)}}
+@media(max-width:760px){.feature-page.trading-portfolio{padding:16px 10px}.portfolio-tools{gap:8px}.portfolio-filter{gap:6px}.portfolio-panel th,.portfolio-panel td{padding:10px}.app-header nav{max-width:100%;overflow-x:auto;white-space:nowrap;scrollbar-width:thin}}

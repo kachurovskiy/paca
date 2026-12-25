@@ -39,7 +39,7 @@ export function OrdersPanel({history,current,symbol,filter,changeFilter,locked,c
       {older && <button disabled={loading} onClick={() => void history.more()}>Load older</button>}
     </div>
     {error && <p class="order-error" role="alert">{error}</p>}
-    <table><thead><tr><th>Submitted</th><th>Symbol</th><th>Side / type</th><th class="numeric">Filled / shares</th>
+    <div class="order-table"><table><thead><tr><th>Submitted</th><th>Symbol</th><th>Side / type</th><th class="numeric">Filled / shares</th>
       <th class="numeric">Limit / stop</th><th class="numeric">Avg. fill</th><th>Status</th><th/></tr></thead>
       <tbody>{orders.map(order => <tr key={order.id} data-order-id={order.id}>
         <td><Timestamp value={order.submittedAt}/></td>
@@ -55,6 +55,6 @@ export function OrdersPanel({history,current,symbol,filter,changeFilter,locked,c
         <td class="numeric" title={order.filledAt ? `Filled ${new Date(order.filledAt).toLocaleString()}` : undefined}>{price(order.filledAvgPrice)}</td>
         <td class={order.status === 'filled' ? 'positive' : order.status === 'rejected' ? 'negative' : ''}>{order.status.replaceAll('_',' ')}</td>
         <td>{isWorkingOrder(order.status) && working.has(order.id) && <button disabled={locked} onClick={() => cancel(order.id)}>Cancel</button>}</td>
-      </tr>)}{!orders.length && <EmptyRow columns={8}>{empty}</EmptyRow>}</tbody></table>
+      </tr>)}{!orders.length && <EmptyRow columns={8}>{empty}</EmptyRow>}</tbody></table></div>
   </section>;
 }

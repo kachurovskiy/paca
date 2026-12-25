@@ -4,12 +4,12 @@ import type { Session } from '../app/session';
 import type { OrderFilter } from './orders';
 import { chartPrice, useFeature } from './hooks';
 
-export type PortfolioTab = 'positions' | 'orders' | 'alerts';
+export type PortfolioSection = 'positions' | 'orders' | 'alerts';
 function useWorkspaceState(session: Session, symbols: string[]) {
   const {workspace,error}=useFeature(session.workspace),setWorkspace=session.workspace.update;
   const alerts=useFeature(session.alerts);
   const [notice,setNotice]=useState('');
-  const [portfolioTab,setPortfolioTab]=useState<PortfolioTab>('positions'),[portfolioSymbol,setPortfolioSymbol]=useState('');
+  const [portfolioSection,setPortfolioSection]=useState<PortfolioSection>(),[portfolioSymbol,setPortfolioSymbol]=useState('');
   const [orderFilter,setOrderFilter]=useState<OrderFilter>('working');
   useEffect(()=>{session.watch(symbols);},[session,symbols]);
   useEffect(()=>{if(error)setNotice(error);},[error]);
@@ -23,9 +23,9 @@ function useWorkspaceState(session: Session, symbols: string[]) {
     session.alerts.acknowledge(event.id);
     if(typeof Notification!=='undefined'&&Notification.permission==='granted')try{new Notification(`Paca ${trendline?'trendline':'price'} alert`,{body});}catch{/* In-app alert remains available. */}
   },[session,alerts.notification]);
-  const openPortfolio=(tab:PortfolioTab,symbol='')=>{
-    setPortfolioTab(tab);setPortfolioSymbol(symbol);
-    if(tab==='orders')setOrderFilter(symbol?'all':'working');
+  const openPortfolio=(section:PortfolioSection,symbol='')=>{
+    setPortfolioSection(section);setPortfolioSymbol(symbol);
+    if(section==='orders')setOrderFilter(symbol?'all':'working');
     location.hash='#portfolio';
   };
   const openStockChart=(symbol:string)=>{
@@ -36,7 +36,7 @@ function useWorkspaceState(session: Session, symbols: string[]) {
     location.hash='#terminal';
   };
   return {workspace,setWorkspace,notice,setNotice,alertStatuses:alerts.statuses,alertTimelines:alerts.timelines,rearmAlert:session.alerts.rearm,
-    portfolioTab,setPortfolioTab,portfolioSymbol,setPortfolioSymbol,orderFilter,setOrderFilter,openPortfolio,openStockChart};
+    portfolioSection,setPortfolioSection,portfolioSymbol,setPortfolioSymbol,orderFilter,setOrderFilter,openPortfolio,openStockChart};
 }
 const WorkspaceContext=createContext<ReturnType<typeof useWorkspaceState>|null>(null);
 export function useTradingWorkspace() {

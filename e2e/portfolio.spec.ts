@@ -8,39 +8,57 @@ const holdings=[
   {symbol:'QQQ',qty:'-3',side:'short',avg_entry_price:'110',current_price:'101.2',market_value:'-303.6',unrealized_pl:'26.4',unrealized_plpc:'.08'},
 ];
 
-for(const standalone of [false,true])test(`${standalone?'standalone':'development'} Portfolio groups management tabs and chart shortcuts preserve stock and timeframe`,async({page},info)=>{
+for(const standalone of [false,true])test(`${standalone?'standalone':'development'} Portfolio shows all panels, filters them together and chart shortcuts focus the requested section`,async({page},info)=>{
   const broker=new BrokerFixture();broker.positions=holdings;
+  broker.orders=['SPY','QQQ'].map(symbol=>({id:symbol,symbol,status:'new',side:'buy',type:'limit',qty:'1',filled_qty:'0',
+    submitted_at:'2025-01-02T14:00:00Z',updated_at:'2025-01-02T14:00:00Z',client_order_id:symbol,time_in_force:'gtc',limit_price:'99.50'}));
   await broker.install(page,standalone);await broker.connected(page);
+  await page.getByRole('button',{name:'Alert',exact:true}).click();
+  await page.getByLabel('Alert price').fill('120');
+  await page.getByRole('button',{name:'Create alert',exact:true}).click();
   await page.getByLabel('Chart timeframe',{exact:true}).selectOption('15Min');
   await expect(page.locator('.trading-dock')).toHaveCount(0);
   await page.getByRole('button',{name:'Position for SPY',exact:true}).click();
   await expect(page).toHaveURL(/#portfolio$/);
-  await expect(page.getByRole('navigation',{name:'Main navigation'}).getByRole('link',{name:'portfolio',exact:true})).toHaveCount(1);
-  await expect(page.getByRole('tab',{selected:true})).toHaveText('Positions 1');
+  const positions=page.getByRole('region',{name:'Positions',exact:true}),orders=page.getByRole('region',{name:'Orders',exact:true}),alerts=page.getByRole('region',{name:'Alerts',exact:true});
+  await expect(positions.getByRole('heading')).toBeFocused();
+  await expect(page.getByRole('tab')).toHaveCount(0);
   await expect(page.getByLabel('Portfolio symbol')).toHaveValue('SPY');
-  await expect(page.locator('.portfolio-table tbody tr')).toHaveCount(1);
+  for(const section of [positions,orders,alerts])await expect(section.locator('tbody tr')).toHaveCount(1);
+  await expect(alerts).toContainText('$120.00');
+  expect(broker.requests.filter(url=>url.pathname==='/v2/orders'&&url.searchParams.get('status')==='all')).toHaveLength(0);
   await filterPortfolio(page,'');
-  await expect(page.locator('.portfolio-table tbody tr')).toHaveCount(2);
+  await expect(positions.locator('tbody tr')).toHaveCount(2);
+  await expect(orders.locator('tbody tr')).toHaveCount(2);
+  await page.setViewportSize({width:2160,height:1100});
+  for(const section of [positions,orders,alerts])await expect(section.getByRole('heading')).toBeInViewport();
+  const positionBox=(await positions.boundingBox())!,orderBox=(await orders.boundingBox())!,alertBox=(await alerts.boundingBox())!;
+  expect(alertBox.x).toBeGreaterThan(positionBox.x+positionBox.width);
+  expect(alertBox.y).toBe(positionBox.y);
+  expect(orderBox.y).toBeGreaterThan(positionBox.y+positionBox.height);
+  expect((await page.locator('.trading-portfolio').boundingBox())!.width).toBeGreaterThan(2000);
   await page.screenshot({path:info.outputPath('portfolio-desktop.png'),fullPage:true});
-  await page.locator('.portfolio-table').getByRole('button',{name:'SPY',exact:true}).click();
+  await positions.getByRole('button',{name:'SPY',exact:true}).click();
   await expect(page).toHaveURL(/#terminal$/);
   await expect(page.getByLabel('Chart timeframe',{exact:true})).toHaveValue('15Min');
   await page.getByRole('button',{name:'Orders for QQQ',exact:true}).click();
-  await expect(page.getByRole('tab',{selected:true})).toHaveText('Orders 0');
+  await expect(orders.getByRole('heading')).toBeFocused();
   await expect(page.getByLabel('Portfolio symbol')).toHaveValue('QQQ');
   await expect(page.getByLabel('Order status')).toHaveValue('all');
-  await page.getByRole('tab',{name:/^Positions /}).click();
-  await expect(page.locator('.portfolio-table tbody')).toContainText('SHORT');
+  await expect(positions.locator('tbody')).toContainText('SHORT');
+  await expect(orders.locator('tbody tr')).toHaveCount(1);
+  await expect(orders.locator('tbody')).toContainText('QQQ');
+  await expect(alerts).toContainText('No alerts for QQQ');
   await page.setViewportSize({width:390,height:844});
   await expect.poll(()=>page.evaluate(()=>document.documentElement.scrollWidth-innerWidth)).toBeLessThanOrEqual(1);
-  await page.getByRole('tab',{name:/^Alerts /}).click();
-  await expect(page.getByRole('tabpanel')).toContainText('No alerts for QQQ');
-  await page.getByRole('tab',{name:/^Alerts /}).press('Home');
-  await expect(page.getByRole('tab',{selected:true})).toHaveText('Positions 1');
-  await page.getByRole('tab',{name:/^Positions /}).press('End');
+  expect((await alerts.boundingBox())!.y).toBeGreaterThan((await orders.boundingBox())!.y);
+  await openTerminal(page);
+  await page.getByRole('button',{name:'Alerts for QQQ',exact:true}).click();
+  await expect(alerts.getByRole('heading')).toBeFocused();
+  await expect(alerts.getByRole('heading')).toBeInViewport();
   await page.screenshot({path:info.outputPath('portfolio-mobile.png'),fullPage:true});
   await page.reload();await unlock(page);await broker.ready(page);
-  await expect(page.getByRole('region',{name:'Portfolio',exact:true})).toBeVisible();
+  for(const section of [positions,orders,alerts])await expect(section).toBeVisible();
   expect(broker.writes).toEqual([]);expect(broker.errors).toEqual([]);
 });
 
@@ -65,7 +83,7 @@ test('price alerts keep watching across Portfolio and Performance navigation, re
   await chart.getByRole('button',{name:'Exit replay',exact:true}).click();
   await expect.poll(()=>labels.evaluate(p=>p.has('Alert ↑ $103.00'))).toBe(true);
   await page.getByRole('button',{name:'Alerts for SPY',exact:true}).click();
-  const row=page.locator('.portfolio-table tbody tr').filter({hasText:'Crossing up'});
+  const row=page.locator('#portfolio-alerts tbody tr').filter({hasText:'Crossing up'});
   await expect(row).toContainText('Watching');
   broker.tradePrice=104;await broker.advance(page,1000);
   await expect(row).toContainText('Triggered');
@@ -98,7 +116,7 @@ test('Portfolio can load directly and live position closes remain locked until a
   const broker=new BrokerFixture();broker.positions=holdings;
   await broker.install(page);await page.evaluate(()=>location.hash='#portfolio');
   await broker.connect(page,'live');await broker.ready(page,'live');
-  const row=page.locator('.portfolio-table tbody tr').filter({hasText:'SPY'});
+  const row=page.locator('#portfolio-positions tbody tr').filter({hasText:'SPY'});
   await expect(row.getByRole('button',{name:'Close',exact:true})).toBeDisabled();
   await page.getByLabel('Enable live trading').check();
   await row.getByRole('button',{name:'Close',exact:true}).click();
