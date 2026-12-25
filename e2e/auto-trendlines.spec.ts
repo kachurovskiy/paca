@@ -28,6 +28,9 @@ async function setup(page:Page,standalone=false,long=false,recent=false,declinin
   await expect(pane.locator('.bar-count')).toHaveText(bars.length.toLocaleString('en-US')+' bars');
   if(!long&&!recent)await pane.getByLabel('Fit loaded history for SPY').click();
   await page.getByRole('button',{name:'Object tree',exact:true}).click();
+  // Rendering can finish before the debounced first save, especially in the standalone build.
+  await expect.poll(()=>page.evaluate(()=>localStorage.getItem('paca.vault.1.workspace')),
+    {message:'Wait for the first saved workspace before decrypting it'}).not.toBeNull();
   const salt=await page.evaluate(()=>JSON.parse(localStorage.getItem('paca.vault.1')!).salt);
   const cipher=await VaultCipher.derive(PASSWORD,Uint8Array.from(Buffer.from(salt,'base64')));
   const saved=async()=>{
