@@ -8,13 +8,14 @@ import { hasOrderConflict } from '../trading/order-conflicts';
 import { suggestPositionStop } from '../trading/position-stop';
 import { chartPrice, money, number, useFeature } from './hooks';
 
-export function PositionStop({session,position,close,notice}:{session:Session;position:Position;close:()=>void;notice:(message:string)=>void}) {
+export function PositionStop({session,position,close,notice,recommendation,reviewOrders}:{session:Session;position:Position;close:()=>void;notice:(message:string)=>void;
+  recommendation?:{price:number;reason:string;asOf:string};reviewOrders?:()=>void}) {
   const portfolio=useFeature(session.portfolio),trading=useFeature(session.trading),market=useFeature(session.market);
   const [bars,setBars]=useState<readonly Candle[]>([]),[loading,setLoading]=useState(true),[now,setNow]=useState(Date.now);
-  const [stop,setStop]=useState(()=>String(suggestPositionStop(position.side,session.market.model.quotes[position.symbol]?.price??position.currentPrice,[])?.price??''));
+  const [stop,setStop]=useState(()=>String(recommendation?.price??suggestPositionStop(position.side,session.market.model.quotes[position.symbol]?.price??position.currentPrice,[])?.price??''));
   const [duration,setDuration]=useState<'day'|'gtc'>(Number.isInteger(position.qty)?'gtc':'day');
   const [busy,setBusy]=useState(false),[error,setError]=useState('');
-  const edited=useRef(false),prefilled=useRef(stop?'percent':''),sending=useRef(false),command=useRef(crypto.randomUUID());
+  const edited=useRef(!!recommendation),prefilled=useRef(stop?'percent':''),sending=useRef(false),command=useRef(crypto.randomUUID());
   const side=position.side==='long'?'sell':'buy',qty=Math.abs(position.qty);
   const price=market.quotes[position.symbol]?.price??position.currentPrice;
   const suggestion=suggestPositionStop(position.side,price,bars,now);
@@ -29,10 +30,11 @@ export function PositionStop({session,position,close,notice}:{session:Session;po
   const draft:ManualOrder={symbol:position.symbol,intent:'close',closeAll:true,side,type:'stop',quantity:qty,stopPrice:Number(stop),timeInForce:duration,extendedHours:false};
   const current=portfolio.positions.find(p=>p.symbol===position.symbol);
   const executionQuote=session.market.quote(position.symbol),lastTrade=session.market.lastTrade(position.symbol);
+  const conflict=hasOrderConflict(draft,current,portfolio.orders,price);
   const preview=previewManual(draft,portfolio.account,current,{price:manualReferencePrice(executionQuote,current,portfolio.clock,now,lastTrade)},0,session.environment);
   const blocked=session.environment==='live'&&!trading.liveArmed?'Enable live trading to submit this stop.'
-    :!current||current.side!==position.side||Math.abs(current.qty)!==qty?'Position changed. Reopen this ticket to use the current holding.'
-    :hasOrderConflict(draft,current,portfolio.orders,price)?'Resolve this symbol’s working orders before adding a stop.'
+    :!current||current.side!==position.side||Math.abs(current.qty)!==qty||current.avgEntryPrice!==position.avgEntryPrice?'Position changed. Reopen this ticket to use the current holding.'
+    :conflict?'Resolve this symbol’s working orders before adding a stop.'
     :preview.error??manualMarketError(preview.request,portfolio.clock,executionQuote,current,session.market.ready(),now,lastTrade);
   const submit=async()=>{
     if(sending.current||blocked)return;sending.current=true;setBusy(true);setError('');
@@ -47,13 +49,14 @@ export function PositionStop({session,position,close,notice}:{session:Session;po
   return <div class="modal-backdrop"><form class="panel connect-dialog" role="dialog" aria-modal="true" aria-label={`Add stop for ${position.symbol}`}
     onKeyDown={e=>{if(e.key==='Escape'&&!busy)close();}} onSubmit={e=>{e.preventDefault();void submit();}}>
     <h2>Add stop · {position.symbol}</h2>
+    {recommendation&&<p class="trade-help">AI suggestion · Daily candles through {recommendation.asOf}: {recommendation.reason} Review the price before submitting.</p>}
     <p>{side==='sell'?'Sell':'Buy to cover'} {number(qty)} shares if the stop triggers. {regularOrderQueued(portfolio.clock,now)?'Last known':'Current'} price {chartPrice(position.symbol,price)}.</p>
     <label>Stop price<input autoFocus aria-label="Stop price" required disabled={busy} type="number" min="0.0001" step="0.0001" value={stop}
       onInput={e=>{edited.current=true;setStop(e.currentTarget.value);}}/></label>
     <p class="trade-help">{loading?'Loading daily candles for a volatility-based suggestion…':suggestion?.basis==='atr'
-      ?'Suggestion: two times the 14-day average true range from the current price, using completed daily candles.'
-      :'Suggestion: 5% from the current price; recent daily history is unavailable or unsuitable.'}</p>
-    {suggestion&&<button type="button" class="text-button" disabled={busy} onClick={()=>{edited.current=true;setStop(String(suggestion.price));}}>Use suggested {chartPrice(position.symbol,suggestion.price)}</button>}
+      ?`${recommendation?'Alternative':'Suggestion'}: two times the 14-day average true range from the current price, using completed daily candles.`
+      :`${recommendation?'Alternative':'Suggestion'}: 5% from the current price; recent daily history is unavailable or unsuitable.`}</p>
+    {suggestion&&<button type="button" class="text-button" disabled={busy} onClick={()=>{edited.current=true;setStop(String(suggestion.price));}}>{recommendation?'Use alternative':'Use suggested'} {chartPrice(position.symbol,suggestion.price)}</button>}
     <label>Duration<select aria-label="Stop duration" disabled={busy} value={duration} onChange={e=>setDuration(e.currentTarget.value as 'day'|'gtc')}>
       <option value="gtc" disabled={!Number.isInteger(qty)}>GTC</option><option value="day">Day</option></select></label>
     {!Number.isInteger(qty)&&<p class="trade-help">Fractional holdings use Day; the stop expires at the end of the session.</p>}
@@ -62,6 +65,7 @@ export function PositionStop({session,position,close,notice}:{session:Session;po
     <OrderSessionNotice clock={portfolio.clock} now={now}/>
     {side==='buy'&&<p class="trade-help">Alpaca may convert buy stops to stop-limit orders. A gap above that limit can leave the short position open.</p>}
     {blocked&&<p role="status">{blocked}</p>}{error&&<p role="alert">{error}</p>}
+    {conflict&&reviewOrders&&<button type="button" disabled={busy} onClick={reviewOrders}>Review working orders</button>}
     <div class="dialog-actions"><button class="primary" disabled={busy||!!blocked}>{busy?'Submitting…':'Submit stop'}</button><button type="button" disabled={busy} onClick={close}>Cancel</button></div>
   </form></div>;
 }

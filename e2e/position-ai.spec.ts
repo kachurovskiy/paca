@@ -27,6 +27,7 @@ for (const standalone of [false, true]) for (const short of [false, true]) test(
     return route.fulfill({json: {choices: [{finish_reason: 'stop', message: {content: JSON.stringify({assessment: 'caution',
       summary: 'Synthetic existing-position analysis.', trend: short ? 'A rebound threatens the short.' : 'The long is near resistance.',
       protection: 'The known stop is held and covers only part of the position.', invalidation: 'Watch the range boundary.',
+      actions: [{type: 'hold', price: null, fraction: null, reason: 'Review the existing protection before changing it.'}],
       strengths: [], concerns: ['Partial protection'], alerts: [{price: short ? 105 : 95, direction: short ? 'up' : 'down', label: 'Range boundary', reason: 'Prior range edge.'}]})}}], usage: {cost: .002}}});
   });
   await broker.connected(page); await openPortfolio(page);

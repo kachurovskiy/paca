@@ -1,8 +1,13 @@
 import { useLayoutEffect, useRef, useState } from 'preact/hooks';
 import type { Session } from '../app/session';
+import type { Position } from '../core/types';
 import type { AiFinding } from '../research/types';
+import type { PositionAction } from '../research/position-actions';
 import { heldPosition, type HeldPosition, type PositionFinding } from '../research/position-types';
 import { AiAlertSuggestions } from './ai-alert-suggestions';
+import { PositionStop } from './position-stop';
+import { PositionExit } from './position-exit';
+import { useTradingWorkspace } from './trading-workspace';
 import { chartPrice, number, useFeature } from './hooks';
 import './ai-research.css';
 
@@ -30,17 +35,26 @@ const assessments = {constructive: 'Constructive', caution: 'Caution', weakening
 
 export function PositionAnalysis({session, symbol, close}: {session: Session; symbol: string; close: () => void}) {
   const portfolio = useFeature(session.portfolio), settings = useFeature(session.ai);
+  const {setNotice, openPortfolio} = useTradingWorkspace();
+  const [ticket, setTicket] = useState<{position: Position; action: PositionAction; asOf: string}>();
   const position = portfolio.positions.find(p => p.symbol === symbol);
   let terms: HeldPosition | undefined, termsError = '';
   try {if (position) terms = heldPosition(position, portfolio.orders); else termsError = 'This position is no longer open.';}
   catch (e) {termsError = e instanceof Error ? e.message : 'Position unavailable.';}
   const review = useReview<PositionFinding>(JSON.stringify(terms), settings.revision), result = review.finding, o = result?.opinion;
   const enabled = settings.configured && settings.opinionsEnabled && !settings.saving;
+  const reviewOrders = () => {close(); openPortfolio('orders', symbol);};
+  if (ticket && ticket.action.type !== 'hold') {
+    const {action, position: captured, asOf} = ticket, back = () => setTicket(undefined);
+    return action.type === 'set_stop'
+      ? <PositionStop session={session} position={captured} recommendation={{price: action.price, reason: action.reason, asOf}} close={back} notice={setNotice} reviewOrders={reviewOrders}/>
+      : <PositionExit session={session} position={captured} recommendation={{quantity: exitSize(Math.abs(captured.qty), action.fraction), price: action.price, reason: action.reason, asOf}} close={back} notice={setNotice} reviewOrders={reviewOrders}/>;
+  }
   return <div class="modal-backdrop"><section class="panel ai-research-dialog" role="dialog" aria-modal="true" aria-label={`${symbol} AI position analysis`}
     onKeyDown={e => {if (e.key === 'Escape') close();}}>
     <header><h2>AI position analysis · {symbol}</h2><button autoFocus type="button" onClick={close}>Close</button></header>
     {terms && <p>{terms.side.toUpperCase()} · {number(terms.quantity)} shares · Average entry {chartPrice(symbol, terms.averageEntry)} · {terms.stops.length} known stop {terms.stops.length === 1 ? 'order' : 'orders'}</p>}
-    <p>Analyse the holding’s trend, risks, protection and possible alert levels using completed daily candles. Sends this position’s side, size, entry and known stop terms to your OpenRouter model. Uses credits.</p>
+    <p>Analyse the holding’s trend, risks, protection, possible actions and alert levels using completed daily candles. Sends this position’s side, size, entry and known stop terms to your OpenRouter model. Uses credits.</p>
     {!enabled && <p>Enable AI trade opinions in <a href="#settings" onClick={close}>Settings</a>.</p>}
     {termsError && <p role="status">{termsError}</p>}
     <button class="primary" disabled={!enabled || !terms || review.busy} onClick={() => {if (terms) void review.run(signal => session.positionReviews.review(terms!, signal));}}>
@@ -48,6 +62,21 @@ export function PositionAnalysis({session, symbol, close}: {session: Session; sy
     {review.error && <p role="alert">{review.error}</p>}
     {result && o && <div class="ai-position-result">
       <h3>{assessments[o.assessment]}</h3><p>{o.summary}</p>
+      {o.actions && position && <section class="ai-position-actions" aria-label={`${symbol} suggested actions`}>
+        <h3>Suggested actions</h3>
+        <p class="muted">Review opens an editable ticket. Orders are sent only when you submit it.</p>
+        {o.actions.map(action => {
+          const qty = action.fraction === null ? null : exitSize(Math.abs(position.qty), action.fraction);
+          const title = action.type === 'set_stop' ? `Set stop at ${chartPrice(symbol, action.price)}`
+            : action.type === 'take_profit' ? `Take profit on ${number(action.fraction * 100)}% at ${chartPrice(symbol, action.price)}`
+            : action.type === 'reduce' ? `Reduce position by ${number(action.fraction * 100)}%` : 'Hold position';
+          return <article key={action.type}><strong>{title}</strong><p>{action.reason}</p>
+            {qty !== null && <small>{qty > 0 ? `${number(qty)} shares${qty === Math.abs(position.qty) ? ' · Full holding' : ' · Rounded down to whole shares'}` : 'Too small for a partial exit in whole shares.'}</small>}
+            {action.type !== 'hold' && <button type="button" disabled={qty === 0} onClick={() => setTicket({position: {...position}, action, asOf: result.asOf})}>
+              {action.type === 'set_stop' ? 'Review stop' : action.type === 'take_profit' ? 'Review take profit' : 'Review reduction'}</button>}
+          </article>;
+        })}
+      </section>}
       <dl>{([['Trend', o.trend], ['Protection', o.protection], ['Invalidation', o.invalidation]] as const).map(([label, text]) => <div key={label}><dt>{label}</dt><dd>{text}</dd></div>)}</dl>
       {!!o.strengths.length && <><strong>Strengths</strong><ul>{o.strengths.map(s => <li key={s}>{s}</li>)}</ul></>}
       {!!o.concerns.length && <><strong>Concerns</strong><ul>{o.concerns.map(s => <li key={s}>{s}</li>)}</ul></>}
@@ -55,6 +84,11 @@ export function PositionAnalysis({session, symbol, close}: {session: Session; sy
       <AiAlertSuggestions key={result.fingerprint} symbol={symbol} suggestions={o.alerts}/>
     </div>}
   </section></div>;
+}
+
+/** Never round a partial recommendation up into a larger/full exit. */
+function exitSize(quantity: number, fraction: number): number {
+  return fraction === 1 ? quantity : Math.floor(quantity * fraction);
 }
 
 export function ChartAiAlerts({session, symbol, close}: {session: Session; symbol: string; close: () => void}) {

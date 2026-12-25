@@ -34,7 +34,7 @@ export class PositionReviews {
     try {
       await this.ready; active(); if (this.loadError) throw new Error(this.loadError);
       const {bars, asOf} = await dailyHistory(this.data, position.symbol, controller.signal, this.now()); active();
-      const fingerprint = await researchFingerprint([1, model, position, bars]); active();
+      const fingerprint = await researchFingerprint([2, model, position, bars]); active();
       const task = this.tail.catch(() => {}).then(async () => {
         active();
         if (this.unsaved) {await this.store.save(this.cache); this.unsaved = false; active();}

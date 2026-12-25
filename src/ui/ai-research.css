@@ -2,6 +2,9 @@
 .ai-research-dialog>header{display:flex;align-items:center;justify-content:space-between;gap:16px}
 .ai-research-dialog h2{margin:0}.ai-research-dialog p{margin:14px 0}
 .ai-position-result dl>div{margin:12px 0}.ai-position-result dt{font-weight:600}.ai-position-result dd{margin:4px 0}
+.ai-position-actions{margin:20px 0;padding:16px;border:1px solid var(--line);border-radius:8px}
+.ai-position-actions h3{margin:0}.ai-position-actions article{padding:12px 0;border-top:1px solid var(--line)}
+.ai-position-actions article p{margin:6px 0}.ai-position-actions small{display:block;color:var(--muted);margin:6px 0}
 .ai-alert-suggestions{margin-top:20px}.ai-alert-suggestions h3{margin:0 0 8px}
 .ai-alert-suggestions article{border-top:1px solid var(--line);padding:14px 0}
 .ai-alert-heading{display:flex;flex-wrap:wrap;align-items:baseline;gap:8px 16px}.ai-alert-heading>span{color:var(--muted);font-size:13px}

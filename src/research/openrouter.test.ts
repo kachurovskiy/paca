@@ -15,12 +15,14 @@ describe('OpenRouter boundary', () => {
       stops: [{type: 'stop', quantity: 2, stopPrice: 105, limitPrice: null, status: 'new', id: 'private-stop'}]};
     const opinion = {assessment: 'caution', summary: 'Partial stop coverage.', trend: 'Support below.', protection: 'One share is not covered by the known stop.',
       invalidation: 'Above resistance.', strengths: [], concerns: ['Partial coverage'],
+      actions: [{type: 'set_stop', price: 105, fraction: null, reason: 'Review partial coverage at resistance.'}],
       alerts: [{price: 105, direction: 'up', label: 'Resistance', reason: 'Prior high.'}]};
     const request = vi.fn<typeof fetch>().mockResolvedValue(response(success(JSON.stringify(opinion))));
     const result = await new OpenRouter(request).reviewPosition('key', 'vendor/vision', position as HeldPosition, bars, image, new AbortController().signal);
     expect(result).toEqual({opinion, cost: .002});
     const body = JSON.parse(request.mock.calls[0][1]!.body as string), data = JSON.parse(body.messages[1].content[0].text);
     expect(body.response_format.json_schema.name).toBe('existing_position_opinion');
+    expect(body.response_format.json_schema.schema.required).toContain('actions');
     expect(data.position).toMatchObject({side: 'short', quantity: 3, stops: [{quantity: 2, stopPrice: 105}]});
     expect(data.trade).toBeUndefined(); expect(JSON.stringify(body)).not.toContain('private-'); expect(body.tools).toBeUndefined();
     request.mockResolvedValue(response(success(JSON.stringify({...opinion, alerts: [{price: '105'}]}))));

@@ -4,13 +4,12 @@ import type { Position } from '../core/types';
 import { chartSymbol, validChartSymbol } from '../core/chart-symbol';
 import { stockPosition } from '../core/stock';
 import { isWorkingOrder } from '../core/orders';
-import { suggestedManualLimit } from '../trading/manual-order';
-import { OrderSessionNotice } from './order-session-notice';
 import { positionStops } from '../trading/position-stop';
 import { INTERVALS } from '../charting/workspace';
 import { OrdersPanel } from './orders';
 import { UncertainOrders } from './uncertain-orders';
 import { PositionStop } from './position-stop';
+import { PositionExit } from './position-exit';
 import { PositionAnalysis } from './ai-research';
 import { EmptyRow, Pnl } from './controls';
 import { chartPrice, money, number, useFeature } from './hooks';
@@ -83,36 +82,8 @@ export function TradingPortfolio({session}:{session:Session}) {
       </tr>)}{!alerts.length&&<EmptyRow columns={5}>{symbol?`No alerts for ${symbol}`:'Add an alert from a chart to watch a price level or trendline break'}</EmptyRow>}</tbody></table></div>
     </section>
     </div>
-    {closing&&<ClosePosition key={closing.symbol} session={session} position={closing} close={()=>setClosing(undefined)} notice={setNotice}/>}
+    {closing&&<PositionExit key={closing.symbol} session={session} position={closing} close={()=>setClosing(undefined)} notice={setNotice}/>}
     {protecting&&<PositionStop key={protecting.symbol} session={session} position={protecting} close={()=>setProtecting(undefined)} notice={setNotice}/>}
     {analysing&&<PositionAnalysis key={analysing} session={session} symbol={analysing} close={()=>setAnalysing(undefined)}/>}
   </section>;
-}
-
-function ClosePosition({session,position,close,notice}:{session:Session;position:Position;close:()=>void;notice:(message:string)=>void}) {
-  const trading=useFeature(session.trading),market=useFeature(session.market);
-  const [type,setType]=useState<'market'|'limit'>('market'),[limit,setLimit]=useState(''),[extended,setExtended]=useState(false);
-  const [busy,setBusy]=useState(false),[error,setError]=useState(''),sending=useRef(false);
-  const side=position.side==='short'?'buy':'sell',qty=Math.abs(position.qty),verb=side==='buy'?'Cover':'Close';
-  const locked=session.environment==='live'&&!trading.liveArmed;
-  const send=async()=>{
-    if(sending.current||locked)return;sending.current=true;setBusy(true);setError('');
-    try{
-      const result=await session.trading.submitManual(crypto.randomUUID(),{symbol:position.symbol,intent:'close',closeAll:true,side,type,quantity:qty,
-        ...(type==='limit'?{limitPrice:Number(limit)}:{}),timeInForce:'day',extendedHours:extended});
-      const message=result.error??`${position.symbol}: ${side==='buy'?'Buy':'Sell'} ${number(result.order?.qty??qty)} — ${result.order?.status??result.status}.`;
-      notice(message);await session.portfolio.refresh();
-      if(['acknowledged','resolved','uncertain'].includes(result.status))close();else setError(message);
-    }catch(e){setError(e instanceof Error?e.message:'Order failed.');}
-    finally{sending.current=false;setBusy(false);}
-  };
-  return <div class="modal-backdrop"><form class="panel connect-dialog" role="dialog" aria-modal="true" aria-label={`${verb} ${position.symbol} position`} onKeyDown={e=>{if(e.key==='Escape'&&!busy)close();}} onSubmit={e=>{e.preventDefault();void send();}}>
-    <h2>{verb} {number(qty)} {position.symbol}</h2><p>{position.side==='short'?'Buy to cover':'Sell'} the full position.</p>
-    <label>Order type<select autoFocus disabled={busy} value={type} onChange={e=>{const value=e.currentTarget.value as 'market'|'limit';setType(value);if(value==='market')setExtended(false);else setLimit(String(suggestedManualLimit(side,market.quotes[position.symbol])??''));}}><option value="market">Market</option><option value="limit">Limit</option></select></label>
-    {type==='limit'&&<label>Limit price<input required disabled={busy} type="number" min="0.0001" step="0.0001" value={limit} onInput={e=>setLimit(e.currentTarget.value)}/></label>}
-    <label class="checkbox"><input type="checkbox" disabled={busy||type!=='limit'} checked={extended} onChange={e=>setExtended(e.currentTarget.checked)}/>Extended hours</label>
-    <OrderSessionNotice clock={session.portfolio.model.clock} extended={extended} market={type==='market'}/>
-    {error&&<p role="alert">{error}</p>}
-    <div class="dialog-actions"><button class="primary" disabled={busy||locked}>{busy?'Submitting…':`${verb} position`}</button><button type="button" disabled={busy} onClick={close}>Cancel</button></div>
-  </form></div>;
 }

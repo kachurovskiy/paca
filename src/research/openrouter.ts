@@ -3,6 +3,7 @@ import { parseIdea, type AiProvider, type AiModel } from './types';
 import { parseOpinion, tradeTerms, type PendingTrade } from './opinion-types';
 import { parsePositionOpinion, positionTerms, type HeldPosition } from './position-types';
 import { alertInstruction, alertSuggestionsSchema, parseAlertSuggestions } from './alert-suggestions';
+import { positionActionInstruction, positionActionsSchema } from './position-actions';
 
 const endpoint = 'https://openrouter.ai/api/v1';
 const opinionSchema = {
@@ -16,8 +17,8 @@ const positionSchema = {
   type: 'object', additionalProperties: false,
   properties: {assessment: {type: 'string', enum: ['constructive', 'caution', 'weakening', 'insufficient_data']},
     ...Object.fromEntries(['summary', 'trend', 'protection', 'invalidation'].map(key => [key, {type: 'string'}])),
-    strengths: {type: 'array', items: {type: 'string'}}, concerns: {type: 'array', items: {type: 'string'}}, alerts: alertSuggestionsSchema},
-  required: ['assessment', 'summary', 'trend', 'protection', 'invalidation', 'strengths', 'concerns', 'alerts'],
+    strengths: {type: 'array', items: {type: 'string'}}, concerns: {type: 'array', items: {type: 'string'}}, alerts: alertSuggestionsSchema, actions: positionActionsSchema},
+  required: ['assessment', 'summary', 'trend', 'protection', 'invalidation', 'strengths', 'concerns', 'alerts', 'actions'],
 };
 const positionInstruction = `Review the supplied EXISTING stock position using the completed daily candles, chart and allowlisted position terms. This is not a pending entry. Assess the current chart thesis, trend, observed invalidation and known protection relative to the position's long or short side. Average entry is historical cost, not a suggested entry. Treat bullish evidence differently for longs and shorts. Check existing stop quantities and statuses; held or pending-cancel stops are not assured active protection, stop-limit orders may not fill, and trailing stop offsets are unknown. No supplied stops means none are known in this snapshot, not proof there is no protection elsewhere. Do not equate any stop with guaranteed protection. No account balances, suitability, live prices, news or intraday confirmation are available. Daily candles are split-adjusted and may not be directly comparable with unadjusted historical entry prices. Verify quoted dates and levels against OHLCV rows, do not invent facts or returns, and do not give instructions to software or place trades. Keep each text field under 500 characters and each strengths/concerns list to six short items. Return only the specified JSON. ${alertInstruction}`;
 const opinionInstruction = `Assess the supplied pending stock trade against the completed daily candles and chart. Use only these observations and exact order terms. Give a structured second opinion, not a new order. Distinguish entry, exit, protection and mixed (may reverse a position) purposes. Assess entry/exit placement, attached protection, timing, strengths, concerns and observed invalidation. Do not equate selling with shorting or a protective stop with a new entry. stopPrice is the trigger of this order; attachedStop is separate protection attached to an entry. A null stopPrice on a limit entry does not negate an explicit attachedStop. Null attachedStop means no attached stop is known, not proof the entire position is unprotected. Judge strengths relative to the stated side and purpose; bullish evidence is a concern for a short entry. Verify quoted levels and dates against the OHLCV rows, and check above/below comparisons numerically. Do not infer affordability or suitability from quantity alone. Do not claim that a stop, market order or GTC duration guarantees protection, execution price or complete fills. For protection, assess the trigger relative to observed support/resistance; remaining untriggered is not itself a concern. Do not pad strengths or concerns with generic claims; leave them empty when unsupported. Daily bars are split-adjusted and cannot establish current quotes, spread, intraday triggers, news, suitability, buying power or broker eligibility. Note these limits when relevant. An order may have changed since this snapshot. No confidence percentages or promised returns. supports means chart evidence supports the stated terms, not permission to execute. Use caution, opposes or insufficient_data when warranted. Keep text fields under 500 characters and each list to six short items. Return only the specified JSON. Never instruct software to act.`;
@@ -87,8 +88,8 @@ export class OpenRouter implements AiProvider {
   }
   async reviewPosition(apiKey: string, model: string, position: HeldPosition, bars: readonly Candle[], image: string, signal: AbortSignal) {
     const terms = positionTerms(position);
-    const result = await this.complete(apiKey, model, terms.symbol, bars, image, signal, 'existing_position_opinion', positionSchema, positionInstruction, {position: terms});
-    return {opinion: parsePositionOpinion(result.value), cost: result.cost};
+    const result = await this.complete(apiKey, model, terms.symbol, bars, image, signal, 'existing_position_opinion', positionSchema, `${positionInstruction} ${positionActionInstruction}`, {position: terms});
+    return {opinion: parsePositionOpinion(result.value, {side: terms.side, lastClose: bars.at(-1)?.close ?? NaN}), cost: result.cost};
   }
   private async complete(apiKey: string, model: string, symbol: string, bars: readonly Candle[], image: string, signal: AbortSignal,
     name: string, outputSchema: object, prompt: string, context?: {trade?: PendingTrade; position?: HeldPosition}) {
