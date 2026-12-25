@@ -4,9 +4,9 @@ import { BrokerFixture, PASSWORD, unlock } from './support/broker';
 import { VaultCipher } from '../src/core/vault';
 import { initialWorkspace, type TrendlineAlert } from '../src/charting/workspace';
 
-type Observed = Window & {alertChart: IChartApi; alertCurve: number[][]; alertCaption?: {text: string; x: number; y: number}};
+type Observed = Window & {alertChart: IChartApi; alertDashed: number; alertBell?: {x:number;y:number}; alertAnchor?: number[]; alertCaption?: {text: string; x: number; y: number}};
 
-test('a dense hourly log alert follows the price scale without drawing back to the left edge', async ({page}, info) => {
+test('a dense hourly log alert shows a bell at its saved level without a duplicate trendline', async ({page}, info) => {
   const broker = new BrokerFixture(); broker.tradePrice = 450; broker.bid = 449.9; broker.ask = 450.1;
   await broker.install(page);
   // Observe the real chart API and canvas geometry; do not replace their coordinate conversions.
@@ -22,15 +22,24 @@ test('a dense hourly log alert follows the price scale without drawing back to t
   });
   await page.addInitScript(() => {
     const target = window as unknown as Observed, proto = CanvasRenderingContext2D.prototype;
-    const begin = proto.beginPath, move = proto.moveTo, line = proto.lineTo, stroke = proto.stroke, text = proto.fillText;
+    const begin = proto.beginPath, move = proto.moveTo, line = proto.lineTo, stroke = proto.stroke, text = proto.fillText, rect=proto.roundRect;
+    target.alertDashed=0;
     const paths = new WeakMap<CanvasRenderingContext2D, number[][]>();
     const chart = (ctx: CanvasRenderingContext2D) => !!ctx.canvas.closest('[data-chart-id="chart-1"] .chart-canvas');
     proto.beginPath = function() { paths.set(this, []); begin.call(this); };
     proto.moveTo = function(x, y) { paths.get(this)?.push([x, y]); move.call(this, x, y); };
-    proto.lineTo = function(x, y) { paths.get(this)?.push([x, y]); line.call(this, x, y); };
     proto.stroke = function(path?: Path2D) {
-      if (chart(this) && this.strokeStyle === '#7950c7' && this.getLineDash().join(',') === '6,4') target.alertCurve = paths.get(this) ?? [];
+      if (chart(this) && this.strokeStyle === '#7950c7' && this.getLineDash().join(',') === '6,4') target.alertDashed++;
       Reflect.apply(stroke, this, path ? [path] : []);
+    };
+    proto.roundRect=function(x,y,w,h,r){
+      if(chart(this)&&this.strokeStyle==='#7950c7'&&w===20&&h===20)target.alertBell={x:x+10,y:y+10};
+      rect.call(this,x,y,w,h,r);
+    };
+    proto.lineTo=function(x,y){
+      const points=paths.get(this);
+      if(chart(this)&&this.strokeStyle==='#7950c7'&&this.lineWidth===1&&points?.length===1)target.alertAnchor=points[0];
+      points?.push([x,y]);line.call(this,x,y);
     };
     proto.fillText = function(value, x, y, maxWidth?) {
       if (chart(this) && value.startsWith('Alert 1h Log')) target.alertCaption = {text: value, x, y};
@@ -69,19 +78,24 @@ test('a dense hourly log alert follows the price scale without drawing back to t
     await page.getByLabel('Price scale', {exact: true}).selectOption(mode);
     const geometry = () => page.evaluate(async end => {
       await new Promise<void>(resolve => requestAnimationFrame(() => requestAnimationFrame(() => resolve())));
-      const observed = window as unknown as Observed, curve = observed.alertCurve ?? [], caption = observed.alertCaption;
+      const observed = window as unknown as Observed;
       const chart = observed.alertChart, series = chart.panes()[0].getSeries()[0];
-      return {points: curve.length, monotonic: curve.every(([x, y], i) => x > 0 && (!i || x > curve[i - 1][0] && y >= curve[i - 1][1])),
-        end: curve.at(-1), caption, expectedX: chart.timeScale().timeToCoordinate(end as UTCTimestamp), expectedY: series.priceToCoordinate(429.18)};
+      return {bell:observed.alertBell,anchor:observed.alertAnchor,dashed:observed.alertDashed,caption:observed.alertCaption,
+        expectedX: chart.timeScale().timeToCoordinate(end as UTCTimestamp), expectedY: series.priceToCoordinate(429.18),width:chart.paneSize().width};
     }, end / 1000);
-    await expect.poll(async () => (await geometry()).caption?.text).toBe('Alert 1h Log ↑ $429.18');
-    await expect.poll(async () => (await geometry()).monotonic).toBe(true);
+    await expect.poll(async () => (await geometry()).bell).toBeDefined();
     const result = await geometry();
-    expect(result.points).toBeGreaterThan(100);
-    expect(result.end![0]).toBeCloseTo(result.expectedX!, 3); expect(result.end![1]).toBeCloseTo(result.expectedY!, 3);
-    expect(result.caption!.x).toBeGreaterThan(result.expectedX! - 250);
-    expect(result.caption!.y).toBeCloseTo(result.expectedY!, 3);
+    expect(result.dashed).toBe(0);
+    expect(result.anchor![0]).toBeCloseTo(result.expectedX!, 3);expect(result.anchor![1]).toBeCloseTo(result.expectedY!, 3);
+    expect(result.bell!.x).toBeCloseTo(Math.min(result.width-14,result.expectedX!+14),3);expect(result.bell!.y).toBeCloseTo(result.expectedY!,3);
+    const box=(await page.locator('.chart-canvas').boundingBox())!;
+    await page.mouse.move(box.x+2,box.y+2);
+    await page.evaluate(()=>{(window as unknown as Observed).alertCaption=undefined;});
     await page.screenshot({path: info.outputPath(`hourly-log-alert-${mode}.png`)});
+    expect((await geometry()).caption).toBeUndefined();
+    await page.mouse.move(box.x+result.bell!.x,box.y+result.bell!.y);
+    await expect.poll(async () => (await geometry()).caption?.text).toBe('Alert 1h Log ↑ $429.18 · Ext on');
+    await page.screenshot({path: info.outputPath(`hourly-log-alert-${mode}-hover.png`)});
   }
   expect(broker.errors).toEqual([]); expect(broker.writes).toEqual([]);
 });

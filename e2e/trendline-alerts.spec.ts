@@ -3,7 +3,7 @@ import { test, expect, type Page } from '@playwright/test';
 import { BrokerFixture, OPEN, PASSWORD, unlock } from './support/broker';
 import { VaultCipher } from '../src/core/vault';
 import { initialWorkspace, type Drawing, type Workspace } from '../src/charting/workspace';
-import { chartLabels } from './support/chart-labels';
+import { alertBells } from './support/alert-bells';
 
 async function setup(page:Page,standalone=false,log=false) {
   const broker=new BrokerFixture();
@@ -62,12 +62,12 @@ async function setup(page:Page,standalone=false,log=false) {
 
 for(const standalone of [false,true])test(`${standalone?'standalone':'development'} trendline breaks watch a saved line after deleting the drawing, changing charts, reload and rearm`,async({page},info)=>{
   const {broker,drawing,open,saved,send}=await setup(page,standalone);
-  const labels=await chartLabels(page);
+  const bell=await alertBells(page);
   const dialog=await open();
   await expect(dialog).toContainText('saved copy');
   await dialog.getByLabel('Alert condition').selectOption('up');
   await dialog.getByRole('button',{name:'Create alert',exact:true}).click();
-  await expect.poll(()=>labels.evaluate(p=>p.has('Alert 1m ↑ $102.00'))).toBe(true);
+  await bell('Alert 1m ↑ $102.00');
   await openPortfolio(page,'Alerts');
   const row=page.locator('.portfolio-table tbody tr').filter({hasText:'Crossing up trend line'});
   await expect(row).toContainText('Watching');
@@ -78,13 +78,11 @@ for(const standalone of [false,true])test(`${standalone?'standalone':'developmen
   await openTerminal(page);
   await page.getByRole('button',{name:'Object tree',exact:true}).click();
   await page.getByRole('button',{name:'Delete Trend line drawing',exact:true}).click();
-  await labels.evaluate(p=>p.clear());
   await page.getByLabel('Fit loaded history for SPY').click();
-  await expect.poll(()=>labels.evaluate(p=>p.has('Alert 1m ↑ $102.00'))).toBe(true);
+  await bell('Alert 1m ↑ $102.00');
   await page.screenshot({path:info.outputPath('saved-alert-on-chart.png')});
-  await labels.evaluate(p=>p.clear());
   await page.getByLabel('Chart timeframe',{exact:true}).selectOption('5Min');
-  await expect.poll(()=>labels.evaluate(p=>p.has('Alert 1m ↑ $102.00'))).toBe(true);
+  await bell('Alert 1m ↑ $102.00');
   await page.getByLabel('Chart ticker',{exact:true}).fill('QQQ');await page.getByLabel('Chart ticker',{exact:true}).press('Enter');
   await expect(page.locator('.chart-heading')).toContainText('QQQ');
   await openPortfolio(page,'Alerts');
@@ -126,9 +124,9 @@ test('a log trendline alert uses the saved scale and only the requested break di
   await expect(row).toContainText('Watching');
   // At this candle the log line is 200; linear would be 250.
   await openTerminal(page);
-  const labels=await chartLabels(page);
+  const bell=await alertBells(page);
   await page.getByLabel('Price scale',{exact:true}).selectOption('normal');
-  await expect.poll(()=>labels.evaluate(p=>p.has('Alert 1m Log ↓ $200.00'))).toBe(true);
+  await bell('Alert 1m Log ↓ $200.00');
   await openPortfolio(page,'Alerts');
   await send(230);await expect(row).toContainText('Watching');
   await send(190);await expect(row).toContainText('Triggered');
@@ -153,16 +151,16 @@ test('a new candle can cross a sloped line even when the live price stays unchan
   expect(broker.errors).toEqual([]);expect(broker.writes).toEqual([]);
 });
 
-test('armed trendline overlays survive reload and remain visible without a fresh quote',async({page})=>{
+test('armed trendline bells survive reload and remain visible without a fresh quote',async({page})=>{
   const {broker,open,saved}=await setup(page);
   const dialog=await open();
   await dialog.getByRole('button',{name:'Create alert',exact:true}).click();
   await expect.poll(async()=>(await saved()).alerts.length).toBe(1);
   broker.quoteTimestamp=new Date(broker.now-120_000).toISOString();
   await page.reload();await unlock(page);await broker.ready(page);
-  const labels=await chartLabels(page);
+  const bell=await alertBells(page);
   await page.getByLabel('Fit loaded history for SPY').click();
-  await expect.poll(()=>labels.evaluate(p=>p.has('Alert 1m ↕ $102.00'))).toBe(true);
+  await bell('Alert 1m ↕ $102.00');
   await openPortfolio(page,'Alerts');
   await expect(page.locator('.portfolio-table tbody tr')).toContainText('Waiting for live price');
   expect(broker.errors).toEqual([]);expect(broker.writes).toEqual([]);

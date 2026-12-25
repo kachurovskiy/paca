@@ -1,7 +1,10 @@
 import { expect,test,type Page } from '@playwright/test';
-import { BrokerFixture, unlock } from './support/broker';
+import { BrokerFixture, PASSWORD, unlock } from './support/broker';
 import { EXPLORER_NOW,explorerBars } from './support/explorer-bars';
 import { chartLabels } from './support/chart-labels';
+import { alertBells } from './support/alert-bells';
+import { VaultCipher } from '../src/core/vault';
+import { initialWorkspace } from '../src/charting/workspace';
 
 async function setup(page:Page,standalone=false,filterPrices=false){
   const broker=new BrokerFixture();broker.now=EXPLORER_NOW;
@@ -59,6 +62,30 @@ test('Explore displays active alerts on the matching stock without fetching sepa
   expect(await other.evaluate(p=>[...p].some(t=>t.startsWith('Alert ')))).toBe(false);
   expect(requests()).toBe(1);
   await page.screenshot({path:info.outputPath('explore-alert.png')});
+  expect(broker.errors).toEqual([]);expect(broker.writes).toEqual([]);
+});
+
+test('Explore shows a saved trendline bell and its hover details without a drawing',async({page},info)=>{
+  const {broker}=await setup(page);
+  broker.assetCatalog=broker.assetCatalog.filter(a=>['V000','V001'].includes(String(a.symbol)));
+  const history=explorerBars('1Hour',true).bars;
+  await page.route('**/v2/stocks/V000/bars?*',route=>route.fulfill({json:{bars:history,next_page_token:null}}));
+  await expect.poll(()=>page.evaluate(()=>localStorage.getItem('paca.vault.1.workspace'))).not.toBeNull();
+  const salt=await page.evaluate(()=>JSON.parse(localStorage.getItem('paca.vault.1')!).salt);
+  const cipher=await VaultCipher.derive(PASSWORD,Uint8Array.from(Buffer.from(salt,'base64')));
+  const workspace=initialWorkspace(['V000']);workspace.count=1;
+  workspace.charts[0]={...workspace.charts[0],timeframe:'1Hour',indicators:[]};
+  workspace.alerts=[{id:'explorer-line',kind:'trendline',symbol:'V000',direction:'up',createdAt:new Date(broker.now).toISOString(),line:{
+    timeframe:'1Hour',scale:'linear',extended:false,compare:'',future:[],
+    points:[{time:Date.parse(history.at(-6)!.t)/1000,price:100.15},{time:Date.parse(history.at(-1)!.t)/1000,price:100.10}],
+  }}];
+  const sealed=await cipher.seal(workspace,'paca.vault.1.workspace');
+  await page.evaluate(value=>localStorage.setItem('paca.vault.1.workspace',JSON.stringify(value)),sealed);
+  await page.reload();await unlock(page);await broker.ready(page);
+  const bell=await alertBells(page,'.explorer-card[aria-label="V000 USD volume rank 1"] .explorer-mini-chart');
+  await page.getByRole('link',{name:'explore',exact:true}).click();
+  await bell('Alert 1h ↑ $100.10');
+  await page.screenshot({path:info.outputPath('explore-alert-bell.png')});
   expect(broker.errors).toEqual([]);expect(broker.writes).toEqual([]);
 });
 
