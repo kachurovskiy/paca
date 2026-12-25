@@ -43,7 +43,7 @@ export class Market {
   readonly calendar?: MarketCalendar;
   readonly batch?: BatchMarketReads;
   private readonly scheduler = new ReadScheduler();
-  private snapshotsAt = 0;
+  private snapshotStates = new Map<string, {checkedAt: number; retryAt: number; failures: number; error: string}>();
   readonly history: Pick<ChartHistory, 'range'>;
   model: MarketModel;
   constructor(private readonly reads: MarketReads, private readonly stream: MarketStream, private readonly routeFeed: (feed: StockFeed) => void,
@@ -122,7 +122,7 @@ export class Market {
   private expectedFeed(): StockFeed { return isOvernightTime(this.now()) ? 'boats' : 'sip'; }
   private syncFeed(): void {
     const feed = this.expectedFeed(); if (this.disposed || feed === this.feed) return;
-    this.generation++; this.authenticated = false; this.facts.clear(); this.snapshotsAt=0;
+    this.generation++; this.authenticated = false; this.facts.clear(); this.snapshotStates.clear();
     // Historical requests have explicit feed keys; switching the live feed must not discard an ongoing SIP scan.
     for (const symbol of Object.keys(this.quotes)) if (!chartOnly(symbol)) delete this.quotes[symbol];
     this.pending = new Set(this.symbols);
@@ -165,6 +165,7 @@ export class Market {
     this.stream.setOwnerSubscriptions('market', { trades: sorted, quotes: sorted });
     for (const symbol of this.symbols) if (!next.has(symbol)) {
       this.pending.delete(symbol);
+      this.snapshotStates.delete(symbol);
       this.facts.delete(symbol);
       delete this.quotes[symbol];
       this.dirty = true;
@@ -262,15 +263,23 @@ export class Market {
     this.refreshReferences();
     void this.refreshCrypto();
     if (this.polling || this.disposed) return;
-    if (!marketRefreshDue(this.calendar?.current,this.feed,this.snapshotsAt,this.now())) return;
-    for (const symbol of this.symbols) this.pending.add(symbol);
+    const now=this.now();
+    for (const symbol of this.symbols) {
+      const state=this.snapshotStates.get(symbol);
+      if (state && now<state.retryAt) continue;
+      if (state?.failures || marketRefreshDue(this.calendar?.current,this.feed,state?.checkedAt??0,now)) this.pending.add(symbol);
+    }
     await this.drainSnapshots();
+  }
+  private snapshotFailed(symbol: string, error: string) {
+    const previous=this.snapshotStates.get(symbol), failures=(previous?.failures??0)+1;
+    this.snapshotStates.set(symbol,{checkedAt:previous?.checkedAt??0, failures, error,
+      retryAt:this.now()+Math.min(300_000,30_000*2**Math.min(failures-1,4))});
   }
   private async drainSnapshots() {
     if (this.polling || !this.pending.size) return;
     this.polling = true;
     try {
-      let complete=true;
       // Drain additions that arrive during a request without restarting the watchlist.
       while (this.pending.size && !this.disposed) {
         const generation = this.generation, batch: string[] = [];
@@ -279,9 +288,18 @@ export class Market {
           batch.push(symbol);
           if (batch.length === 100) break;
         }
-        const values = await this.reads.getSnapshots(batch);
-        if (this.disposed || generation !== this.generation) {complete=false;continue;}
-        if(batch.some(symbol=>!values[symbol]))complete=false;
+        let values: Record<string,Quote>;
+        try { values = await this.reads.getSnapshots(batch); }
+        catch (error) {
+          if (!this.disposed && generation===this.generation) for (const symbol of batch) if (this.symbols.has(symbol))
+            this.snapshotFailed(symbol,error instanceof Error?error.message:'Quotes unavailable.');
+          continue;
+        }
+        if (this.disposed || generation !== this.generation) continue;
+        for (const symbol of batch) if (this.symbols.has(symbol)) {
+          if (values[symbol]) this.snapshotStates.set(symbol,{checkedAt:this.now(),retryAt:0,failures:0,error:''});
+          else this.snapshotFailed(symbol,`Quote unavailable for ${symbol}.`);
+        }
         for (const [symbol, snapshot] of Object.entries(values)) {
           if (!this.symbols.has(symbol)) continue;
           // REST supplies session statistics. A newer trade and the current live
@@ -295,12 +313,9 @@ export class Market {
         }
         this.dirty = true;
       }
-      this.snapshotsAt=complete?this.now():0;
-      if (this.model.status === 'ready') this.model = { ...this.model, error: '' };
-    } catch (error) {
-      if (!this.disposed) {
-        this.model = { ...this.model, error: error instanceof Error ? error.message : 'Quotes unavailable.' };
-        this.publish();
+      const error=[...this.snapshotStates.values()].find(state=>state.error)?.error??'';
+      if (!this.disposed && (error || this.model.status==='ready')) {
+        this.model={...this.model,error}; this.publish();
       }
     } finally { this.polling = false; }
   }

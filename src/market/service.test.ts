@@ -136,3 +136,49 @@ it('queues newly watched symbols behind pending snapshots without downloading th
     expect(snapshots).toHaveBeenCalledTimes(2);
   } finally {market.dispose();}
 });
+
+it.each(['failure','missing'] as const)('retries only the unavailable stock after a closed-market snapshot %s',async failure=>{
+  vi.useFakeTimers(); vi.setSystemTime(Date.parse('2026-09-19T12:00Z'));
+  let attempts=0;
+  const getSnapshots=vi.fn(async (symbols:string[])=>{
+    if(symbols.includes('QQQ') && ++attempts===1){
+      if(failure==='failure')throw new Error('Temporary outage');
+      return {};
+    }
+    return Object.fromEntries(symbols.map(symbol=>[symbol,snapshot(symbol)]));
+  });
+  const sessions=['2026-09-18','2026-09-21'].map(date=>({date,open:Date.parse(date+'T13:30Z'),close:Date.parse(date+'T20:00Z')}));
+  const market=new Market({getSnapshots,getBars:vi.fn(),getTradingDates:vi.fn(),getPortfolioHistory:vi.fn()},
+    {addListener:()=>()=>{},setOwnerSubscriptions:vi.fn(),removeOwner:vi.fn()},()=>{},Date.now,undefined,
+    {assets:vi.fn(),snapshots:vi.fn(),bars:vi.fn(),calendar:vi.fn(async()=>sessions)});
+  try{
+    market.model={...market.model,status:'ready'};
+    await market.calendar!.get('2026-09-18','2026-09-21',new AbortController().signal);
+    market.watch(['SPY']);await vi.advanceTimersByTimeAsync(250);
+    market.watch(['SPY','QQQ']);await vi.advanceTimersByTimeAsync(250);
+    expect(market.model.quotes.SPY).toBeDefined();expect(market.model.quotes.QQQ).toBeUndefined();
+    expect(market.model.error).not.toBe('');
+    await market.refresh();await vi.advanceTimersByTimeAsync(15_000);
+    expect(getSnapshots).toHaveBeenCalledTimes(2);
+    await vi.advanceTimersByTimeAsync(45_000);
+    expect(market.model.quotes.QQQ).toBeDefined();expect(market.model.error).toBe('');
+    expect(getSnapshots.mock.calls.map(([symbols])=>symbols)).toEqual([['SPY'],['QQQ'],['QQQ']]);
+    await vi.advanceTimersByTimeAsync(120_000);expect(getSnapshots).toHaveBeenCalledTimes(3);
+  }finally{market.dispose();vi.useRealTimers();}
+});
+
+it('continues independent snapshot batches after a failure and drops removed symbols from retries',async()=>{
+  vi.useFakeTimers();
+  const getSnapshots=vi.fn(async (symbols:string[])=>{
+    if(symbols.includes('S000'))throw new Error('Temporary outage');
+    return Object.fromEntries(symbols.map(symbol=>[symbol,snapshot(symbol)]));
+  });
+  const {market}=marketFixture(getSnapshots);
+  try{
+    market.watch(Array.from({length:101},(_,i)=>`S${String(i).padStart(3,'0')}`));
+    await vi.advanceTimersByTimeAsync(250);
+    expect(getSnapshots).toHaveBeenCalledTimes(2);expect(market.model.quotes.S100).toBeDefined();
+    market.watch(['S100']);await market.refresh();await vi.advanceTimersByTimeAsync(30_000);
+    expect(getSnapshots.mock.calls.slice(2).every(([symbols])=>symbols.join(',')==='S100')).toBe(true);
+  }finally{market.dispose();vi.useRealTimers();}
+});
