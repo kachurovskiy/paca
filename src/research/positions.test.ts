@@ -32,10 +32,14 @@ describe('manual existing-position reviews', () => {
     expect(a).toEqual(b); expect(s.provider.reviewPosition).toHaveBeenCalledTimes(1); expect(a.asOf).toBe('2026-09-17');
     expect(a.bars).toEqual(s.provider.reviewPosition.mock.calls[0][3]);
     expect(new Date(a.bars.at(-1)!.time * 1000).toISOString().slice(0, 10)).toBe(a.asOf);
-    expect(s.store.save.mock.calls[0][0][0]).not.toHaveProperty('bars');
+    expect(s.store.save.mock.calls[0][0][0].bars).toEqual(a.bars);
     expect(s.provider.review).not.toHaveBeenCalled(); expect(JSON.stringify(s.store.save.mock.calls)).not.toContain('synthetic-key');
-    await s.service.dispose(); const next = s.create(); const restored = await next.review(position, signal());
-    expect(restored.bars).toEqual(a.bars);
+    await s.service.dispose(); const next = s.create();
+    s.data.bars.mockClear(); const restored = await next.saved('SPY');
+    expect(s.data.bars).not.toHaveBeenCalled();
+    expect(restored).toEqual(a);
+    expect(await next.saved('QQQ')).toBeUndefined();
+    expect(restored?.bars).toEqual(a.bars);
     expect(s.provider.reviewPosition).toHaveBeenCalledTimes(1);
     await next.review({...position, quantity: 11}, signal());
     await next.review({...position, side: 'short'}, signal());
@@ -67,8 +71,22 @@ describe('manual existing-position reviews', () => {
   it('retries persistence before spending again after storage failure', async () => {
     const s = fixture(); await s.enable(); s.store.save.mockRejectedValueOnce(new Error('Storage full'));
     await expect(s.service.review(position, signal())).rejects.toThrow('Storage full');
+    await expect(s.service.saved('SPY')).rejects.toThrow('could not be saved');
     await s.service.review(position, signal()); expect(s.provider.reviewPosition).toHaveBeenCalledTimes(1); expect(s.store.save).toHaveBeenCalledTimes(2);
     await s.service.dispose();
+  });
+  it('restores the last explicitly requested review even when it reused an older cached result, without needing AI enabled', async () => {
+    const s = fixture(); await s.enable();
+    const first = await s.service.review(position, signal());
+    await s.service.review({...position, quantity: 9}, signal());
+    expect((await s.service.saved('SPY'))?.position.quantity).toBe(9);
+    await s.service.review(position, signal());
+    expect(s.provider.reviewPosition).toHaveBeenCalledTimes(2);
+    await s.service.dispose(); await s.ai.configure({opinionsEnabled: false});
+    const next = s.create(); s.data.bars.mockClear();
+    expect(await next.saved('SPY')).toEqual(first);
+    expect(s.data.bars).not.toHaveBeenCalled();
+    await next.dispose(); expect(await next.saved('SPY')).toBeUndefined();
   });
 });
 describe('position research boundary', () => {
@@ -93,5 +111,17 @@ describe('position research boundary', () => {
     const findings = [{position, opinion, fingerprint: 'a'.repeat(64), model: 'test/vision', asOf: '2026-09-17', createdAt: EXPLORER_NOW, cost: .002}];
     await store.save(findings); expect(await store.load()).toEqual(findings); expect(await other.load()).toEqual([]); expect(await live.load()).toEqual([]);
     await store.save([{...findings[0], opinion: {...opinion, alerts: [{...opinion.alerts[0], price: NaN}]}}]); await expect(store.load()).rejects.toThrow();
+  });
+  it('round-trips exact chart evidence and rejects damaged, unordered or mismatched snapshots', async () => {
+    const s = fixture(); await s.enable(); const finding = await s.service.review(position, signal());
+    let row: unknown;
+    const db = {get: vi.fn(async () => row), put: vi.fn(async (_: string, value: unknown) => {row = structuredClone(value);})};
+    const store = new PositionResearchStore(db, {broker: 'alpaca', accountId: 'snapshot', environment: 'paper'});
+    await store.save([finding]); expect(await store.load()).toEqual([finding]);
+    for (const patch of [{bars: []}, {asOf: '2026-09-16'}, {bars: [...finding.bars].reverse()},
+      {bars: finding.bars.map((b, i) => i ? b : {...b, low: b.high + 1})}]) {
+      await store.save([{...finding, ...patch}]); await expect(store.load()).rejects.toThrow('Invalid saved position candles');
+    }
+    await s.service.dispose();
   });
 });

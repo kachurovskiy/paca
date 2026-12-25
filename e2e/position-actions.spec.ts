@@ -23,6 +23,7 @@ async function setup(page: Page, short = false, standalone = false, live = false
     const schema = route.request().postDataJSON().response_format.json_schema.name; requests.push(schema);
     const opinion = schema === 'existing_position_opinion'
       ? {assessment: 'caution', summary: 'Synthetic actionable analysis.', trend: 'Range.', protection: 'Review protection.', invalidation: 'Beyond the range.', strengths: [], concerns: [], alerts: [], chartReferences: [],
+        plan: {stop: short ? 105 : 95, target: short ? 90 : 110, horizonSessions: 20, reviewAfterSessions: 5},
         actions: [{type: 'set_stop', price: short ? 105 : 95, fraction: null, reason: 'Beyond the range edge.'},
           {type: 'take_profit', price: short ? 90 : 110, fraction: .5, reason: 'At the next range boundary.'},
           {type: 'reduce', price: null, fraction: .25, reason: 'Reduce exposure while the thesis is uncertain.'}]}
@@ -36,12 +37,16 @@ async function setup(page: Page, short = false, standalone = false, live = false
   await settings.getByLabel('OpenRouter model', {exact: true}).fill('test/vision');
   await settings.getByRole('button', {name: 'Save AI settings'}).click(); await expect(settings.getByRole('status')).toContainText('saved');
   await openPortfolio(page); await page.getByRole('button', {name: 'Analyse SPY position with AI'}).click();
-  const analysis = page.getByRole('dialog', {name: 'SPY AI position analysis'});
+  const analysis = page.getByRole('region', {name: 'SPY AI position analysis'});
   await analysis.getByRole('button', {name: 'Analyse position', exact: true}).click();
   await expect(analysis).toContainText('Synthetic actionable analysis.');
   const chart = analysis.getByRole('region', {name: 'SPY reviewed daily chart'});
   await expect(chart.locator('.tv-lightweight-charts')).toBeVisible();
   await expect(chart).toContainText('Suggested stop'); await expect(chart).toContainText('Suggested take profit');
+  const metrics = analysis.getByRole('region', {name: 'Position levels and risk'});
+  await expect(metrics).toContainText('20 sessions'); await expect(metrics).toContainText('5 sessions');
+  await expect(metrics).toContainText(short ? '2.95 : 1' : '1.42 : 1');
+  if (qty === 10) await expect(metrics).toContainText(short ? '$38.00 exposure' : '$62.00 exposure');
   expect(broker.writes).toEqual([]);
   return {broker, analysis, requests};
 }
@@ -49,7 +54,7 @@ async function setup(page: Page, short = false, standalone = false, live = false
 for (const standalone of [false, true]) for (const short of [false, true]) test(`${standalone ? 'standalone' : 'development'} reviews and edits an AI stop for a ${short ? 'short' : 'long'} holding before submitting`, async ({page}, info) => {
   const {broker, analysis} = await setup(page, short, standalone);
   await analysis.getByRole('button', {name: 'Review stop', exact: true}).click();
-  const ticket = page.getByRole('dialog', {name: 'Add stop for SPY'});
+  const ticket = page.getByRole('form', {name: 'Add stop for SPY'});
   await expect(ticket).toContainText('AI suggestion');
   await expect(ticket).toContainText('14-day average true range');
   await expect(ticket.getByLabel('Stop price')).toHaveValue(short ? '105' : '95');
@@ -70,7 +75,7 @@ for (const short of [false, true]) test(`AI ${short ? 'short' : 'long'} exit pro
   const {broker, analysis} = await setup(page, short, true);
   await analysis.screenshot({path: info.outputPath('position-actions.png')});
   await analysis.getByRole('button', {name: 'Review reduction', exact: true}).click();
-  const ticket = page.getByRole('dialog', {name: `${short ? 'Cover' : 'Close'} SPY position`});
+  const ticket = page.getByRole('form', {name: `${short ? 'Cover' : 'Close'} SPY position`});
   await expect(ticket.getByLabel('Shares', {exact: true})).toHaveValue('2');
   await expect(ticket.getByLabel('Order type')).toHaveValue('market');
   await ticket.getByLabel('Shares', {exact: true}).fill('11');
@@ -91,18 +96,21 @@ for (const short of [false, true]) test(`AI ${short ? 'short' : 'long'} exit pro
 });
 
 test('AI tickets respect live arming and reject stale holdings without submitting', async ({page}) => {
-  const {broker, analysis} = await setup(page, false, false, true);
+  const {broker, analysis, requests} = await setup(page, false, false, true);
   await analysis.getByRole('button', {name: 'Review stop', exact: true}).click();
-  const stop = page.getByRole('dialog', {name: 'Add stop for SPY'});
+  const stop = page.getByRole('form', {name: 'Add stop for SPY'});
   await expect(stop.getByRole('button', {name: 'Submit stop', exact: true})).toBeDisabled();
   await expect(stop).toContainText('Enable live trading');
+  await expect(page.getByRole('dialog')).toHaveCount(0);
+  await stop.getByLabel('Enable live trading').check();
+  await expect(page.getByLabel('Enable live trading').first()).toBeChecked();
+  await expect(stop.getByRole('button', {name: 'Submit stop', exact: true})).toBeEnabled();
+  await expect(analysis).toContainText('Synthetic actionable analysis.');
+  expect(requests.filter(s => s === 'existing_position_opinion')).toHaveLength(1);
+  expect(broker.writes).toEqual([]);
   await stop.getByRole('button', {name: 'Cancel', exact: true}).click();
-  await analysis.getByRole('button', {name: 'Close', exact: true}).click();
-  await page.getByLabel('Enable live trading').check();
-  await page.getByRole('button', {name: 'Analyse SPY position with AI'}).click();
-  await analysis.getByRole('button', {name: 'Analyse position', exact: true}).click();
   await analysis.getByRole('button', {name: 'Review reduction', exact: true}).click();
-  const exit = page.getByRole('dialog', {name: 'Close SPY position'});
+  const exit = page.getByRole('form', {name: 'Close SPY position'});
   broker.positions[0].qty = '1';
   // Exercise the executor's fresh broker read even before the UI observes the reduced holding.
   await exit.getByRole('button', {name: 'Submit reduction', exact: true}).click();
@@ -112,14 +120,15 @@ test('AI tickets respect live arming and reject stale holdings without submittin
 
 test('AI stop proposals route conflicts to existing orders and cannot stack protection', async ({page}) => {
   const {broker, analysis} = await setup(page);
-  await analysis.getByRole('button', {name: 'Close', exact: true}).click();
+  await analysis.getByRole('button', {name: 'Hide analysis', exact: true}).click();
   broker.orders = [{id: 'existing-stop', client_order_id: 'stop', symbol: 'SPY', side: 'sell', type: 'stop', qty: '10', filled_qty: '0', status: 'new', stop_price: '95', time_in_force: 'gtc', submitted_at: '', updated_at: ''}];
   await page.getByRole('button', {name: 'Reconcile', exact: true}).click();
   await expect(page.getByRole('button', {name: 'View stop', exact: true})).toBeVisible();
   await page.getByRole('button', {name: 'Analyse SPY position with AI'}).click();
-  await analysis.getByRole('button', {name: 'Analyse position', exact: true}).click();
+  await expect(analysis.getByRole('button', {name: 'Review stop', exact: true})).toBeDisabled();
+  await analysis.getByRole('button', {name: 'Refresh analysis', exact: true}).click();
   await analysis.getByRole('button', {name: 'Review stop', exact: true}).click();
-  const stop = page.getByRole('dialog', {name: 'Add stop for SPY'});
+  const stop = page.getByRole('form', {name: 'Add stop for SPY'});
   await expect(stop.getByRole('button', {name: 'Submit stop', exact: true})).toBeDisabled();
   await stop.getByRole('button', {name: 'Review working orders', exact: true}).click();
   await expect(page.getByRole('dialog')).toHaveCount(0);
@@ -133,8 +142,27 @@ test('small fractional holdings do not round AI partial exits up to the whole po
   await expect(analysis.getByRole('button', {name: 'Review reduction', exact: true})).toBeDisabled();
   await expect(analysis.getByRole('button', {name: 'Review take profit', exact: true})).toBeDisabled();
   await analysis.getByRole('button', {name: 'Review stop', exact: true}).click();
-  const ticket = page.getByRole('dialog', {name: 'Add stop for SPY'});
+  const ticket = page.getByRole('form', {name: 'Add stop for SPY'});
   await expect(ticket).toContainText('0.5 shares');
   await expect(ticket.getByLabel('Stop duration')).toHaveValue('day');
   expect(broker.writes).toEqual([]); expect(broker.errors).toEqual([]);
+});
+
+test('a failed refresh retains the saved analysis while changed holdings keep its actions disabled', async ({page}) => {
+  const {broker, analysis, requests} = await setup(page);
+  broker.positions[0].qty = '9';
+  await page.getByRole('button', {name: 'Reconcile', exact: true}).click();
+  await expect(analysis).toContainText('changed since this saved review');
+  await expect(analysis.getByRole('button', {name: 'Review stop', exact: true})).toBeDisabled();
+  await page.route('https://openrouter.ai/api/v1/chat/completions', route => route.fulfill({status: 503, json: {error: {message: 'Synthetic outage'}}}));
+  await analysis.getByRole('button', {name: 'Refresh analysis', exact: true}).click();
+  await expect(analysis.getByRole('alert')).toContainText('503');
+  await expect(analysis).toContainText('Synthetic actionable analysis.');
+  await expect(analysis.getByRole('button', {name: 'Review stop', exact: true})).toBeDisabled();
+  await analysis.getByRole('button', {name: 'Hide analysis', exact: true}).click();
+  await page.getByRole('button', {name: 'Analyse SPY position with AI'}).click();
+  await expect(analysis).toContainText('Synthetic actionable analysis.');
+  await expect(analysis.getByRole('region', {name: 'SPY reviewed daily chart'}).locator('.tv-lightweight-charts')).toBeVisible();
+  expect(requests.filter(s => s === 'existing_position_opinion')).toHaveLength(1);
+  expect(broker.writes).toEqual([]);
 });

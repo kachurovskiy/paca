@@ -19,6 +19,7 @@ import type { Vault } from '../core/vault';
 import { AiIntegration } from '../research/integration';
 import { OpenRouter } from '../research/openrouter';
 import { SettingsView } from './settings';
+import { LiveTradingToggle } from './live-trading-toggle';
 
 function Connection({ vault, connecting, error, connect, cancel }: { vault: Vault; connecting: boolean; error: string; connect: (credentials: Credentials) => void; cancel: () => void }) {
   const [saved, setSaved] = useState(() => savedCredentials(vault)), [storageError, setStorageError] = useState(''), [forgetting, setForgetting] = useState(false);
@@ -40,12 +41,6 @@ function Connection({ vault, connecting, error, connect, cancel }: { vault: Vaul
       <div class="dialog-actions"><button class="primary" disabled={connecting || !keyId.trim() || !secretKey.trim()}>{connecting ? 'Connecting…' : 'Connect account'}</button><button type="button" onClick={cancel}>Cancel</button>
         {saved && <button type="button" disabled={connecting || forgetting} onClick={() => void forget()}>Forget saved keys</button>}</div>
     </form></section></div>;
-}
-function LiveTradingToggle({ session }: { session: Session }) {
-  const trading = useFeature(session.trading), [error, setError] = useState('');
-  return <><label class="live-enable"><input type="checkbox" checked={trading.liveArmed} onChange={event => {
-    setError(''); void session.trading.armLive(event.currentTarget.checked).catch(error => setError(String(error)));
-  }} />Enable live trading</label>{error && <span role="alert">{error}</span>}</>;
 }
 function AccountSummary({ session }: { session: Session }) {
   const portfolio = useFeature(session.portfolio), market = useFeature(session.market), schedule=useFeature(session.schedule);

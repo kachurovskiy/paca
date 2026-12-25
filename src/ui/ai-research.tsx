@@ -3,7 +3,8 @@ import type { Session } from '../app/session';
 import type { Position } from '../core/types';
 import type { AiFinding } from '../research/types';
 import type { PositionAction } from '../research/position-actions';
-import { heldPosition, type HeldPosition, type PositionReview } from '../research/position-types';
+import { heldPosition, type HeldPosition, type PositionFinding } from '../research/position-types';
+import { PositionMetrics } from './position-metrics';
 import { ResearchChart } from './research-chart';
 import { positionChartLevels } from './position-chart-levels';
 import { AiAlertSuggestions } from './ai-alert-suggestions';
@@ -13,16 +14,22 @@ import { useTradingWorkspace } from './trading-workspace';
 import { chartPrice, number, useFeature } from './hooks';
 import './ai-research.css';
 
-function useReview<T>(key: string, revision: number) {
+function useReview<T>(key: string, revision: number, restore?: () => Promise<T | undefined>) {
   const [finding, setFinding] = useState<T>(), [error, setError] = useState(''), [busy, setBusy] = useState(false);
   const request = useRef<AbortController>();
   useLayoutEffect(() => {
+    let active = true;
     request.current?.abort(); request.current = undefined; setFinding(undefined); setError(''); setBusy(false);
-    return () => {request.current?.abort();};
+    if (restore) {
+      setBusy(true);
+      void restore().then(value => {if (active) setFinding(value);}).catch(e => {if (active) setError(e instanceof Error ? e.message : 'Saved review unavailable.');})
+        .finally(() => {if (active) setBusy(false);});
+    }
+    return () => {active = false; request.current?.abort();};
   }, [key, revision]);
   const run = async (work: (signal: AbortSignal) => Promise<T>) => {
     if (request.current) return;
-    const controller = new AbortController(); request.current = controller; setBusy(true); setError(''); setFinding(undefined);
+    const controller = new AbortController(); request.current = controller; setBusy(true); setError(''); if (!restore) setFinding(undefined);
     try {const value = await work(controller.signal); if (!controller.signal.aborted) setFinding(value);}
     catch (e) {if (!controller.signal.aborted) setError(e instanceof Error ? e.message : 'AI review unavailable.');}
     finally {if (request.current === controller) {request.current = undefined; setBusy(false);}}
@@ -43,52 +50,59 @@ export function PositionAnalysis({session, symbol, close}: {session: Session; sy
   let terms: HeldPosition | undefined, termsError = '';
   try {if (position) terms = heldPosition(position, portfolio.orders); else termsError = 'This position is no longer open.';}
   catch (e) {termsError = e instanceof Error ? e.message : 'Position unavailable.';}
-  const review = useReview<PositionReview>(JSON.stringify(terms), settings.revision), result = review.finding, o = result?.opinion;
+  const review = useReview<PositionFinding>(symbol, settings.revision, () => session.positionReviews.saved(symbol)), result = review.finding, o = result?.opinion;
   const levels = useMemo(() => result ? positionChartLevels(result) : [], [result]);
   const enabled = settings.configured && settings.opinionsEnabled && !settings.saving;
-  const reviewOrders = () => {close(); openPortfolio('orders', symbol);};
-  if (ticket && ticket.action.type !== 'hold') {
-    const {action, position: captured, asOf} = ticket, back = () => setTicket(undefined);
-    return action.type === 'set_stop'
-      ? <PositionStop session={session} position={captured} recommendation={{price: action.price, reason: action.reason, asOf}} close={back} notice={setNotice} reviewOrders={reviewOrders}/>
-      : <PositionExit session={session} position={captured} recommendation={{quantity: exitSize(Math.abs(captured.qty), action.fraction), price: action.price, reason: action.reason, asOf}} close={back} notice={setNotice} reviewOrders={reviewOrders}/>;
-  }
-  return <div class="modal-backdrop"><section class={`panel ai-research-dialog${result ? ' ai-position-dialog' : ''}`} role="dialog" aria-modal="true" aria-label={`${symbol} AI position analysis`}
-    onKeyDown={e => {if (e.key === 'Escape') close();}}>
-    <header><h2>AI position analysis · {symbol}</h2><button autoFocus type="button" onClick={close}>Close</button></header>
+  const changed = !!result && (JSON.stringify(terms) !== JSON.stringify(result.position) || result.model !== settings.model);
+  const reviewOrders = () => {setTicket(undefined); openPortfolio('orders', symbol);};
+  const back = () => setTicket(undefined);
+  return <section id="position-analysis" class="panel ai-position-panel" aria-label={`${symbol} AI position analysis`}>
+    <header><h2>AI position analysis · {symbol}</h2><button type="button" onClick={close}>Hide analysis</button></header>
     {terms && <p>{terms.side.toUpperCase()} · {number(terms.quantity)} shares · Average entry {chartPrice(symbol, terms.averageEntry)} · {terms.stops.length} known stop {terms.stops.length === 1 ? 'order' : 'orders'}</p>}
-    <p>Analyse the holding’s trend, risks, protection, possible actions and alert levels using completed daily candles. Sends this position’s side, size, entry and known stop terms to your OpenRouter model. Uses credits.</p>
-    {!enabled && <p>Enable AI trade opinions in <a href="#settings" onClick={close}>Settings</a>.</p>}
+    {result && <p class="muted">Saved {new Date(result.createdAt).toLocaleString()} · Daily candles through {result.asOf}</p>}
+    {!result && <p>Get a plan from completed daily candles. Sends this holding’s terms and chart to OpenRouter; uses credits. Completed reviews are saved encrypted on this device.</p>}
+    {!enabled && <p>Enable AI trade opinions in <a href="#settings">Settings</a>.</p>}
     {termsError && <p role="status">{termsError}</p>}
-    <button class="primary" disabled={!enabled || !terms || review.busy} onClick={() => {if (terms) void review.run(signal => session.positionReviews.review(terms!, signal));}}>
+    <button class="primary" disabled={!enabled || !terms || review.busy} onClick={() => {setTicket(undefined); if (terms) void review.run(signal => session.positionReviews.review(terms!, signal));}}>
       {review.busy ? 'Analysing position…' : result ? 'Refresh analysis' : 'Analyse position'}</button>
     {review.error && <p role="alert">{review.error}</p>}
+    {changed && <p role="status">Holding, stops or model changed since this saved review. Refresh analysis before using its suggestions.</p>}
     {result && o && <div class="ai-position-layout">
-      <ResearchChart key={result.fingerprint} symbol={symbol} bars={result.bars} levels={levels} asOf={result.asOf}/>
+      {result.bars ? <ResearchChart key={result.fingerprint} symbol={symbol} bars={result.bars} levels={levels} asOf={result.asOf}/>
+        : <p>This older saved review has no candle snapshot. Refresh analysis to add its chart and risk numbers.</p>}
       <div class="ai-position-result">
       <h3>{assessments[o.assessment]}</h3><p>{o.summary}</p>
+      <PositionMetrics finding={result}/>
+      {ticket && ticket.action.type !== 'hold' && <div key={ticket.action.type}>
+        {ticket.action.type === 'set_stop'
+          ? <PositionStop inline session={session} position={ticket.position} recommendation={{price: ticket.action.price, reason: ticket.action.reason, asOf: ticket.asOf}} close={back} notice={setNotice} reviewOrders={reviewOrders}/>
+          : <PositionExit inline session={session} position={ticket.position} recommendation={{quantity: exitSize(Math.abs(ticket.position.qty), ticket.action.fraction), price: ticket.action.price, reason: ticket.action.reason, asOf: ticket.asOf}} close={back} notice={setNotice} reviewOrders={reviewOrders}/>}
+      </div>}
       {o.actions && position && <section class="ai-position-actions" aria-label={`${symbol} suggested actions`}>
         <h3>Suggested actions</h3>
         <p class="muted">Review opens an editable ticket. Orders are sent only when you submit it.</p>
         {o.actions.map(action => {
-          const qty = action.fraction === null ? null : exitSize(Math.abs(position.qty), action.fraction);
+          const qty = action.fraction === null ? null : exitSize(result.position.quantity, action.fraction);
           const title = action.type === 'set_stop' ? `Set stop at ${chartPrice(symbol, action.price)}`
             : action.type === 'take_profit' ? `Take profit on ${number(action.fraction * 100)}% at ${chartPrice(symbol, action.price)}`
             : action.type === 'reduce' ? `Reduce position by ${number(action.fraction * 100)}%` : 'Hold position';
-          return <article key={action.type}><strong>{title}</strong><p>{action.reason}</p>
-            {qty !== null && <small>{qty > 0 ? `${number(qty)} shares${qty === Math.abs(position.qty) ? ' · Full holding' : ' · Rounded down to whole shares'}` : 'Too small for a partial exit in whole shares.'}</small>}
-            {action.type !== 'hold' && <button type="button" disabled={qty === 0} onClick={() => setTicket({position: {...position}, action, asOf: result.asOf})}>
+          return <article key={action.type}><strong>{title}</strong>
+            {qty !== null && <small>{qty > 0 ? `${number(qty)} shares${qty === result.position.quantity ? ' · Full holding' : ' · Rounded down to whole shares'}` : 'Too small for a partial exit in whole shares.'}</small>}
+            {action.type !== 'hold' && <button type="button" disabled={qty === 0 || changed || review.busy || !!ticket} onClick={() => setTicket({position: {...position}, action, asOf: result.asOf})}>
               {action.type === 'set_stop' ? 'Review stop' : action.type === 'take_profit' ? 'Review take profit' : 'Review reduction'}</button>}
+            <details><summary>Reason</summary><p>{action.reason}</p></details>
           </article>;
         })}
       </section>}
+      <details class="ai-position-evidence"><summary>Supporting analysis and saved review details</summary>
       <dl>{([['Trend', o.trend], ['Protection', o.protection], ['Invalidation', o.invalidation]] as const).map(([label, text]) => <div key={label}><dt>{label}</dt><dd>{text}</dd></div>)}</dl>
       {!!o.strengths.length && <><strong>Strengths</strong><ul>{o.strengths.map(s => <li key={s}>{s}</li>)}</ul></>}
       {!!o.concerns.length && <><strong>Concerns</strong><ul>{o.concerns.map(s => <li key={s}>{s}</li>)}</ul></>}
       <ResearchStamp finding={result}/>
-      <AiAlertSuggestions key={result.fingerprint} symbol={symbol} suggestions={o.alerts}/>
+      </details>
+      <details><summary>Suggested alerts · {o.alerts.length}</summary><AiAlertSuggestions key={result.fingerprint} symbol={symbol} suggestions={o.alerts}/></details>
     </div></div>}
-  </section></div>;
+  </section>;
 }
 
 /** Never round a partial recommendation up into a larger/full exit. */

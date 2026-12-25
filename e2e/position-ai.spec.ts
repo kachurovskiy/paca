@@ -1,7 +1,7 @@
 import { expect, test } from '@playwright/test';
 import { BrokerFixture, unlock } from './support/broker';
 import { EXPLORER_NOW, explorerBars } from './support/explorer-bars';
-import { openPortfolio } from './support/portfolio';
+import { openPortfolio, openTerminal } from './support/portfolio';
 
 for (const standalone of [false, true]) for (const short of [false, true]) test(`${standalone ? 'standalone' : 'development'} reviews an existing ${short ? 'short' : 'long'} position and adds only reviewed AI alerts`, async ({page}, info) => {
   const broker = new BrokerFixture(); broker.now = EXPLORER_NOW;
@@ -30,11 +30,12 @@ for (const standalone of [false, true]) for (const short of [false, true]) test(
       summary: 'Synthetic existing-position analysis.', trend: short ? 'A rebound threatens the short.' : 'The long is near resistance.',
       protection: 'The known stop is held and covers only part of the position.', invalidation: 'Watch the range boundary.',
       actions: [{type: 'hold', price: null, fraction: null, reason: 'Review the existing protection before changing it.'}],
+      plan: {stop: short ? 105 : 95, target: short ? 90 : 110, horizonSessions: 20, reviewAfterSessions: 5},
       chartReferences: [{label: 'Cited swing high', price: evidencePrice, date: evidenceDate}, {label: 'Volume event', price: null, date: evidenceDate}],
       strengths: [], concerns: ['Partial protection'], alerts: [{price: short ? 105 : 95, direction: short ? 'up' : 'down', label: 'Range boundary', reason: 'Prior range edge.'}]})}}], usage: {cost: .002}}});
   });
   await broker.connected(page); await openPortfolio(page);
-  const open = page.getByRole('button', {name: 'Analyse SPY position with AI'}), dialog = page.getByRole('dialog', {name: 'SPY AI position analysis'});
+  const open = page.getByRole('button', {name: 'Analyse SPY position with AI'}), dialog = page.getByRole('region', {name: 'SPY AI position analysis'});
   await open.click(); await expect(dialog.getByRole('button', {name: 'Analyse position', exact: true})).toBeDisabled(); expect(requests).toHaveLength(0);
   await dialog.getByRole('link', {name: 'Settings', exact: true}).click();
   const settings = page.getByRole('region', {name: 'Settings', exact: true});
@@ -58,6 +59,9 @@ for (const standalone of [false, true]) for (const short of [false, true]) test(
   await expect(chart.getByRole('status')).toContainText(evidenceDate);
   await chart.getByRole('button', {name: 'Fit chart', exact: true}).click();
   expect(firstCandle < evidenceDate).toBe(true); expect(requests).toHaveLength(1);
+  await openTerminal(page); await openPortfolio(page);
+  await expect(chart.locator('.tv-lightweight-charts')).toBeVisible(); expect(requests).toHaveLength(1);
+  await dialog.locator('summary').filter({hasText: 'Suggested alerts'}).click();
   const suggestions = dialog.getByRole('region', {name: 'SPY AI alert suggestions'});
   await expect(page.locator('#portfolio-alerts')).toContainText('0 active');
   await suggestions.getByRole('button', {name: 'Review alert'}).click();
@@ -87,9 +91,8 @@ for (const standalone of [false, true]) for (const short of [false, true]) test(
   await expect(suggestions.getByRole('button', {name: 'Create alert', exact: true})).toBeDisabled();
   await suggestions.getByRole('button', {name: 'Cancel', exact: true}).click();
   await dialog.screenshot({path: info.outputPath('position-ai.png')});
-  await dialog.getByRole('button', {name: 'Close', exact: true}).click();
+  await dialog.getByRole('button', {name: 'Hide analysis', exact: true}).click();
   await page.reload(); await unlock(page); await broker.ready(page); await openPortfolio(page); await open.click();
-  await dialog.getByRole('button', {name: 'Analyse position', exact: true}).click();
   await expect(dialog).toContainText('Synthetic existing-position analysis.'); expect(requests).toHaveLength(1);
   await expect(chart.locator('.tv-lightweight-charts')).toBeVisible();
   await chart.getByRole('button', {name: /Cited swing high/}).click(); await expect(chart.getByRole('status')).toContainText(evidenceDate);
@@ -104,11 +107,13 @@ for (const standalone of [false, true]) for (const short of [false, true]) test(
     await chart.screenshot({path: info.outputPath('position-analysis-chart-mobile.png')});
     await page.setViewportSize({width: 1440, height: 1100});
   }
-  await dialog.getByRole('button', {name: 'Close', exact: true}).click();
+  await dialog.getByRole('button', {name: 'Hide analysis', exact: true}).click();
   broker.positions[0].qty = short ? '-9' : '9';
   await page.getByRole('button', {name: 'Reconcile', exact: true}).click();
   await open.click(); await expect(dialog).toContainText('9 shares');
-  await dialog.getByRole('button', {name: 'Analyse position', exact: true}).click();
+  await expect(dialog).toContainText('changed since this saved review');
+  await dialog.getByRole('button', {name: 'Refresh analysis', exact: true}).click();
+  await expect.poll(() => requests.length).toBe(2);
   await expect(dialog).toContainText('Synthetic existing-position analysis.'); expect(requests).toHaveLength(2);
   expect(broker.writes).toEqual([]); expect(broker.errors).toEqual([]);
 });

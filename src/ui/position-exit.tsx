@@ -5,12 +5,13 @@ import { previewManual, suggestedManualLimit, type ManualOrder } from '../tradin
 import { hasOrderConflict, stopsForFullClose } from '../trading/order-conflicts';
 import { manualMarketError, manualReferencePrice } from '../trading/order-session';
 import { OrderSessionNotice } from './order-session-notice';
+import { LiveTradingToggle } from './live-trading-toggle';
 import { number, useFeature } from './hooks';
 
 export interface ExitRecommendation {quantity:number;price:number|null;reason:string;asOf:string}
 
-export function PositionExit({session,position,close,notice,recommendation,reviewOrders}:{session:Session;position:Position;close:()=>void;
-  notice:(message:string)=>void;recommendation?:ExitRecommendation;reviewOrders?:()=>void}) {
+export function PositionExit({session,position,close,notice,recommendation,reviewOrders,inline=false}:{session:Session;position:Position;close:()=>void;
+  notice:(message:string)=>void;recommendation?:ExitRecommendation;reviewOrders?:()=>void;inline?:boolean}) {
   const portfolio=useFeature(session.portfolio),trading=useFeature(session.trading),market=useFeature(session.market);
   const [type,setType]=useState<'market'|'limit'>(recommendation?.price!=null?'limit':'market');
   const [limit,setLimit]=useState(String(recommendation?.price??'')),[extended,setExtended]=useState(false);
@@ -43,7 +44,7 @@ export function PositionExit({session,position,close,notice,recommendation,revie
     }catch(e){setError(e instanceof Error?e.message:'Order failed.');}
     finally{sending.current=false;setBusy(false);}
   };
-  return <div class="modal-backdrop"><form class="panel connect-dialog" role="dialog" aria-modal="true" aria-label={`${verb} ${position.symbol} position`}
+  return <div class={inline?'position-action-ticket':'modal-backdrop'}><form class={`panel ${inline?'inline-position-ticket':'connect-dialog'}`} role={inline?'form':'dialog'} aria-modal={inline?undefined:'true'} aria-label={`${verb} ${position.symbol} position`}
     onKeyDown={e=>{if(e.key==='Escape'&&!busy)close();}} onSubmit={e=>{e.preventDefault();void send();}}>
     <h2>{verb} {number(qty)} {position.symbol}</h2><p>{side==='buy'?'Buy to cover':'Sell'} {full?'the full position':`${number(qty)} of ${number(Math.abs(position.qty))} shares`}.</p>
     {recommendation&&<><p class="trade-help">AI suggestion · Daily candles through {recommendation.asOf}: {recommendation.reason} Review the size and price before submitting.</p>
@@ -55,6 +56,7 @@ export function PositionExit({session,position,close,notice,recommendation,revie
     <OrderSessionNotice clock={portfolio.clock} now={now} extended={extended} market={type==='market'}/>
     {!!stops?.length&&<p role="status">Submitting this full exit cancels the existing protective stops first. {type==='limit'?'The position will have no stop protection while the limit order waits to fill.':''}</p>}
     {blocked&&<p role="status">{blocked}</p>}{error&&<p role="alert">{error}</p>}
+    {inline&&session.environment==='live'&&<LiveTradingToggle session={session}/>}
     {conflict&&reviewOrders&&<button type="button" disabled={busy} onClick={reviewOrders}>Review working orders</button>}
     <div class="dialog-actions"><button class="primary" disabled={busy||!!blocked}>{busy?'Submitting…':full?`${verb} position`:'Submit reduction'}</button><button type="button" disabled={busy} onClick={close}>Cancel</button></div>
   </form></div>;

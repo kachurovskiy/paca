@@ -3,13 +3,14 @@ import type { Session } from '../app/session';
 import type { Candle, Position } from '../core/types';
 import { manualMarketError, manualReferencePrice, regularOrderQueued } from '../trading/order-session';
 import { OrderSessionNotice } from './order-session-notice';
+import { LiveTradingToggle } from './live-trading-toggle';
 import { previewManual, type ManualOrder } from '../trading/manual-order';
 import { hasOrderConflict } from '../trading/order-conflicts';
 import { suggestPositionStop } from '../trading/position-stop';
 import { chartPrice, money, number, useFeature } from './hooks';
 
-export function PositionStop({session,position,close,notice,recommendation,reviewOrders}:{session:Session;position:Position;close:()=>void;notice:(message:string)=>void;
-  recommendation?:{price:number;reason:string;asOf:string};reviewOrders?:()=>void}) {
+export function PositionStop({session,position,close,notice,recommendation,reviewOrders,inline=false}:{session:Session;position:Position;close:()=>void;notice:(message:string)=>void;
+  recommendation?:{price:number;reason:string;asOf:string};reviewOrders?:()=>void;inline?:boolean}) {
   const portfolio=useFeature(session.portfolio),trading=useFeature(session.trading),market=useFeature(session.market);
   const [bars,setBars]=useState<readonly Candle[]>([]),[loading,setLoading]=useState(true),[now,setNow]=useState(Date.now);
   const [stop,setStop]=useState(()=>String(recommendation?.price??suggestPositionStop(position.side,session.market.model.quotes[position.symbol]?.price??position.currentPrice,[])?.price??''));
@@ -46,7 +47,7 @@ export function PositionStop({session,position,close,notice,recommendation,revie
     }catch(error){setError(error instanceof Error?error.message:'Could not submit the stop.');}
     finally{sending.current=false;setBusy(false);}
   };
-  return <div class="modal-backdrop"><form class="panel connect-dialog" role="dialog" aria-modal="true" aria-label={`Add stop for ${position.symbol}`}
+  return <div class={inline?'position-action-ticket':'modal-backdrop'}><form class={`panel ${inline?'inline-position-ticket':'connect-dialog'}`} role={inline?'form':'dialog'} aria-modal={inline?undefined:'true'} aria-label={`Add stop for ${position.symbol}`}
     onKeyDown={e=>{if(e.key==='Escape'&&!busy)close();}} onSubmit={e=>{e.preventDefault();void submit();}}>
     <h2>Add stop · {position.symbol}</h2>
     {recommendation&&<p class="trade-help">AI suggestion · Daily candles through {recommendation.asOf}: {recommendation.reason} Review the price before submitting.</p>}
@@ -65,6 +66,7 @@ export function PositionStop({session,position,close,notice,recommendation,revie
     <OrderSessionNotice clock={portfolio.clock} now={now}/>
     {side==='buy'&&<p class="trade-help">Alpaca may convert buy stops to stop-limit orders. A gap above that limit can leave the short position open.</p>}
     {blocked&&<p role="status">{blocked}</p>}{error&&<p role="alert">{error}</p>}
+    {inline&&session.environment==='live'&&<LiveTradingToggle session={session}/>}
     {conflict&&reviewOrders&&<button type="button" disabled={busy} onClick={reviewOrders}>Review working orders</button>}
     <div class="dialog-actions"><button class="primary" disabled={busy||!!blocked}>{busy?'Submitting…':'Submit stop'}</button><button type="button" disabled={busy} onClick={close}>Cancel</button></div>
   </form></div>;

@@ -11,6 +11,7 @@ function useWorkspaceState(session: Session, symbols: string[]) {
   const [notice,setNotice]=useState('');
   const [portfolioSection,setPortfolioSection]=useState<PortfolioSection>(),[portfolioSymbol,setPortfolioSymbol]=useState('');
   const [orderFilter,setOrderFilter]=useState<OrderFilter>('working');
+  const [analysing,setAnalysing]=useState<string>();
   useEffect(()=>{session.watch(symbols);},[session,symbols]);
   useEffect(()=>{if(error)setNotice(error);},[error]);
   useEffect(()=>{
@@ -43,7 +44,7 @@ function useWorkspaceState(session: Session, symbols: string[]) {
     if(session.workspace.model.error)throw new Error(session.workspace.model.error);
   };
   return {workspace,setWorkspace,saveWorkspace,notice,setNotice,alertStatuses:alerts.statuses,alertTimelines:alerts.timelines,rearmAlert:session.alerts.rearm,
-    portfolioSection,setPortfolioSection,portfolioSymbol,setPortfolioSymbol,orderFilter,setOrderFilter,openPortfolio,openStockChart};
+    portfolioSection,setPortfolioSection,portfolioSymbol,setPortfolioSymbol,orderFilter,setOrderFilter,openPortfolio,openStockChart,analysing,setAnalysing};
 }
 const WorkspaceContext=createContext<ReturnType<typeof useWorkspaceState>|null>(null);
 export function useTradingWorkspace() {

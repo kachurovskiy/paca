@@ -5,6 +5,7 @@ import { positionStops } from '../core/orders';
 import { parseAlertSuggestions, type AlertSuggestion } from './alert-suggestions';
 import { parsePositionActions, type PositionAction } from './position-actions';
 import { parseChartReferences, type ChartReference } from './chart-references';
+import { parsePositionPlan, type PositionPlan } from './position-plan';
 
 export interface HeldPosition {
   symbol: string; side: 'long' | 'short'; quantity: number; averageEntry: number;
@@ -16,12 +17,15 @@ export interface PositionOpinion {
   strengths: string[]; concerns: string[]; alerts: AlertSuggestion[];
   actions?: PositionAction[];
   chartReferences?: ChartReference[];
+  plan?: PositionPlan;
 }
 export interface PositionFinding {
   position: HeldPosition; opinion: PositionOpinion; fingerprint: string; model: string;
   asOf: string; createdAt: number; cost: number | null;
+  /** Immutable evidence for reopening a review offline; not the mutable market-data cache. */
+  bars?: readonly Candle[];
 }
-/** Candle snapshot for rendering; the shared candle repository owns persistence. */
+/** New reviews always include their exact candle evidence. Legacy archives may not. */
 export interface PositionReview extends PositionFinding {bars: readonly Candle[]}
 const positive = (v: unknown) => typeof v === 'number' && Number.isFinite(v) && v > 0;
 const optionalPrice = (v: unknown) => v === null || positive(v);
@@ -56,6 +60,7 @@ export function parsePositionOpinion(value: unknown, context?: {side: 'long' | '
     if (!Array.isArray(v[key]) || v[key].length > 6 || !v[key].every(s => typeof s === 'string' && !!s.trim() && s.length <= 800)) return invalid();
   const actions = parsePositionActions(v.actions, context);
   const chartReferences = parseChartReferences(v.chartReferences, context?.dates);
+  const plan = parsePositionPlan(v.plan, actions, context);
   return {assessment: v.assessment, summary: v.summary, trend: v.trend, protection: v.protection, invalidation: v.invalidation,
-    strengths: [...v.strengths], concerns: [...v.concerns], alerts: parseAlertSuggestions(v.alerts), ...(actions ? {actions} : {}), ...(chartReferences ? {chartReferences} : {})};
+    strengths: [...v.strengths], concerns: [...v.concerns], alerts: parseAlertSuggestions(v.alerts), ...(actions ? {actions} : {}), ...(chartReferences ? {chartReferences} : {}), ...(plan ? {plan} : {})};
 }

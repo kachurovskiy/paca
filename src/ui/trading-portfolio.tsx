@@ -19,10 +19,10 @@ import './trading-portfolio.css';
 export function TradingPortfolio({session}:{session:Session}) {
   const portfolio=useFeature(session.portfolio),trading=useFeature(session.trading),market=useFeature(session.market);
   const {workspace,setWorkspace,alertStatuses,rearmAlert,setNotice,portfolioSection,setPortfolioSection,
-    portfolioSymbol:symbol,setPortfolioSymbol,orderFilter,setOrderFilter,openStockChart,openPortfolio}=useTradingWorkspace();
+    portfolioSymbol:symbol,setPortfolioSymbol,orderFilter,setOrderFilter,openStockChart,openPortfolio,analysing,setAnalysing}=useTradingWorkspace();
   const [ticker,setTicker]=useState(symbol),[closing,setClosing]=useState<Position>(),[protecting,setProtecting]=useState<Position>();
-  const [analysing,setAnalysing]=useState<string>();
   useLayoutEffect(()=>setTicker(symbol),[symbol]);
+  useLayoutEffect(()=>{if(analysing)document.getElementById('position-analysis')?.scrollIntoView({block:'start'});},[analysing]);
   const [busy,setBusy]=useState(false),sending=useRef(false);
   useLayoutEffect(()=>{
     if(!portfolioSection)return;
@@ -50,6 +50,7 @@ export function TradingPortfolio({session}:{session:Session}) {
       <button disabled={busy} onClick={()=>void act(()=>session.trading.reconcile())}>{busy?'Refreshing…':'Reconcile'}</button>
       </div></div>
     <UncertainOrders trading={session.trading}/>
+    {analysing&&<PositionAnalysis key={analysing} session={session} symbol={analysing} close={()=>setAnalysing(undefined)}/>}
     <div class="portfolio-overview"><div class="portfolio-holdings">
     <section class="portfolio-panel" id="portfolio-positions" aria-label="Positions">
       <h2 id="portfolio-positions-heading" tabIndex={-1}>Positions <span>{counts.positions}</span></h2>
@@ -59,7 +60,9 @@ export function TradingPortfolio({session}:{session:Session}) {
           <td>{!stockPosition(p)?'—':positionStops(p,portfolio.orders).length
             ?<button class="text-button" onClick={()=>openPortfolio('orders',p.symbol)}>View stop</button>
             :<button disabled={busy} onClick={()=>setProtecting(p)}>Add stop</button>}</td>
-          <td>{stockPosition(p)&&<button aria-label={`Analyse ${p.symbol} position with AI`} onClick={()=>setAnalysing(p.symbol)}>AI analysis</button>}
+          <td>{stockPosition(p)&&<button aria-label={`Analyse ${p.symbol} position with AI`} onClick={()=>{
+            setAnalysing(p.symbol);if(analysing===p.symbol)document.getElementById('position-analysis')?.scrollIntoView({block:'start'});
+          }}>AI analysis</button>}
             <button disabled={!stockPosition(p)||locked||busy} title={!stockPosition(p)?'Only US stock and ETF positions can be traded here':undefined} onClick={()=>setClosing(p)}>{p.side==='short'?'Cover':'Close'}</button></td></tr>)}
           {!positions.length&&<EmptyRow columns={9}>{symbol?`No open positions in ${symbol}`:'No open positions'}</EmptyRow>}</tbody></table></div>
     </section>
@@ -84,6 +87,5 @@ export function TradingPortfolio({session}:{session:Session}) {
     </div>
     {closing&&<PositionExit key={closing.symbol} session={session} position={closing} close={()=>setClosing(undefined)} notice={setNotice}/>}
     {protecting&&<PositionStop key={protecting.symbol} session={session} position={protecting} close={()=>setProtecting(undefined)} notice={setNotice}/>}
-    {analysing&&<PositionAnalysis key={analysing} session={session} symbol={analysing} close={()=>setAnalysing(undefined)}/>}
   </section>;
 }
