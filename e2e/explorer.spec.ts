@@ -32,7 +32,7 @@ for(const standalone of [false,true])test(`${standalone?'standalone':'developmen
   });
   await page.getByRole('link',{name:'explore',exact:true}).click();
   const panel=page.getByLabel('AI daily chart scanner');
-  await panel.locator(':scope > summary').click();
+  await page.getByRole('button',{name:'Setups',exact:true}).click();
   expect(requests).toEqual([]);expect(catalogs).toBe(0);
   await expect(panel.getByRole('button',{name:'Scan daily charts',exact:true})).toBeDisabled();
   await page.getByRole('link',{name:'settings',exact:true}).click();
@@ -45,24 +45,31 @@ for(const standalone of [false,true])test(`${standalone?'standalone':'developmen
   await settings.getByRole('button',{name:'Save AI settings'}).click();
   await expect(settings.getByLabel('OpenRouter API key',{exact:true})).toHaveValue('');
   await page.getByRole('link',{name:'explore',exact:true}).click();
-  await panel.locator(':scope > summary').click();
+  await page.getByRole('button',{name:'Setups',exact:true}).click();
   await expect(page.locator('.explorer-progress')).toContainText('2 ranked');
   const ranked=rankings();
   await panel.getByRole('button',{name:'Scan daily charts',exact:true}).click();
   await expect(panel.getByRole('status')).toContainText('Scan complete · 2 reviewed · 1 potential setup');
   expect(requests.map(r=>r.symbol)).toEqual(['V000','V001']);expect(peak).toBe(1);expect(rankings()).toBe(ranked);
-  await expect(panel.getByLabel('V000 AI review')).toContainText('2.00:1 reward/risk');
-  await expect(panel.getByLabel('V000 AI review').getByRole('heading',{name:'Chart pattern',exact:true})).toBeVisible();
-  await expect(panel.getByLabel('V000 AI review').locator('p').filter({hasText:legacyPattern})).toBeVisible();
-  await expect(panel.getByLabel('V001 AI review').getByRole('heading',{name:'No clear setup',exact:true})).toBeVisible();
-  await expect(panel.getByLabel('V001 AI review')).toContainText('No setup');
-  await panel.getByLabel('Potential setups only').check();await expect(panel.locator('.ai-result')).toHaveCount(1);
+  await expect(page.locator('.explorer-setup-card')).toHaveCount(1);
+  await page.getByRole('button',{name:'Review V000 AI analysis',exact:true}).click();
+  const detail=page.getByRole('dialog',{name:'V000 analysis'});
+  await expect(detail.getByLabel('V000 AI review')).toContainText('2.00:1 reward/risk');
+  await expect(detail.getByRole('heading',{name:'Chart pattern',exact:true})).toBeVisible();
+  await expect(detail.locator('p').filter({hasText:legacyPattern})).toBeVisible();
+  await detail.getByRole('button',{name:'Close analysis',exact:true}).click();
+  await panel.getByLabel('Review AI result').selectOption('V001');
+  const noSetup=page.getByRole('dialog',{name:'V001 analysis'});
+  await expect(noSetup.getByRole('heading',{name:'No clear setup',exact:true})).toBeVisible();
+  await expect(noSetup).toContainText('No setup');
+  await page.keyboard.press('Escape');
+  await page.getByRole('button',{name:'Review V000 AI analysis',exact:true}).click();
   await writeFile(info.outputPath('ai-chart-input.png'),Buffer.from(requests[0].image.split(',')[1],'base64'));
   await page.screenshot({path:info.outputPath('ai-scan.png'),fullPage:true});
   expect(await page.evaluate(()=>JSON.stringify(localStorage))).not.toContain('synthetic-openrouter-key');
   const persisted=await page.evaluate(()=>JSON.parse(localStorage.getItem('paca.vault.1.openrouter')!));
   expect(persisted.ciphertext).toBeTruthy();expect(persisted.apiKey).toBeUndefined();
-  await panel.getByRole('button',{name:'Review V000 daily chart'}).click();
+  await detail.getByRole('button',{name:'Review V000 daily chart'}).click();
   await expect(page.getByLabel('Chart ticker',{exact:true})).toHaveValue('V000');
   await page.getByRole('button',{name:'AI alerts',exact:true}).click();
   const aiAlerts=page.getByRole('dialog',{name:'V000 AI alerts'});
@@ -76,11 +83,13 @@ for(const standalone of [false,true])test(`${standalone?'standalone':'developmen
   await page.getByRole('link',{name:'explore',exact:true}).click();expect(requests).toHaveLength(2);
   await page.reload();await unlock(page);await broker.ready(page);
   await page.getByRole('link',{name:'explore',exact:true}).click();
-  await panel.locator(':scope > summary').click();
-  await expect(panel.getByLabel('V000 AI review')).toContainText('Saved result');
-  await expect(panel.getByLabel('V000 AI review').getByRole('button',{name:'Alert active'})).toBeDisabled();
-  await expect(panel.getByLabel('V000 AI review').getByRole('heading',{name:'Chart pattern',exact:true})).toBeVisible();
-  await expect(panel.getByLabel('V000 AI review')).toContainText(legacyPattern);
+  await page.getByRole('button',{name:'Setups',exact:true}).click();
+  await page.getByRole('button',{name:'Review V000 AI analysis',exact:true}).click();
+  await expect(detail.getByLabel('V000 AI review')).toContainText('Saved result');
+  await expect(detail.getByRole('button',{name:'Alert active'})).toBeDisabled();
+  await expect(detail.getByRole('heading',{name:'Chart pattern',exact:true})).toBeVisible();
+  await expect(detail).toContainText(legacyPattern);
+  await detail.getByRole('button',{name:'Close analysis',exact:true}).click();
   await panel.getByRole('button',{name:'Scan daily charts',exact:true}).click();
   await expect(panel.getByRole('status')).toContainText('Scan complete · 2 reviewed');
   expect(requests).toHaveLength(2);expect(catalogs).toBe(1);
@@ -89,7 +98,7 @@ for(const standalone of [false,true])test(`${standalone?'standalone':'developmen
   await expect(settings.getByRole('status')).toContainText('removed');
   await expect(settings.getByLabel('OpenRouter model',{exact:true})).toHaveValue('anthropic/claude-opus-5.5');
   await page.getByRole('link',{name:'explore',exact:true}).click();
-  await panel.locator(':scope > summary').click();
+  await page.getByRole('button',{name:'Setups',exact:true}).click();
   await expect(panel.getByRole('button',{name:'Scan daily charts',exact:true})).toBeDisabled();
   expect(await page.evaluate(()=>localStorage.getItem('paca.vault.1.openrouter'))).toBeNull();
   expect(broker.errors).toEqual([]);expect(broker.writes).toEqual([]);
@@ -109,16 +118,17 @@ test('an OpenRouter rate limit pauses the scan without an automatic retry',async
   await settings.getByRole('button',{name:'Save AI settings'}).click();
   await expect(settings.getByRole('status')).toContainText('saved');
   await page.getByRole('link',{name:'explore',exact:true}).click();
-  await panel.locator(':scope > summary').click();
+  await page.getByRole('button',{name:'Setups',exact:true}).click();
   await panel.getByRole('button',{name:'Scan daily charts',exact:true}).click();
   await expect(panel.getByRole('alert')).toContainText('OpenRouter rate limit reached');
   await expect(panel.getByRole('status')).toContainText('Scan paused');
   expect(calls).toBe(1);await expect(panel).not.toContainText('sensitive provider diagnostics');
-  await expect(panel.getByLabel('V001 AI review')).toContainText('Waiting');
+  await panel.getByLabel('Review AI result').selectOption('V001');
+  await expect(page.getByRole('dialog',{name:'V001 analysis'})).toContainText('Waiting');
   expect(broker.errors).toEqual([]);expect(broker.writes).toEqual([]);
 });
 
-async function setup(page:Page,standalone=false,filterPrices=false){
+async function setup(page:Page,standalone=false,filterPrices=false,allBreakouts=false){
   const broker=new BrokerFixture();broker.now=EXPLORER_NOW;
   broker.assetCatalog=Array.from({length:110},(_,i)=>({symbol:i===104?'BRKX':'V'+String(i).padStart(3,'0'),
     name:i===104?'Breakout example':'Volume instrument '+i,class:'us_equity',status:'active',tradable:true,exchange:'NASDAQ'}));
@@ -135,7 +145,7 @@ async function setup(page:Page,standalone=false,filterPrices=false){
     const symbols=query.get('symbols')!.split(',');
     if(symbols.includes('V000')&&symbols.includes('V001'))rankingRequests++;
     return route.fulfill({json:Object.fromEntries(query.get('symbols')!.split(',').map(symbol=>{
-      const snapshot=(symbol==='BRKX'?hourly:flat).snapshot,index=broker.assetCatalog.findIndex(a=>a.symbol===symbol);
+      const snapshot=(symbol==='BRKX'||allBreakouts?hourly:flat).snapshot,index=broker.assetCatalog.findIndex(a=>a.symbol===symbol);
       const price=filterPrices&&index<5?[.99,1000.01,null,1,1000][index]:snapshot.price;
       const factor=filterPrices?(symbol==='V003'?.01:symbol==='V004'?10:1):1,day=snapshot.daily!,previous=snapshot.previous!;
       return [symbol,{latestTrade:price===null?null:{p:price,t:new Date(snapshot.priceAt!).toISOString()},
@@ -148,7 +158,7 @@ async function setup(page:Page,standalone=false,filterPrices=false){
     historyRequests++;
     const query=new URL(route.request().url()).searchParams,isDaily=query.get('timeframe')==='1Day';
     return route.fulfill({json:{bars:Object.fromEntries(query.get('symbols')!.split(',').map(symbol=>{
-      const bars=(symbol==='BRKX'?(isDaily?daily:hourly):(isDaily?flatDaily:flat)).bars;
+      const bars=(symbol==='BRKX'||allBreakouts?(isDaily?daily:hourly):(isDaily?flatDaily:flat)).bars;
       const factor=filterPrices?(symbol==='V003'?.01:symbol==='V004'?10:1):1;
       return [symbol,factor===1?bars:bars.map(bar=>({...bar,o:bar.o*factor,h:bar.h*factor,l:bar.l*factor,c:bar.c*factor}))];
     })),next_page_token:null}});
@@ -218,6 +228,7 @@ test('previous-day rankings survive hours, refresh and reload while selected pri
   await expect(explorer.locator('.explorer-card').first()).toHaveAttribute('aria-label','V000 USD volume rank 1');
   const catalogs=broker.requests.filter(request=>request.pathname==='/v2/assets').length;
   await broker.advance(page,3*3600_000);
+  await explorer.getByRole('button',{name:'Scan options',exact:true}).click();
   await explorer.getByLabel('Top instruments by USD volume').fill('100');
   await explorer.getByRole('button',{name:'Refresh scan',exact:true}).click();
   await expect(explorer.getByRole('status')).toHaveText('100 ranked · 0 matches',{timeout:30_000});
@@ -352,6 +363,7 @@ for(const standalone of [false,true])test(`${standalone?'standalone':'developmen
   await page.getByRole('link',{name:'explore',exact:true}).click();
   const explorer=page.getByRole('region',{name:'Volume explorer'});
   await expect(explorer.getByLabel('Explorer timeframe')).toHaveValue('1Hour');
+  await explorer.getByRole('button',{name:'Scan options',exact:true}).click();
   await expect(explorer.getByLabel('Top instruments by USD volume')).toHaveValue('300');
   await expect(explorer.getByLabel('Minimum reward to risk')).toHaveValue('2');
   await expect(explorer.getByRole('status')).toHaveText('110 ranked · 1 match',{timeout:30_000});
@@ -362,9 +374,11 @@ for(const standalone of [false,true])test(`${standalone?'standalone':'developmen
   const match=explorer.locator('tr.explorer-match');
   await expect(match).toContainText('BRKX');await expect(match.locator('td').first()).toHaveText('105');
   await expect(match).toContainText('2.07:1');
-  await explorer.getByRole('button',{name:'Show 1 match',exact:true}).click();
+  await explorer.getByLabel('Find explorer instrument').fill('BRKX');
   await expect(explorer.locator('tbody tr')).toHaveCount(1);
-  await expect(match).toContainText('3 candles ago');
+  await match.getByRole('button',{name:'Review BRKX breakout analysis'}).click();
+  await expect(page.getByRole('dialog',{name:'BRKX analysis'})).toContainText('3 candles ago');
+  await page.keyboard.press('Escape');
   await match.getByRole('button',{name:'Add BRKX to watchlist'}).click();
   await expect(match.getByRole('button',{name:'Remove BRKX from watchlist'})).toHaveAttribute('aria-pressed','true');
   await page.screenshot({path:info.outputPath('volume-explorer.png'),fullPage:true});
@@ -496,6 +510,7 @@ test('explicitly stopping preserves unfinished rows and a daily refresh uses the
   await expect(explorer.getByText('Scan stopped',{exact:true}).first()).toBeVisible();
   expect(rankings()).toBe(1);
   await explorer.getByLabel('Explorer timeframe').selectOption('1Day');
+  await explorer.getByRole('button',{name:'Scan options',exact:true}).click();
   await explorer.getByLabel('Top instruments by USD volume').fill('100');
   await explorer.getByRole('button',{name:'Refresh scan',exact:true}).click();
   await expect(explorer.getByRole('status')).toHaveText('100 ranked · 0 matches',{timeout:20_000});
@@ -503,4 +518,98 @@ test('explicitly stopping preserves unfinished rows and a daily refresh uses the
   await expect(explorer.locator('.explorer-card').first().locator('.explorer-mini-chart')).toHaveAttribute('aria-label',/daily candlestick/);
   await expect(explorer.locator('.explorer-card').first().locator('.tv-lightweight-charts')).toBeVisible();
   expect(broker.errors).toEqual([]);expect(broker.writes).toEqual([]);
+});
+
+
+for(const standalone of [false,true])test(`${standalone?'standalone':'development'} Explore keeps independent Market and Setups filters and scroll without rescan requests`,async({page},info)=>{
+  test.setTimeout(60_000);
+  const {broker,requests,rankings}=await setup(page,standalone,false,true);
+  let paid=0;await page.route('https://openrouter.ai/api/v1/chat/completions',route=>{paid++;return route.abort();});
+  await page.getByRole('link',{name:'explore',exact:true}).click();
+  const explorer=page.getByRole('region',{name:'Volume explorer'});
+  await expect(explorer.locator('.explorer-progress')).toHaveText('110 ranked · 110 matches',{timeout:30_000});
+  await expect(explorer.getByLabel('Top instruments by USD volume')).toHaveCount(0);
+  await explorer.getByLabel('Find explorer instrument').fill('Volume instrument');
+  const marketCard=explorer.locator('[data-explorer-symbol="V080"]');await marketCard.scrollIntoViewIfNeeded();
+  const marketTop=await page.evaluate(()=>window.scrollY);
+  const reads=requests(),ranked=rankings();
+  await explorer.getByRole('button',{name:'Setups',exact:true}).click();
+  await expect(explorer.getByRole('button',{name:'Setups',exact:true})).toHaveAttribute('aria-pressed','true');
+  await expect.poll(()=>page.evaluate(()=>window.scrollY)).toBe(0);
+  await explorer.getByLabel('Find setup',{exact:true}).fill('Volume instrument');
+  await explorer.getByLabel('Setup source').selectOption('breakout');
+  await explorer.getByLabel('Setup direction').selectOption('long');
+  await explorer.getByLabel('Minimum setup reward to risk').fill('2');
+  const setupCard=explorer.getByRole('article',{name:'V070 setups',exact:true});await setupCard.scrollIntoViewIfNeeded();
+  const setupTop=await page.evaluate(()=>window.scrollY),offset=(await setupCard.boundingBox())!.y;
+  await explorer.getByRole('button',{name:'Market',exact:true}).click();
+  await expect(explorer.getByLabel('Find explorer instrument')).toHaveValue('Volume instrument');
+  await expect.poll(async()=>Math.abs(await page.evaluate(()=>window.scrollY)-marketTop)).toBeLessThan(2);
+  await expect(marketCard.locator('.tv-lightweight-charts')).toBeVisible();
+  await explorer.getByRole('button',{name:'Setups',exact:true}).click();
+  await expect(explorer.getByLabel('Setup source')).toHaveValue('breakout');
+  await expect(explorer.getByLabel('Setup direction')).toHaveValue('long');
+  await expect(explorer.getByLabel('Minimum setup reward to risk')).toHaveValue('2');
+  await expect.poll(async()=>Math.abs(await page.evaluate(()=>window.scrollY)-setupTop)).toBeLessThan(2);
+  await setupCard.getByRole('button',{name:'Review V070 breakout analysis',exact:true}).click();
+  const detail=page.getByRole('dialog',{name:'V070 analysis'});
+  await expect(detail).toContainText('Entry');await expect(detail).toContainText('Stop');
+  await detail.getByRole('button',{name:'Close analysis',exact:true}).click();
+  await expect(setupCard.getByRole('button',{name:'Review V070 breakout analysis',exact:true})).toBeFocused();
+  await expect.poll(async()=>Math.abs(await page.evaluate(()=>window.scrollY)-setupTop)).toBeLessThan(2);
+  await setupCard.getByRole('button',{name:'V070',exact:true}).click();
+  await expect(page.getByLabel('Chart ticker',{exact:true})).toHaveValue('V070');
+  await page.goBack();
+  await expect(explorer.getByRole('button',{name:'Setups',exact:true})).toHaveAttribute('aria-pressed','true');
+  await expect.poll(async()=>Math.abs((await setupCard.boundingBox())!.y-offset)).toBeLessThan(2);
+  expect(requests()).toBe(reads);expect(rankings()).toBe(ranked);expect(paid).toBe(0);
+  await page.setViewportSize({width:390,height:844});
+  await setupCard.scrollIntoViewIfNeeded();await setupCard.getByRole('button',{name:'Review V070 breakout analysis',exact:true}).click();
+  await expect(detail).toBeVisible();expect(await page.evaluate(()=>document.documentElement.scrollWidth)).toBeLessThanOrEqual(390);
+  await detail.screenshot({path:info.outputPath('setup-details-mobile.png')});
+  await page.keyboard.press('Escape');
+  expect(broker.errors).toEqual([]);expect(broker.writes).toEqual([]);
+});
+
+test('Setups groups breakout and AI findings without mixing their direction or levels',async({page},info)=>{
+  const {broker,requests,rankings}=await setup(page,true);broker.assetCatalog=broker.assetCatalog.filter(a=>['BRKX','V000'].includes(String(a.symbol)));
+  let paid=0;
+  await page.route('https://openrouter.ai/api/v1/chat/completions',route=>{
+    paid++;return route.fulfill({json:{choices:[{finish_reason:'stop',message:{content:JSON.stringify({direction:'short',pattern:'Daily resistance',summary:'Synthetic opposing daily thesis.',
+      trigger:'Close below support.',invalidation:'Above resistance.',entry:100,stop:105,target:80,alerts:[{price:105,direction:'up',label:'Resistance',reason:'Range high.'}]})}}]}});
+  });
+  await page.getByRole('link',{name:'settings',exact:true}).click();
+  const settings=page.getByRole('region',{name:'Settings',exact:true});
+  await settings.getByLabel('OpenRouter API key',{exact:true}).fill('synthetic-openrouter-key');
+  await settings.getByLabel('OpenRouter model',{exact:true}).fill('test/vision');await settings.getByLabel('AI stock count').fill('2');
+  await settings.getByRole('button',{name:'Save AI settings'}).click();await expect(settings.getByRole('status')).toContainText('saved');
+  await page.getByRole('link',{name:'explore',exact:true}).click();
+  const explorer=page.getByRole('region',{name:'Volume explorer'});
+  await expect(explorer.locator('.explorer-progress')).toHaveText('2 ranked · 1 match');
+  await explorer.getByRole('button',{name:'Setups',exact:true}).click();expect(paid).toBe(0);
+  await explorer.getByRole('button',{name:'Scan daily charts',exact:true}).click();
+  await expect(page.getByLabel('AI daily chart scanner').getByRole('status')).toContainText('2 reviewed');
+  await expect(explorer.locator('.explorer-setup-card')).toHaveCount(2);
+  const group=explorer.getByRole('article',{name:'BRKX setups',exact:true});
+  await expect(group).toContainText('Breakout scanner · 1H · Long');await expect(group).toContainText('AI daily · 1D · Short');
+  await expect(group.locator('.explorer-setup-evidence')).toHaveCount(2);
+  const reads=requests(),ranked=rankings();
+  await explorer.getByLabel('Setup source').selectOption('breakout');await explorer.getByLabel('Setup direction').selectOption('short');
+  await expect(explorer.locator('.explorer-setup-card')).toHaveCount(0);
+  await explorer.getByLabel('Setup source').selectOption('all');await explorer.getByLabel('Setup direction').selectOption('long');await explorer.getByLabel('Minimum setup reward to risk').fill('3');
+  await expect(explorer.locator('.explorer-setup-card')).toHaveCount(0);
+  await explorer.getByLabel('Setup direction').selectOption('short');await expect(group.locator('.explorer-setup-evidence')).toHaveCount(1);
+  await group.getByRole('button',{name:'Review BRKX AI analysis',exact:true}).click();
+  const detail=page.getByRole('dialog',{name:'BRKX analysis'});
+  await expect(detail.getByLabel('BRKX AI review')).toContainText('Stop $105.00');
+  await detail.getByRole('button',{name:'Review alert',exact:true}).click();await detail.getByLabel('Alert price').fill('106');
+  await detail.getByRole('button',{name:'Create alert',exact:true}).click();
+  await detail.screenshot({path:info.outputPath('grouped-setup-details.png')});
+  await page.keyboard.press('Escape');
+  await explorer.getByRole('button',{name:'Market',exact:true}).click();await expect(explorer.locator('.explorer-card')).toHaveCount(2);
+  await expect(explorer.locator('.tv-lightweight-charts')).toHaveCount(2);
+  await page.screenshot({path:info.outputPath('explore-market.png'),fullPage:true});
+  await explorer.getByRole('button',{name:'Setups',exact:true}).click();
+  await page.screenshot({path:info.outputPath('explore-setups.png'),fullPage:true});
+  expect(requests()).toBe(reads);expect(rankings()).toBe(ranked);expect(paid).toBe(2);expect(broker.writes).toEqual([]);expect(broker.errors).toEqual([]);
 });

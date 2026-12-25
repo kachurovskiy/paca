@@ -3,6 +3,7 @@ import { useLayoutEffect } from 'preact/hooks';
 
 /** Session-local navigation state; never persisted with account or market data. */
 export interface ExplorerPosition { top:number;symbol?:string;offset?:number }
+export interface ExplorerPositions {market:ExplorerPosition;setups:ExplorerPosition}
 export function useExplorerScroll(root:RefObject<HTMLElement>,position:ExplorerPosition){
   const remember=(symbol?:string)=>{
     position.top=window.scrollY;
