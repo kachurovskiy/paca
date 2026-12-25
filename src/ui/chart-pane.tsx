@@ -14,6 +14,7 @@ import { drawingInSession } from '../charting/drawing-time';
 import { drawingInScale } from '../charting/drawing-scale';
 import { canAlertOnDrawing, logarithmicOffset, snapshotTrendline } from '../charting/trendline-alerts';
 import { ProjectionLayer } from '../charting/projection-layer';
+import { AlertLayer } from '../charting/alert-layer';
 import { ImpliedMoveLayer } from '../charting/implied-move-layer';
 import { ImpliedMoveLegend, useImpliedMoves } from './implied-moves';
 import { ProjectionView } from '../charting/projection-timeline';
@@ -47,7 +48,7 @@ export class ChartLink {
   subscribe(listener: CrosshairListener) { this.listeners.add(listener); return () => this.listeners.delete(listener); }
   move(source: string, time: number | null) { if(this.publishing) return; this.publishing=true; try { this.listeners.forEach(l=>l(source,time)); } finally {this.publishing=false;} }
 }
-type ChartRuntime = { chart: IChartApi; main: ISeriesApi<SeriesType>; data: SeriesData; baseline?: number; indicators: ISeriesApi<SeriesType>[]; studyKey?: string; studies: Map<string,{series:ISeriesApi<SeriesType>[];fills:BandFill[]}>; lines: IPriceLine[]; layer: DrawingLayer; setupLayer: SetupLayer; impliedLayer: ImpliedMoveLayer; projectionLayer: ProjectionLayer; calendar?: ISeriesApi<'Line'>; slots?: number[]; compare?: ISeriesApi<'Line'>; compareSymbol?: string };
+type ChartRuntime = { chart: IChartApi; main: ISeriesApi<SeriesType>; data: SeriesData; baseline?: number; indicators: ISeriesApi<SeriesType>[]; studyKey?: string; studies: Map<string,{series:ISeriesApi<SeriesType>[];fills:BandFill[]}>; lines: IPriceLine[]; layer: DrawingLayer; alertLayer: AlertLayer; setupLayer: SetupLayer; impliedLayer: ImpliedMoveLayer; projectionLayer: ProjectionLayer; calendar?: ISeriesApi<'Line'>; slots?: number[]; compare?: ISeriesApi<'Line'>; compareSymbol?: string };
 function editorAbove(drawing: Drawing, runtime?: ChartRuntime) {
   if (!runtime) return false;
   const {target, stop} = positionLevels(drawing.tool, drawing.points);
@@ -68,7 +69,7 @@ export function ChartPane({ session, config, active, maximized, tool, magnet, li
   change: (patch: Partial<ChartConfig>) => void; activate: () => void; maximize: () => void; indicators: () => void; orders: () => void; replayChanged: (replaying: boolean) => void;
 }) {
   const market=useFeature(session.market), portfolio=useFeature(session.portfolio);
-  const {workspace,openPortfolio}=useTradingWorkspace();
+  const {workspace,openPortfolio,alertTimelines}=useTradingWorkspace();
   const holding=portfolio.positions.find(p=>p.symbol===config.symbol);
   const host=useRef<HTMLDivElement>(null), runtime=useRef<ChartRuntime>(), current=useRef({config,tool,magnet,change,active,syncCrosshair,activate,done,hidden,locked});
   current.current={config,tool,magnet,change,active,syncCrosshair,activate,done,hidden,locked};
@@ -190,7 +191,8 @@ export function ChartPane({ session, config, active, maximized, tool, magnet, li
     const impliedLayer=new ImpliedMoveLayer();main.attachPrimitive(impliedLayer);
     const setupLayer=new SetupLayer();main.attachPrimitive(setupLayer);
     const layer=new DrawingLayer([],[]);main.attachPrimitive(layer);
-    runtime.current={chart,main,layer,setupLayer,impliedLayer,projectionLayer,data:new SeriesData(),indicators:[],studies:new Map(),lines:[]};
+    const alertLayer=new AlertLayer();main.attachPrimitive(alertLayer);
+    runtime.current={chart,main,layer,alertLayer,setupLayer,impliedLayer,projectionLayer,data:new SeriesData(),indicators:[],studies:new Map(),lines:[]};
     identity.current='';
     observed.current=times.current=[];
     const detachView=link.views.attach(config.id,{
@@ -382,6 +384,10 @@ export function ChartPane({ session, config, active, maximized, tool, magnet, li
     const interval=INTERVALS.find(t=>t.value===config.timeframe)!.seconds;
     runtime.current?.layer.update(visibleDrawings,bars,times.current,interval,drawingBars);
   },[visibleDrawings,config.timeframe,config.type,bars,drawingBars,projection,future,comparison,config.compare]);
+  useEffect(()=>{
+    runtime.current?.alertLayer.update(replay===null?workspace.alerts:[],config.symbol,alertTimelines,times.current,
+      INTERVALS.find(t=>t.value===config.timeframe)!.seconds,bars.at(-1)?.time??0,price=>chartPrice(config.symbol,price));
+  },[workspace.alerts,alertTimelines,replay,config.symbol,config.timeframe,config.type,bars,projection,future,comparison,config.compare,session,config.id]);
   useEffect(()=>{
     const r=runtime.current;if(!r)return;for(const l of r.lines)r.main.removePriceLine(l);r.lines=[];
     if(replay!==null||hideOrders||ref)return;

@@ -1,6 +1,7 @@
 import { expect,test,type Page } from '@playwright/test';
 import { BrokerFixture, unlock } from './support/broker';
 import { EXPLORER_NOW,explorerBars } from './support/explorer-bars';
+import { chartLabels } from './support/chart-labels';
 
 async function setup(page:Page,standalone=false,filterPrices=false){
   const broker=new BrokerFixture();broker.now=EXPLORER_NOW;
@@ -40,6 +41,25 @@ async function setup(page:Page,standalone=false,filterPrices=false){
   await broker.connected(page);
   return {broker,requests:()=>historyRequests,rankings:()=>rankingRequests};
 }
+
+test('Explore displays active alerts on the matching stock without fetching separate chart data',async({page},info)=>{
+  const {broker,requests}=await setup(page);
+  broker.assetCatalog=broker.assetCatalog.filter(a=>['V000','V001'].includes(String(a.symbol)));
+  await page.getByLabel('Chart ticker',{exact:true}).fill('V000');
+  await page.getByLabel('Chart ticker',{exact:true}).press('Enter');
+  await page.getByRole('button',{name:'Alert',exact:true}).click();
+  await page.getByLabel('Alert price').fill('100.10');
+  await page.getByRole('button',{name:'Create alert',exact:true}).click();
+  const labels=await chartLabels(page,'.explorer-card[aria-label="V000 USD volume rank 1"] .explorer-mini-chart');
+  const other=await chartLabels(page,'.explorer-card[aria-label="V001 USD volume rank 2"] .explorer-mini-chart');
+  await page.getByRole('link',{name:'explore',exact:true}).click();
+  await expect.poll(()=>labels.evaluate(p=>p.has('Alert ↕ $100.10'))).toBe(true);
+  await expect.poll(()=>other.evaluate(p=>p.size)).toBeGreaterThan(0);
+  expect(await other.evaluate(p=>[...p].some(t=>t.startsWith('Alert ')))).toBe(false);
+  expect(requests()).toBe(1);
+  await page.screenshot({path:info.outputPath('explore-alert.png')});
+  expect(broker.errors).toEqual([]);expect(broker.writes).toEqual([]);
+});
 
 for(const standalone of [false,true])test(`${standalone?'standalone':'development'} Explore and Terminal share persistent candles across reloads`,async({page})=>{
   const {broker,requests,rankings}=await setup(page,standalone);

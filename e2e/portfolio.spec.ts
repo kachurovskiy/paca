@@ -1,6 +1,7 @@
 import { expect, test } from '@playwright/test';
 import { BrokerFixture, unlock } from './support/broker';
 import { filterPortfolio, openPortfolio, openTerminal } from './support/portfolio';
+import { chartLabels } from './support/chart-labels';
 
 const holdings=[
   {symbol:'SPY',qty:'10',side:'long',avg_entry_price:'100',current_price:'101.2',market_value:'1012',unrealized_pl:'12',unrealized_plpc:'.012'},
@@ -45,16 +46,38 @@ for(const standalone of [false,true])test(`${standalone?'standalone':'developmen
 
 test('price alerts keep watching across Portfolio and Performance navigation, rearm and remove',async({page})=>{
   const broker=new BrokerFixture();await broker.install(page);await broker.connected(page);
+  const labels=await chartLabels(page,'[data-chart-id="chart-1"] .chart-canvas');
+  const otherLabels=await chartLabels(page,'[data-chart-id="chart-2"] .chart-canvas');
+  const chart=page.locator('[data-chart-id="chart-1"]');
   await page.getByRole('button',{name:'Alert',exact:true}).click();
   await page.getByLabel('Alert price').fill('103');await page.getByLabel('Alert condition').selectOption('up');
   await page.getByRole('button',{name:'Create alert',exact:true}).click();
+  await expect.poll(()=>labels.evaluate(p=>p.has('Alert ↑ $103.00'))).toBe(true);
+  await page.getByLabel('Fit loaded history for QQQ').click();
+  await expect.poll(()=>otherLabels.evaluate(p=>p.size)).toBeGreaterThan(0);
+  expect(await otherLabels.evaluate(p=>[...p].some(t=>t.startsWith('Alert ')))).toBe(false);
+  await chart.getByRole('button',{name:'Replay',exact:true}).click();
+  await expect(chart.getByRole('button',{name:'Exit replay',exact:true})).toBeVisible();
+  await labels.evaluate(p=>p.clear());
+  await page.setViewportSize({width:1438,height:1100});
+  await expect.poll(()=>labels.evaluate(p=>p.size)).toBeGreaterThan(0);
+  expect(await labels.evaluate(p=>[...p].some(t=>t.startsWith('Alert ')))).toBe(false);
+  await chart.getByRole('button',{name:'Exit replay',exact:true}).click();
+  await expect.poll(()=>labels.evaluate(p=>p.has('Alert ↑ $103.00'))).toBe(true);
   await page.getByRole('button',{name:'Alerts for SPY',exact:true}).click();
   const row=page.locator('.portfolio-table tbody tr').filter({hasText:'Crossing up'});
   await expect(row).toContainText('Watching');
   broker.tradePrice=104;await broker.advance(page,1000);
   await expect(row).toContainText('Triggered');
+  await labels.evaluate(p=>p.clear());await openTerminal(page);
+  await expect.poll(()=>labels.evaluate(p=>p.size)).toBeGreaterThan(0);
+  expect(await labels.evaluate(p=>[...p].some(t=>t.startsWith('Alert ')))).toBe(false);
+  await openPortfolio(page,'Alerts');
   await row.getByRole('button',{name:'Rearm',exact:true}).click();
   await expect(row).toContainText('Watching');
+  await openTerminal(page);
+  await expect.poll(()=>labels.evaluate(p=>p.has('Alert ↑ $103.00'))).toBe(true);
+  await openPortfolio(page,'Alerts');
   broker.tradePrice=101;await broker.advance(page,1000);
   await expect(row.locator('.alert-price')).toHaveText('$101.00');
   await page.getByRole('button',{name:'Dismiss notification'}).click();
@@ -63,8 +86,11 @@ test('price alerts keep watching across Portfolio and Performance navigation, re
   await expect(page.locator('.workspace-notice')).toContainText('Price alert: SPY crossed $103.00');
   await openPortfolio(page,'Alerts');await expect(row).toContainText('Triggered');
   await row.getByRole('button',{name:'Remove',exact:true}).click();
+  await labels.evaluate(p=>p.clear());
   await openTerminal(page);
   await expect(page.getByRole('button',{name:'Alerts for SPY',exact:true})).toHaveText('Alerts 0');
+  await expect.poll(()=>labels.evaluate(p=>p.size)).toBeGreaterThan(0);
+  expect(await labels.evaluate(p=>[...p].some(t=>t.startsWith('Alert ')))).toBe(false);
   expect(broker.writes).toEqual([]);expect(broker.errors).toEqual([]);
 });
 

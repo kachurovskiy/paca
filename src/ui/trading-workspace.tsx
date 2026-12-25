@@ -3,6 +3,7 @@ import { useCallback, useContext, useEffect, useRef, useState } from 'preact/hoo
 import type { Session } from '../app/session';
 import type { Vault } from '../core/vault';
 import { crossed, readWorkspace, workspaceForStorage, type TrendlineAlert } from '../charting/workspace';
+import type { AlertTimelines } from '../charting/trendline-alerts';
 import type { OrderFilter } from './orders';
 import { chartPrice, useFeature } from './hooks';
 import { TrendlineAlerts } from './trendline-alerts';
@@ -11,6 +12,7 @@ export type PortfolioTab = 'positions' | 'orders' | 'alerts';
 function useWorkspaceState(session: Session, vault: Vault, symbols: string[]) {
   const [workspace,setWorkspace]=useState(()=>readWorkspace(vault,symbols));
   const [notice,setNotice]=useState(''),[alertStatuses,setAlertStatuses]=useState<Record<string,string>>({});
+  const [alertTimelines,setAlertTimelines]=useState<AlertTimelines>({});
   const [portfolioTab,setPortfolioTab]=useState<PortfolioTab>('positions'),[portfolioSymbol,setPortfolioSymbol]=useState('');
   const [orderFilter,setOrderFilter]=useState<OrderFilter>('working');
   const market=useFeature(session.market),prices=useRef(new Map<string,number>());
@@ -22,6 +24,13 @@ function useWorkspaceState(session: Session, vault: Vault, symbols: string[]) {
   useEffect(()=>{session.watch(watched.split(','));},[session,watched]);
   const trendlineStatus=useCallback((patch:Record<string,string>)=>setAlertStatuses(old=>
     Object.entries(patch).every(([id,status])=>old[id]===status)?old:{...old,...patch}),[]);
+  const trendlineTimelines=useCallback((patch:AlertTimelines)=>setAlertTimelines(old=>
+    Object.entries(patch).every(([id,path])=>old[id]===path||!!path&&old[id]?.latest===path.latest&&old[id]?.times.length===path.times.length&&path.times.every((t,i)=>old[id]!.times[i]===t))
+      ?old:{...old,...patch}),[]);
+  useEffect(()=>{
+    const ids=new Set(workspace.alerts.filter(a=>a.kind==='trendline'&&!a.triggeredAt).map(a=>a.id));
+    setAlertTimelines(old=>Object.keys(old).every(id=>ids.has(id))?old:Object.fromEntries(Object.entries(old).filter(([id])=>ids.has(id))));
+  },[workspace.alerts]);
   const fireTrendline=useCallback((alert:TrendlineAlert,price:number)=>{
     const body=`${alert.symbol} crossed its ${alert.line.scale==='log'?'log':'linear'} trend line at ${chartPrice(alert.symbol,price)}.`;
     setNotice('Trendline alert: '+body);
@@ -55,7 +64,7 @@ function useWorkspaceState(session: Session, vault: Vault, symbols: string[]) {
     });
     location.hash='#terminal';
   };
-  return {workspace,setWorkspace,notice,setNotice,alertStatuses,rearmAlert,market,fireTrendline,trendlineStatus,
+  return {workspace,setWorkspace,notice,setNotice,alertStatuses,alertTimelines,rearmAlert,market,fireTrendline,trendlineStatus,trendlineTimelines,
     portfolioTab,setPortfolioTab,portfolioSymbol,setPortfolioSymbol,orderFilter,setOrderFilter,openPortfolio,openStockChart};
 }
 const WorkspaceContext=createContext<ReturnType<typeof useWorkspaceState>|null>(null);
@@ -67,7 +76,7 @@ export function useTradingWorkspace() {
 export function TradingWorkspace({session,vault,symbols,children}:{session:Session;vault:Vault;symbols:string[];children:ComponentChildren}) {
   const state=useWorkspaceState(session,vault,symbols);
   return <WorkspaceContext.Provider value={state}>
-    <TrendlineAlerts market={session.market} model={state.market} alerts={state.workspace.alerts} fire={state.fireTrendline} status={state.trendlineStatus}/>
+    <TrendlineAlerts market={session.market} model={state.market} alerts={state.workspace.alerts} fire={state.fireTrendline} status={state.trendlineStatus} timelines={state.trendlineTimelines}/>
     {children}
     {state.notice&&<div class="workspace-notice" role="status"><span>{state.notice}</span><button aria-label="Dismiss notification" onClick={()=>state.setNotice('')}>×</button></div>}
   </WorkspaceContext.Provider>;

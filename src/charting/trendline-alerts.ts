@@ -1,9 +1,26 @@
 import { isCryptoPair } from '../core/chart-symbol';
 import { tradingDate } from '../core/exchange-session';
+import { isIndex, isObservation, reference } from '../core/reference';
 import type { Quote, Timeframe } from '../core/types';
+import { matchPeriods, regularCandle } from './data';
 import type { Candle } from './types';
 import { candleIndex, indexAtTime } from './view-range';
 import { crossed, INTERVALS, type ChartConfig, type Drawing, type TrendlineAlert, type TrendlineCondition } from './workspace';
+
+export interface AlertTimeline { times: readonly number[]; latest: number }
+export type AlertTimelines = Readonly<Record<string, AlertTimeline | undefined>>;
+
+/** Monitoring and overlays must use the saved session and comparison's candle spacing. */
+export function trendlineData(alert: TrendlineAlert, history: Candle[], comparison: Candle[]) {
+  const {symbol,line}=alert,interval=INTERVALS.find(t=>t.value===line.timeframe)!.seconds;
+  const regularOnly=!isCryptoPair(symbol)&&!reference(symbol)&&!line.extended&&interval<86400;
+  const bars=regularOnly?history.filter(regularCandle):history;
+  const other=!line.compare?[]:isObservation(symbol)||isObservation(line.compare)?matchPeriods(bars,comparison,line.timeframe)
+    :comparison.filter(b=>(isCryptoPair(line.compare)||isIndex(line.compare)||line.extended||interval>=86400||regularCandle(b))&&b.time<=(bars.at(-1)?.time??-Infinity));
+  const real=[...new Set([...bars,...other].map(b=>b.time))].sort((a,b)=>a-b);
+  const times=real.concat(line.future.filter(t=>t>(real.at(-1)??Infinity)));
+  return {bars,times,regularOnly};
+}
 
 export function canAlertOnDrawing(drawing: Drawing): boolean {
   return ['Trend line','Ray','Extended line','Info line','Trend angle'].includes(drawing.tool)
