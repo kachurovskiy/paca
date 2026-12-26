@@ -34,6 +34,8 @@ import { OpinionStore } from '../research/opinion-store';
 import { pendingTrades } from '../research/opinion-types';
 import { PositionReviews } from '../research/positions';
 import { PositionResearchStore } from '../research/position-store';
+import { TradeEvaluation } from '../research/evaluation';
+import { EvaluationStore } from '../research/evaluation-store';
 
 /** Composition and lifetime only. Services own their state, policy and subscriptions. */
 export class Session {
@@ -47,6 +49,7 @@ export class Session {
   readonly aiAlertResearch: AiAlertResearch;
   readonly tradeOpinions: TradeOpinions;
   readonly positionReviews: PositionReviews;
+  readonly tradeEvaluation: TradeEvaluation;
   get apiActivity() { return this.broker.activity; }
   readonly id = crypto.randomUUID();
   private disposed = false;
@@ -66,7 +69,8 @@ export class Session {
       new VolumeRankingStore(db,{broker:'alpaca',accountId,environment}));
     this.explorer=new VolumeExplorer(this.scanData);
     this.aiAlertResearch=new AiAlertResearch(this.scanData,ai,new AiResearchStore(db,{broker:'alpaca',accountId,environment}),dailyChartImage);
-    this.tradeOpinions=new TradeOpinions(this.scanData,ai,new OpinionStore(db,{broker:'alpaca',accountId,environment}),dailyChartImage);
+    this.tradeEvaluation=new TradeEvaluation(this.scanData,new EvaluationStore(db,{broker:'alpaca',accountId,environment}));
+    this.tradeOpinions=new TradeOpinions(this.scanData,ai,new OpinionStore(db,{broker:'alpaca',accountId,environment}),dailyChartImage,Date.now,this.tradeEvaluation);
     this.positionReviews=new PositionReviews(this.scanData,ai,new PositionResearchStore(db,{broker:'alpaca',accountId,environment}),dailyChartImage);
     this.schedule=new MarketSchedule((start,end,signal)=>market.calendar!.get(start,end,signal));
     this.orderHistory=new OrderHistory(broker.orderHistory);
@@ -128,10 +132,12 @@ export class Session {
     const taxReportSaved = this.taxReport.dispose();
     const aiSaved = this.aiAlertResearch.dispose();
     const opinionsSaved = this.tradeOpinions.dispose();
+    this.tradeEvaluation.stop();
     const positionsSaved = this.positionReviews.dispose();
     const settled = this.trading.dispose();
     clearInterval(this.timer); this.unwatchPositions(); this.portfolio.dispose(); this.market.dispose(); this.taxInstruments.dispose(); this.taxInterest.dispose(); this.taxCash.dispose();
     this.taxNameChanges.dispose(); this.explorer.dispose(); this.scanData.dispose(); this.schedule.dispose(); this.orderHistory.dispose(); this.broker.stopReads();
-    await Promise.all([settled, workspaceSaved, taxReportSaved, aiSaved, opinionsSaved, positionsSaved]); this.broker.dispose(); this.db.close();
+    await Promise.all([settled, workspaceSaved, taxReportSaved, aiSaved, opinionsSaved, positionsSaved]);
+    await this.tradeEvaluation.dispose(); this.broker.dispose(); this.db.close();
   }
 }

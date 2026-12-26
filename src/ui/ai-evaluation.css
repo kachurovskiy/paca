@@ -1,0 +1,15 @@
+.ai-evaluation { margin-top: 2rem; display: grid; grid-template-columns: minmax(0, 1fr); min-width: 0; gap: 1rem; }
+.ai-evaluation > * { min-width: 0; }
+.ai-evaluation .page-heading { margin: 0; }
+.evaluation-controls { display: flex; flex-wrap: wrap; gap: 1rem; }
+.evaluation-controls label { display: grid; gap: .4rem; max-width: 100%; }
+.evaluation-controls select { max-width: 100%; }
+.evaluation-summary, .evaluation-empty { padding: 1.2rem; }
+.evaluation-summary h3 { margin-top: 0; }
+.evaluation-summary small, .evaluation-details { color: var(--muted); line-height: 1.6; }
+.evaluation-details summary, .ai-evaluation td summary { cursor: pointer; }
+.evaluation-details .panel { margin-top: .8rem; color: var(--text); }
+.ai-evaluation td { vertical-align: top; }
+.ai-evaluation td details { min-width: 160px; max-width: 360px; white-space: normal; }
+.ai-evaluation td:last-child { white-space: normal; min-width: 150px; max-width: 300px; }
+@media (max-width: 700px) { .ai-evaluation .page-heading { align-items: flex-start; flex-direction: column; gap: 1rem; } }

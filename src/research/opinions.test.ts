@@ -6,25 +6,65 @@ import { OpinionStore } from './opinion-store';
 import { pendingTrades, parseOpinion, tradeTerms, type OpinionFinding, type PendingTrade, type TradeOpinion } from './opinion-types';
 import type { Order, Position } from '../core/types';
 import { EXPLORER_NOW, explorerBars } from '../../e2e/support/explorer-bars';
+import { TradeEvaluation } from './evaluation';
+import type { EvaluationRecord } from './evaluation-types';
 
 const trade: PendingTrade = {symbol: 'SPY', side: 'buy', purpose: 'entry', type: 'limit', quantity: 10, limitPrice: 100,
   stopPrice: null, attachedStop: 95, takeProfit: null, timeInForce: 'day', extendedHours: false};
 const opinion: TradeOpinion = {verdict: 'caution', summary: 'Wait for confirmation.', entry: 'Near resistance.', protection: 'Stop under support.',
   timing: 'Daily bars cannot show a current spread.', invalidation: 'Below support.', strengths: ['Consolidation'], concerns: ['No breakout yet']};
 const order: Order = {id: 'one', symbol: 'SPY', side: 'buy', type: 'limit', status: 'new', qty: 10, filledQty: 0, submittedAt: '', limitPrice: 100, timeInForce: 'day'};
-function fixture() {
+function fixture(journaling = false) {
   const history = explorerBars('1Day'); let at = EXPLORER_NOW, saved: OpinionFinding[] = [];
   const data = {calendar: vi.fn(async () => history.sessions), bars: vi.fn(async () => ({SPY: {bars: history.bars}}))};
   const provider = {models: vi.fn(async () => []), analyze: vi.fn(), reviewPosition: vi.fn(), review: vi.fn<AiProvider['review']>(async () => ({opinion, cost: .002}))};
   const vault = {get: vi.fn(), set: vi.fn(async () => {}), assertUnlocked: vi.fn()};
   const ai = new AiIntegration(vault, provider, async () => {});
   const store = {load: vi.fn(async () => saved), save: vi.fn(async (value: OpinionFinding[]) => {saved = structuredClone(value);})};
-  const create = () => new TradeOpinions(data, ai, store, () => 'data:image/png;base64,chart', () => at);
+  const entries = new Map<string, EvaluationRecord>();
+  const journalStore = {load: vi.fn(async () => [...entries.values()]), save: vi.fn(async (r: EvaluationRecord) => {entries.set(r.id, structuredClone(r));})};
+  const journal = journaling ? new TradeEvaluation(data, journalStore, () => at) : undefined;
+  const create = () => new TradeOpinions(data, ai, store, () => 'data:image/png;base64,chart', () => at, journal);
   const service = create(), enable = () => ai.configure({apiKey: 'synthetic-key', model: 'test/vision'});
   const sync = (t = trade) => service.update(new Map([['one', t]]));
-  return {service, ai, provider, data, store, vault, create, enable, sync, history, advance: () => {at += 16 * 60_000;}};
+  return {service, ai, provider, data, store, vault, create, enable, sync, history, journal, journalStore, entries, advance: () => {at += 16 * 60_000;}};
 }
 const signal = () => new AbortController().signal;
+describe('forward evaluation capture', () => {
+  it('durably captures inputs before the paid request and never duplicates cache hits or records exits', async () => {
+    const s = fixture(true); await s.enable();
+    s.provider.review.mockImplementation(async () => {
+      expect(s.entries.size).toBe(1); expect([...s.entries.values()][0].state).toBe('pending'); return {opinion, cost: .002};
+    });
+    await s.service.review(trade, signal());
+    const entry = [...s.entries.values()][0]; expect(entry.state).toBe('reviewed'); expect(entry.bars).toHaveLength(117); expect(entry.prompt).toContain('pending stock trade');
+    await s.service.review(trade, signal()); expect(s.entries.size).toBe(1); expect(s.provider.review).toHaveBeenCalledTimes(1);
+    s.provider.review.mockResolvedValue({opinion, cost: .002});
+    await s.service.review({...trade, purpose: 'exit'}, signal()); expect(s.entries.size).toBe(1);
+    await s.service.dispose(); await s.journal!.dispose();
+  });
+  it('will not spend credits when the pre-request snapshot cannot be saved', async () => {
+    const s = fixture(true); await s.enable(); s.journalStore.save.mockRejectedValueOnce(new Error('disk full'));
+    await expect(s.service.review(trade, signal())).rejects.toThrow('saved'); expect(s.provider.review).not.toHaveBeenCalled();
+    await s.service.dispose(); await s.journal!.dispose();
+  });
+  it('retries a failed result write without repeating the paid review', async () => {
+    const s = fixture(true); await s.enable();
+    s.provider.review.mockImplementation(async () => {s.journalStore.save.mockRejectedValueOnce(new Error('disk full')); return {opinion, cost: .002};});
+    await expect(s.service.review(trade, signal())).rejects.toThrow('saved');
+    await s.service.review(trade, signal()); expect(s.provider.review).toHaveBeenCalledTimes(1);
+    expect([...s.entries.values()][0].state).toBe('reviewed'); await s.service.dispose(); await s.journal!.dispose();
+  });
+  it('keeps cancelled and failed attempts without inventing actionable verdicts', async () => {
+    const s = fixture(true); await s.enable(); const controller = new AbortController();
+    s.provider.review.mockImplementation(async () => {controller.abort(); return {opinion, cost: .002};});
+    await expect(s.service.review(trade, controller.signal)).rejects.toMatchObject({name: 'AbortError'});
+    s.provider.review.mockRejectedValue(new Error('rate limit'));
+    await expect(s.service.review(trade, signal())).rejects.toThrow('rate limit');
+    expect([...s.entries.values()].map(r => r.state)).toEqual(['cancelled', 'failed']);
+    expect([...s.entries.values()].every(r => !r.opinion)).toBe(true); await s.service.dispose(); await s.journal!.dispose();
+  });
+});
 describe('trade opinions', () => {
   it('does no paid or market work without configuration, then reviews pending orders automatically', async () => {
     const s = fixture(); s.sync(); await Promise.resolve(); expect(s.data.bars).not.toHaveBeenCalled();

@@ -4,6 +4,8 @@ import type { AiIntegration } from './integration';
 import { dailyHistory, researchFingerprint } from './daily-history';
 import { tradeTerms, type OpinionFinding, type PendingTrade } from './opinion-types';
 import type { OpinionStorage } from './opinion-store';
+import type { TradeEvaluation } from './evaluation';
+import { OPINION_PROMPT_VERSION } from './openrouter';
 
 export interface OpinionRow {trade: PendingTrade; state: 'pending' | 'loading' | 'done' | 'error'; finding?: OpinionFinding; error?: string}
 export interface OpinionState {rows: Record<string, OpinionRow>; error: string; running: boolean}
@@ -28,7 +30,8 @@ export class TradeOpinions {
   private disposed = false;
   private unwatch: () => void;
   constructor(private readonly data: Pick<ExplorerData, 'calendar' | 'bars'>, readonly integration: AiIntegration,
-    private readonly store: OpinionStorage, private readonly render: (symbol: string, bars: readonly Candle[]) => string, private readonly now = Date.now) {
+    private readonly store: OpinionStorage, private readonly render: (symbol: string, bars: readonly Candle[]) => string, private readonly now = Date.now,
+    private readonly evaluation?: TradeEvaluation) {
     this.ready = store.load().then(saved => {this.cache = saved;}).catch(() => {
       this.loadError = 'Saved opinions could not be loaded. Retry may repeat previously charged requests.';
       this.publish({error: this.loadError});
@@ -86,19 +89,29 @@ export class TradeOpinions {
     try {
       await this.ready; active(); if (this.loadError) throw new Error(this.loadError);
       const {bars, asOf} = await dailyHistory(this.data, trade.symbol, controller.signal, this.now()); active();
-      const fingerprint = await researchFingerprint([1, model, trade, bars]); active();
+      const fingerprint = await researchFingerprint([OPINION_PROMPT_VERSION, model, trade, bars]); active();
       // Recheck the cache inside the queue: a ticket and working order can have identical terms.
       const task = this.tail.catch(() => {}).then(async () => {
         active();
+        if (trade.purpose === 'entry') await this.evaluation?.flush(); active();
         // A failed write must be retried before another request can spend credits.
         if (this.unsaved) {await this.store.save(this.cache); this.unsaved = false; active();}
         let finding = this.cache.find(f => f.fingerprint === fingerprint);
         if (!finding) {
-          const result = await this.integration.review(model, trade, bars, this.render(trade.symbol, bars), controller.signal); active();
-          finding = {...result, trade, fingerprint, model, asOf, createdAt: this.now()};
-          this.cache = [finding, ...this.cache].slice(0, 200);
-          this.unsaved = true;
-          await this.store.save(this.cache); this.unsaved = false;
+          const image = this.render(trade.symbol, bars);
+          const journalId = trade.purpose === 'entry' ? await this.evaluation?.begin(trade, model, fingerprint, bars, asOf, image) : undefined;
+          try {
+            active();
+            const result = await this.integration.review(model, trade, bars, image, controller.signal); active();
+            finding = {...result, trade, fingerprint, model, asOf, createdAt: this.now()};
+            this.cache = [finding, ...this.cache].slice(0, 200);
+            this.unsaved = true;
+            if (journalId) await this.evaluation!.finish(journalId, result, finding.createdAt);
+            await this.store.save(this.cache); this.unsaved = false;
+          } catch (error) {
+            if (journalId) await this.evaluation!.abandon(journalId, controller.signal.aborted);
+            throw error;
+          }
         }
         active(); return finding;
       });

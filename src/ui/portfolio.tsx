@@ -10,6 +10,7 @@ import { HistoryInsights } from './history-insights';
 import { rate, ratio } from './outcome-charts';
 import { PerformanceChart, type PerformanceMetric } from './performance-chart';
 import { localTimeZone } from './time-zone';
+import { AiEvaluation } from './ai-evaluation';
 
 const periods: { value: Period; label: string }[] = [{ value: '1D', label: '1D' }, { value: '1W', label: '1W' }, { value: '1M', label: '1M' }, { value: 'ALL', label: 'All time' }];
 
@@ -53,6 +54,7 @@ export function PortfolioView({ session, history = false }: { session: Session; 
         {model.historyError && !loading && <p role="alert">{model.historyError}</p>}
         {loading ? <div class="empty-state chart-loading" role="status">Loading performance…</div> : model.history && values.length ? <PerformanceChart history={model.history} metric={metric} /> : <div class="empty-state chart-loading">Performance unavailable.</div>}
         <div class="chart-caption"><small>{metric === 'pnl' ? 'P/L excluding cash transfers' : 'Account equity'} · USD{!loading && model.history && <> · {number(values.length)} observations</>}</small><small>{localTimeZone}</small></div></section>}
+    {!history && <AiEvaluation service={session.tradeEvaluation}/>}
   </div>;
 }
 
