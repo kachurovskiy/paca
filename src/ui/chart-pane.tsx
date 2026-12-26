@@ -59,7 +59,7 @@ export function ChartPane({ services, config, active, maximized, tool, magnet, l
   change: (patch: Partial<ChartConfig>) => void; activate: () => void; maximize: () => void; indicators: () => void; orders: () => void; replayChanged: (replaying: boolean) => void;
 }) {
   const market=useFeature(services.market), portfolio=useFeature(services.portfolio);
-  const {workspace,openPortfolio,alertTimelines}=useTradingWorkspace();
+  const {workspace,setWorkspace,openPortfolio,alertTimelines}=useTradingWorkspace();
   const holding=portfolio.positions.find(p=>p.symbol===config.symbol);
   const host=useRef<HTMLDivElement>(null), runtime=useRef<ChartRuntime>(), current=useRef({config,tool,magnet,change,active,syncCrosshair,activate,done,hidden,locked});
   current.current={config,tool,magnet,change,active,syncCrosshair,activate,done,hidden,locked};
@@ -394,6 +394,8 @@ export function ChartPane({ services, config, active, maximized, tool, magnet, l
         setMenu(chartMenu(event.currentTarget,event.clientX,event.clientY,{
           chart:r.chart,main:r.main,config,change,lead:()=>link.views.lead(config.id),
           drawingAt:(x,y)=>locked||hidden?undefined:r.layer.hit(x,y)?.drawing,edit:setSelected,
+          alertAt:(x,y)=>r.alertLayer.markerAt(x,y),manageAlerts:()=>openPortfolio('alerts',config.symbol),
+          removeAlert:id=>setWorkspace(w=>({...w,alerts:w.alerts.filter(a=>a.id!==id)})),
           projectFrom: canProject ? projectFrom : undefined,
           clearCache:async()=>{
             try {

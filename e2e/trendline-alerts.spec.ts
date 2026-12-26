@@ -108,6 +108,49 @@ for(const standalone of [false,true])test(`${standalone?'standalone':'developmen
   expect(broker.errors).toEqual([]);expect(broker.writes).toEqual([]);
 });
 
+for(const standalone of [false,true])test(`${standalone?'standalone':'development'} alert bells open their own menu and remove only the clicked alert`,async({page},info)=>{
+  const {broker,drawing,open,saved}=await setup(page,standalone);
+  const selector='[data-chart-id="chart-1"] .chart-canvas',bell=await alertBells(page,selector);
+  for(const direction of ['up','down']){
+    const dialog=await open();
+    await dialog.getByLabel('Alert condition').selectOption(direction);
+    await dialog.getByRole('button',{name:'Create alert',exact:true}).click();
+  }
+  await expect.poll(async()=>(await saved()).alerts.length).toBe(2);
+  const alerts=(await saved()).alerts;
+  // The left comparison scale shifts pane coordinates; another chart starts active.
+  await page.getByLabel('Compare symbol',{exact:true}).fill('QQQ');
+  await page.getByLabel('Compare symbol',{exact:true}).press('Enter');
+  await page.getByRole('button',{name:'2 charts',exact:true}).click();
+  await page.locator('[data-chart-id="chart-2"] .chart-symbol').click();
+  const menu=page.getByRole('menu');
+  const openMenu=async()=>{
+    const point=await bell('Alert 1m ↓ $102.00');
+    await page.mouse.click(point.x,point.y,{button:'right'});
+    await expect(menu).toHaveAccessibleName('SPY · Alert 1m ↓ $102.00 · Ext on');
+    await expect(menu.getByRole('menuitem')).toHaveText(['Manage alerts','Remove alert']);
+  };
+  await openMenu();
+  await expect(page.getByLabel('Chart ticker',{exact:true})).toHaveValue('SPY');
+  await page.screenshot({path:info.outputPath('alert-context-menu.png')});
+  await page.keyboard.press('Escape');
+  await expect(menu).toHaveCount(0);
+  await openMenu();
+  await menu.getByRole('menuitem',{name:'Manage alerts',exact:true}).click();
+  await expect(page.getByLabel('Portfolio symbol',{exact:true})).toHaveValue('SPY');
+  await expect(page.locator('#portfolio-alerts-heading')).toBeFocused();
+  await expect(page.locator('#portfolio-alerts tbody tr')).toHaveCount(2);
+  await openTerminal(page);
+  await openMenu();
+  await menu.getByRole('menuitem',{name:'Remove alert',exact:true}).click();
+  await expect(menu).toHaveCount(0);
+  await expect.poll(async()=>(await saved()).alerts).toEqual([alerts[0]]);
+  expect((await saved()).charts[0].drawings).toEqual([drawing]);
+  await expect(page.getByRole('button',{name:'Alerts for SPY',exact:true})).toHaveText('Alerts 1');
+  await bell('Alert 1m ↑ $102.00');
+  expect(broker.errors).toEqual([]);expect(broker.writes).toEqual([]);
+});
+
 test('a log trendline alert uses the saved scale and only the requested break direction',async({page},info)=>{
   const {broker,open,send,saved}=await setup(page,false,true);
   const dialog=await open(true);

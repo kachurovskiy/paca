@@ -27,6 +27,9 @@ interface Options {
   change: (patch: Partial<ChartConfig>) => void;
   lead: () => void;
   alert: (price: number) => void;
+  alertAt: (x:number,y:number) => {id:string;text:string} | undefined;
+  manageAlerts: () => void;
+  removeAlert: (id:string) => void;
   trendlineAlert: (drawing: Drawing) => void;
   notice: (message: string) => void;
   indicators: () => void;
@@ -111,6 +114,12 @@ export function chartMenu(host: HTMLElement, clientX: number, clientY: number, o
       else scale.applyOptions({mode:priceModes[key]});
     }})), primary ? priceItems : []);
   }
+
+  const alert = pane === 0 ? options.alertAt(x,y) : undefined;
+  if (alert) return menu(config.symbol + ' · ' + alert.text, [
+    {label:'Manage alerts', icon:'bell', run:options.manageAlerts},
+    {label:'Remove alert', icon:'trash', danger:true, run:() => options.removeAlert(alert.id)}
+  ]);
 
   const time = ts.coordinateToTime(x);
   const projectionItems: MenuItem[] = pane === 0 && options.projectFrom && typeof time === 'number' &&

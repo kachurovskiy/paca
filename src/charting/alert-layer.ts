@@ -39,7 +39,7 @@ export class AlertLayer implements ISeriesPrimitive {
   private pointer?:{x:number;y:number};
   private format=(price:number)=>price.toFixed(2);
   private readonly views:IPrimitivePaneView[]=[{zOrder:()=> 'top',renderer:()=>({draw:target=>this.draw(target)})}];
-  private markerAt(x:number,y:number){return this.markers.find(m=>Math.abs(m.x-x)<=10&&Math.abs(m.y-y)<=10);}
+  markerAt(x:number,y:number){return this.markers.find(m=>Math.abs(m.x-x)<=10&&Math.abs(m.y-y)<=10);}
   private hovered(){return this.pointer?this.markerAt(this.pointer.x,this.pointer.y):undefined;}
   private move=(event:MouseEventParams)=>{
     const previous=this.hovered()?.id;
