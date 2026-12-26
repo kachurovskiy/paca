@@ -8,14 +8,14 @@ it('migrates existing settings without exposing the key and independently disabl
   const vault = {get: () => ({apiKey: 'secret', model: 'test/vision', count: 10}), set: vi.fn(async () => {}), assertUnlocked: vi.fn()};
   const provider: AiProvider = {models: vi.fn(), analyze: vi.fn(), review: vi.fn(), reviewPosition: vi.fn()};
   const ai = new AiIntegration(vault, provider, async () => {});
-  expect(ai.model).toMatchObject({configured: true, scanEnabled: true, opinionsEnabled: true}); expect(JSON.stringify(ai.model)).not.toContain('secret');
+  expect(ai.model).toMatchObject({configured: true, scanEnabled: true, opinionsEnabled: true}); expect(ai.model).not.toHaveProperty('count'); expect(JSON.stringify(ai.model)).not.toContain('secret');
   await ai.configure({opinionsEnabled: false});
   await expect(ai.review('test/vision', {} as PendingTrade, [], '', new AbortController().signal)).rejects.toMatchObject({name: 'AbortError'});
   expect(provider.review).not.toHaveBeenCalled(); expect(ai.model.scanEnabled).toBe(true);
   await ai.configure({}, true); expect(ai.model.configured).toBe(false); expect(vault.set).toHaveBeenLastCalledWith('openrouter', undefined);
   ai.dispose();
 });
-it('serializes scanner and opinion requests and cancels queued work on key removal', async () => {
+it('serializes chart alert and opinion requests and cancels queued work on key removal', async () => {
   const vault = {get: vi.fn(), set: vi.fn(async () => {}), assertUnlocked: vi.fn()};
   let finish!: (value: any) => void;
   const provider: AiProvider = {models: vi.fn(), analyze: vi.fn<AiProvider['analyze']>(() => new Promise(resolve => {finish = resolve;})), review: vi.fn(), reviewPosition: vi.fn()};

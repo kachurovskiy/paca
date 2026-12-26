@@ -1,6 +1,6 @@
 import { describe, expect, it, vi } from 'vitest';
 import { OpenRouter } from './openrouter';
-import { parseIdea, rewardRisk } from './types';
+import { parseIdea } from './types';
 import type { PendingTrade } from './opinion-types';
 import type { HeldPosition } from './position-types';
 
@@ -57,7 +57,7 @@ describe('OpenRouter boundary', () => {
     expect(body.messages[1].content[1]).toEqual({type: 'image_url', image_url: {url: image}});
     expect(JSON.parse(body.messages[1].content[0].text)).toEqual({symbol: 'SPY', timeframe: '1Day', currency: 'USD', columns: ['date','open','high','low','close','volume'], candles: [['2026-09-15',98,100,97,99,1000]]});
     expect(init!.body).not.toContain('synthetic-key'); expect(body.tools).toBeUndefined();
-    expect(result).toEqual({idea, cost: .002}); expect(rewardRisk(result.idea)).toBe(2);
+    expect(result).toEqual({idea, cost: .002});
   });
   it('filters the catalog for vision and structured output without sending a key', async () => {
     const model = {id: 'vendor/vision', name: 'Vision', architecture: {input_modalities: ['text','image'], output_modalities: ['text']}, supported_parameters: ['structured_outputs'], pricing: {prompt: '0.000001', completion: '0.000002'}};
@@ -93,10 +93,10 @@ describe('OpenRouter boundary', () => {
   });
 });
 describe('trade ideas', () => {
-  it('allows abstention and short setups and computes R/R independently', () => {
+  it('allows abstention and short setups', () => {
     const none = parseIdea({...idea, direction: 'none', entry: null, stop: null, target: null});
-    expect(rewardRisk(none)).toBeNull();
-    expect(rewardRisk(parseIdea({...idea, direction: 'short', stop: 105, target: 90}))).toBe(2);
+    expect(none).toMatchObject({direction:'none',entry:null,stop:null,target:null});
+    expect(parseIdea({...idea, direction: 'short', stop: 105, target: 90})).toMatchObject({direction:'short',stop:105,target:90});
   });
   it.each([{entry: '100'}, {target: Infinity}, {stop: 100}, {summary: 'x'.repeat(1601)}, {direction: 'none'}, {direction: 'short'}])('rejects invalid price or text fields', patch => {
     expect(() => parseIdea({...idea, ...patch})).toThrow('invalid trade setup');

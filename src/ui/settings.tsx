@@ -5,15 +5,15 @@ import './settings.css';
 
 const price = (value: number | null) => value === null ? 'unavailable' : (value * 1e6).toLocaleString('en-US', {style: 'currency', currency: 'USD', maximumFractionDigits: 4});
 export function SettingsView({ai}: {ai: AiIntegration}) {
-  const state = useFeature(ai), [apiKey, setKey] = useState(''), [model, setModel] = useState(state.model), [count, setCount] = useState(state.count);
+  const state = useFeature(ai), [apiKey, setKey] = useState(''), [model, setModel] = useState(state.model);
   const [scanEnabled, setScan] = useState(state.scanEnabled), [opinionsEnabled, setOpinions] = useState(state.opinionsEnabled);
   const [error, setError] = useState(''), [notice, setNotice] = useState('');
   const selected = state.models.find(m => m.id === model);
   const save = async (forget = false) => {
     setError(''); setNotice('');
     try {
-      await ai.configure({apiKey, model, count, scanEnabled, opinionsEnabled}, forget); setKey('');
-      if (forget) {setModel(ai.model.model); setCount(ai.model.count); setScan(ai.model.scanEnabled); setOpinions(ai.model.opinionsEnabled);}
+      await ai.configure({apiKey, model, scanEnabled, opinionsEnabled}, forget); setKey('');
+      if (forget) {setModel(ai.model.model); setScan(ai.model.scanEnabled); setOpinions(ai.model.opinionsEnabled);}
       setNotice(forget ? 'OpenRouter key removed. AI features are inactive.' : 'AI settings saved.');
     } catch (e) {setError(e instanceof Error ? e.message : 'Settings could not be saved.');}
   };
@@ -32,9 +32,8 @@ export function SettingsView({ai}: {ai: AiIntegration}) {
         <p class="muted">The key is encrypted with your workspace password. <a href="https://openrouter.ai/settings/keys" target="_blank" rel="noreferrer">Manage OpenRouter keys and spending limits</a>.</p>
         {selected && <p class="muted">Catalog pricing per million tokens: input {price(selected.inputPrice)}, output {price(selected.outputPrice)}. Image and provider charges may vary.</p>}
         <div class="settings-features">
-          <div><label class="checkbox"><input type="checkbox" checked={scanEnabled} disabled={state.saving} onChange={e => setScan(e.currentTarget.checked)}/>Daily chart scanning</label>
-            <p>Enable the manual AI scanner in Explore and alert-level suggestions on charts. They share saved results and send public daily charts and OHLCV data on request.</p>
-            <label>Top stocks<input aria-label="AI stock count" type="number" min="1" max="100" step="1" required value={count} disabled={state.saving} onInput={e => setCount(Number(e.currentTarget.value))}/></label></div>
+          <div><label class="checkbox"><input type="checkbox" checked={scanEnabled} disabled={state.saving} onChange={e => setScan(e.currentTarget.checked)}/>AI alert suggestions</label>
+            <p>Suggest alert levels for the selected chart on request using public daily charts and OHLCV data. Matching saved results are reused.</p></div>
           <div><label class="checkbox"><input type="checkbox" checked={opinionsEnabled} disabled={state.saving} onChange={e => setOpinions(e.currentTarget.checked)}/>AI trade opinions</label>
             <p>Automatically review working stock orders while connected, and review a prepared ticket or existing position on request. Sends order terms or the position’s side, size, average entry and known stops with daily chart data; account IDs, balances and credentials are excluded.</p></div>
         </div>

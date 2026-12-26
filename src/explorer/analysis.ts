@@ -1,12 +1,8 @@
 import { SessionCalendar } from '../core/session-calendar';
 import { candles } from '../core/candles';
-import { autoTrendlines, AUTO_TRENDLINE_BARS } from '../analysis/auto-trendlines';
-import { pivothigh } from '../analysis/indicators';
-import { analyzeTrend, setupStop } from '../analysis/trade-plan';
-import { trendlinePrice } from '../analysis/trendline';
 import type { Bar } from '../core/types';
 import { tradingDate } from '../core/exchange-session';
-import type { ExplorerAnalysis, ExplorerAsset, ExplorerOptions, ExplorerRow, ExplorerSession, ExplorerSnapshot, ExplorerTimeframe } from './types';
+import type { ExplorerAsset, ExplorerRow, ExplorerSession, ExplorerSnapshot, ExplorerTimeframe } from './types';
 import { eligibleExplorerPrice } from './types';
 
 export const barDate=(bar:Bar)=>bar.t.slice(0,10);
@@ -15,7 +11,7 @@ export function scanContext(sessions:ExplorerSession[],at:number){
   // Keep the rank fixed for the trading day, including after-hours. Snapshot daily
   // bars can still accumulate volume after the regular close.
   const volume=sessions.filter(s=>s.date<date&&s.close<=at).at(-1);
-  if(!volume||!closed)throw new Error('Need the latest completed market session to scan.');
+  if(!volume||!closed)throw new Error('Need the latest completed market session to load charts.');
   const hourly=new SessionCalendar(sessions).latestCompleted(3600,at);
   return {volume,closed,hourly,open:!!latest&&at>=latest.open&&at<latest.close};
 }
@@ -33,43 +29,4 @@ export function volumeRanking(assets:ExplorerAsset[],snapshots:Record<string,Exp
 export function completedBars(raw:Bar[],timeframe:ExplorerTimeframe,_context:ReturnType<typeof scanContext>,at:number,sessions:ExplorerSession[]){
   const calendar=new SessionCalendar(sessions);
   return candles(raw).filter(b=>calendar.completed(b,timeframe==='1Day'?86400:3600,at));
-}
-
-/** Levels are estimates from observed prices, never a manufactured target chosen to meet R/R. */
-export function analyzeBreakout(raw:Bar[],snapshot:ExplorerSnapshot,options:ExplorerOptions,sessions:ExplorerSession[],at:number,quoteNow=at):ExplorerAnalysis{
-  const context=scanContext(sessions,at),bars=completedBars(raw,options.timeframe,context,at,sessions).slice(-AUTO_TRENDLINE_BARS);
-  const unavailable=(reason:string):ExplorerAnalysis=>({reason,qualifies:false});
-  if(bars.length<30)return unavailable('Not enough completed candles');
-  const last=bars.at(-1)!;
-  if(options.timeframe==='1Day'?new Date(last.time*1000).toISOString().slice(0,10)!==context.closed.date:last.time<context.hourly)
-    return unavailable('Awaiting current candles');
-  const lines=autoTrendlines(bars).filter(line=>line.kind==='upside-break'&&line.brokenAt!==undefined)
-    .map(line=>({line,barsAgo:bars.length-1-bars.findIndex(b=>b.time===line.brokenAt)})).filter(item=>item.barsAgo<=options.recentBars);
-  if(!lines.length)return unavailable('No recent upside break');
-  const trend=analyzeTrend(bars,'buy');
-  if('reason' in trend)return unavailable(trend.reason);
-  const times=bars.map(b=>b.time),highs=pivothigh(bars.map(b=>b.high),3,3);
-  const results=lines.map(({line,barsAgo}):ExplorerAnalysis=>{
-    const base={line,barsAgo,qualifies:false},price=snapshot.price,priceAt=snapshot.priceAt;
-    const fresh=priceAt!==null&&priceAt<=quoteNow+5000&&(context.open?quoteNow-priceAt<=120_000:priceAt>=context.closed.close-1800_000);
-    if(price===null||price<=0||!fresh)return {...base,reason:'Price snapshot is stale'};
-    const quoted=snapshot.quoteAt!==null&&quoteNow-snapshot.quoteAt>=-5000&&quoteNow-snapshot.quoteAt<=60_000&&snapshot.ask!==null&&snapshot.bid!==null&&snapshot.ask>=snapshot.bid;
-    const entry=quoted?snapshot.ask!:price;
-    if(quoted&&(snapshot.ask!-snapshot.bid!)/entry>.01)return {...base,reason:'Spread exceeds 1%'};
-    const level=trendlinePrice({points:line.points,scale:'linear'},times,last.time,options.timeframe==='1Day'?86400:3600);
-    if(level===undefined||entry<=level)return {...base,reason:'Price is back below resistance'};
-    if(entry-level>2*trend.range)return {...base,reason:'More than 2 ATR above the break'};
-    const proposed=setupStop(trend,entry,entry);
-    if(proposed===null)return {...base,reason:'No valid stop'};
-    const limit=Math.min(proposed,level-.25*trend.range),tick=limit>=1?.01:.0001;
-    const stop=Number((Math.floor(limit/tick)*tick).toFixed(4));
-    if(stop<=0||stop>=entry)return {...base,reason:'No valid stop'};
-    const broken=bars.findIndex(b=>b.time===line.brokenAt);
-    const targets=highs.filter((high,i)=>i+3<broken&&Number.isFinite(high)&&high>entry+tick);
-    if(!targets.length)return {...base,reason:'No overhead swing-high target'};
-    const target=Math.min(...targets),rewardRisk=(target-entry)/(entry-stop);
-    const plan={entry,stop,target,rewardRisk,riskPercent:(entry-stop)/entry*100,entryBasis:quoted?'ask' as const:'last trade' as const};
-    return {...base,plan,qualifies:rewardRisk>=options.minRewardRisk,reason:rewardRisk>=options.minRewardRisk?'Fresh break · favorable R/R':'Reward/risk below minimum'};
-  });
-  return results.sort((a,b)=>Number(b.qualifies)-Number(a.qualifies)||(b.plan?.rewardRisk??-1)-(a.plan?.rewardRisk??-1)||(a.barsAgo??0)-(b.barsAgo??0))[0];
 }

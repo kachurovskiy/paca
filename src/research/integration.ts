@@ -4,7 +4,7 @@ import type { AiModel, AiProvider, AiSettings } from './types';
 import type { PendingTrade } from './opinion-types';
 import type { HeldPosition } from './position-types';
 
-export const AI_DEFAULTS: AiSettings = {apiKey: '', model: 'anthropic/claude-opus-5.5', count: 10, scanEnabled: true, opinionsEnabled: true};
+export const AI_DEFAULTS: AiSettings = {apiKey: '', model: 'anthropic/claude-opus-5.5', scanEnabled: true, opinionsEnabled: true};
 export interface AiIntegrationState extends Omit<AiSettings, 'apiKey'> {
   configured: boolean; saving: boolean; models: AiModel[]; loadingModels: boolean; error: string; revision: number;
 }
@@ -28,8 +28,8 @@ export class AiIntegration {
     private readonly wait = pause) {
     const saved = vault.get('openrouter') as Partial<AiSettings> | undefined;
     this.settings = {...AI_DEFAULTS};
-    if (saved && typeof saved.apiKey === 'string' && typeof saved.model === 'string' && Number.isInteger(saved.count) && saved.count! >= 1 && saved.count! <= 100) {
-      this.settings = {...AI_DEFAULTS, apiKey: saved.apiKey, model: saved.model, count: saved.count!,
+    if (saved && typeof saved.apiKey === 'string' && typeof saved.model === 'string') {
+      this.settings = {...AI_DEFAULTS, apiKey: saved.apiKey, model: saved.model,
         scanEnabled: saved.scanEnabled !== false, opinionsEnabled: saved.opinionsEnabled !== false};
     }
     const {apiKey, ...publicSettings} = this.settings;
@@ -41,8 +41,8 @@ export class AiIntegration {
     if (this.disposed || this.model.saving) return;
     const next = forget ? {...AI_DEFAULTS} : {...this.settings, ...value, apiKey: value.apiKey?.trim() || this.settings.apiKey, model: (value.model ?? this.settings.model).trim()};
     if (!forget && (!next.apiKey || next.apiKey.length > 512 || /\s/.test(next.apiKey) || !/^[\w./:@-]{1,200}$/.test(next.model)
-      || !Number.isInteger(next.count) || next.count < 1 || next.count > 100 || typeof next.scanEnabled !== 'boolean' || typeof next.opinionsEnabled !== 'boolean'))
-      throw new Error('Enter an OpenRouter key, a model ID, and a stock count from 1 to 100.');
+      || typeof next.scanEnabled !== 'boolean' || typeof next.opinionsEnabled !== 'boolean'))
+      throw new Error('Enter an OpenRouter key and a model ID.');
     this.lifecycle.abort(); this.lifecycle = new AbortController();
     this.publish({saving: true, revision: this.model.revision + 1});
     try {

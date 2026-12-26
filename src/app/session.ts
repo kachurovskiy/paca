@@ -25,8 +25,8 @@ import { WorkspaceStore } from './workspace-store';
 import { chartServices, type ChartServices } from './chart-services';
 import { AlertService } from './alerts';
 import { TaxReportController } from '../taxes/report-controller';
-import { AiScanner } from '../research/scanner';
-import { AiScanStore } from '../research/store';
+import { AiAlertResearch } from '../research/alert-research';
+import { AiResearchStore } from '../research/store';
 import type { AiIntegration } from '../research/integration';
 import { dailyChartImage } from '../research/chart-image';
 import { TradeOpinions } from '../research/opinions';
@@ -44,7 +44,7 @@ export class Session {
   readonly alerts: AlertService;
   readonly charts: ChartServices;
   readonly taxReport: TaxReportController;
-  readonly aiScanner: AiScanner;
+  readonly aiAlertResearch: AiAlertResearch;
   readonly tradeOpinions: TradeOpinions;
   readonly positionReviews: PositionReviews;
   get apiActivity() { return this.broker.activity; }
@@ -65,7 +65,7 @@ export class Session {
     this.scanData=new ScanData(market.batch!,market.history,market.calendar!,Date.now,
       new VolumeRankingStore(db,{broker:'alpaca',accountId,environment}));
     this.explorer=new VolumeExplorer(this.scanData);
-    this.aiScanner=new AiScanner(this.scanData,ai,new AiScanStore(db,{broker:'alpaca',accountId,environment}),dailyChartImage);
+    this.aiAlertResearch=new AiAlertResearch(this.scanData,ai,new AiResearchStore(db,{broker:'alpaca',accountId,environment}),dailyChartImage);
     this.tradeOpinions=new TradeOpinions(this.scanData,ai,new OpinionStore(db,{broker:'alpaca',accountId,environment}),dailyChartImage);
     this.positionReviews=new PositionReviews(this.scanData,ai,new PositionResearchStore(db,{broker:'alpaca',accountId,environment}),dailyChartImage);
     this.schedule=new MarketSchedule((start,end,signal)=>market.calendar!.get(start,end,signal));
@@ -126,7 +126,7 @@ export class Session {
     this.alerts.dispose(); this.unwatchWorkspace();
     const workspaceSaved = this.workspace.dispose();
     const taxReportSaved = this.taxReport.dispose();
-    const aiSaved = this.aiScanner.dispose();
+    const aiSaved = this.aiAlertResearch.dispose();
     const opinionsSaved = this.tradeOpinions.dispose();
     const positionsSaved = this.positionReviews.dispose();
     const settled = this.trading.dispose();

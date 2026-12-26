@@ -117,9 +117,9 @@ export function ChartAiAlerts({session, symbol, close}: {session: Session; symbo
   return <div class="modal-backdrop"><section class="panel ai-research-dialog" role="dialog" aria-modal="true" aria-label={`${symbol} AI alerts`}
     onKeyDown={e => {if (e.key === 'Escape') close();}}>
     <header><h2>AI alert levels · {symbol}</h2><button autoFocus type="button" onClick={close}>Close</button></header>
-    <p>Use the daily chart scan to identify support, resistance and other useful alert levels. Sends public daily candles and a chart to OpenRouter. Uses credits; reuses matching Explore scan results.</p>
-    {!enabled && <p>Enable daily chart scanning in <a href="#settings" onClick={close}>Settings</a>.</p>}
-    <button class="primary" disabled={!enabled || review.busy} onClick={() => void review.run(signal => session.aiScanner.review(symbol, signal))}>
+    <p>Review the daily chart to identify support, resistance and other useful alert levels. Sends public daily candles and a chart to OpenRouter. Uses credits; reuses matching saved results.</p>
+    {!enabled && <p>Enable AI alert suggestions in <a href="#settings" onClick={close}>Settings</a>.</p>}
+    <button class="primary" disabled={!enabled || review.busy} onClick={() => void review.run(signal => session.aiAlertResearch.review(symbol, signal))}>
       {review.busy ? 'Analysing daily chart…' : result ? 'Refresh suggestions' : 'Suggest alert levels'}</button>
     {review.error && <p role="alert">{review.error}</p>}
     {result && <><p>{result.idea.summary}</p><ResearchStamp finding={result}/>

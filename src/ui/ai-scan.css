@@ -1,5 +1,0 @@
-.ai-scan{margin:12px 0;font-size:.8125rem}.ai-scan>p{margin:6px 0;color:var(--muted)}
-.ai-controls{display:flex;align-items:center;gap:12px;flex-wrap:wrap}.ai-controls>span{color:var(--muted)}
-.ai-controls label{display:flex;align-items:center;gap:8px}.ai-controls select{max-width:210px}
-.ai-result{min-width:0;overflow-wrap:anywhere;line-height:1.55}.ai-result small{color:var(--muted);font-size:.75rem}
-.ai-result h3{margin:0 0 12px}.ai-result h4{margin:16px 0 8px;font-size:1rem}.ai-result .ai-levels{background:var(--selected);padding:10px;border-radius:4px}

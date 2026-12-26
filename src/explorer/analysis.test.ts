@@ -1,9 +1,6 @@
 import { describe,expect,it } from 'vitest';
-import { analyzeBreakout,completedBars,scanContext,volumeRanking } from './analysis';
-import { DEFAULT_EXPLORER } from './types';
-import { EXPLORER_NOW,explorerBars } from '../../e2e/support/explorer-bars';
-import { longTrendline } from '../../e2e/support/long-trendline';
-import { recentTrendline } from '../../e2e/support/recent-trendline';
+import { completedBars,scanContext,volumeRanking } from './analysis';
+import { explorerBars } from '../../e2e/support/explorer-bars';
 import { calendarTimeToUtc } from '../core/exchange-session';
 
 describe('volume explorer analysis',()=>{
@@ -23,22 +20,6 @@ describe('volume explorer analysis',()=>{
     ] as const){
       expect(scanContext(sessions,calendarTimeToUtc(date,time)),`${date} ${time}`).toMatchObject({volume:{date:volume},closed:{date:closed},open});
     }
-  });
-  it('uses the recent daily resistance in Explorer too, without forcing a qualifying reward/risk',()=>{
-    const {snapshot,sessions}=explorerBars(),history=recentTrendline(),price=history.at(-1)!.close;
-    const bars=history.map(b=>({t:new Date(b.time*1000).toISOString(),o:b.open,h:b.high,l:b.low,c:b.close,v:b.volume}));
-    const result=analyzeBreakout(bars,{...snapshot,price,bid:price-.01,ask:price+.01},
-      {...DEFAULT_EXPLORER,timeframe:'1Day',minRewardRisk:10},sessions,EXPLORER_NOW);
-    expect(result.line?.kind).toBe('upside-break');expect(result.line!.points[0].time).toBeGreaterThanOrEqual(history.at(-22)!.time);
-    expect(result.qualifies).toBe(false);expect(result.barsAgo).toBe(0);
-  });
-  it('considers a months-long hourly resistance after regular-session filtering',()=>{
-    const {snapshot,sessions}=explorerBars(),history=longTrendline(undefined,true),price=history.at(-1)!.close;
-    const bars=history.map(b=>({t:new Date(b.time*1000).toISOString(),o:b.open,h:b.high,l:b.low,c:b.close,v:b.volume}));
-    const result=analyzeBreakout(bars,{...snapshot,price,bid:price-.01,ask:price+.01},
-      {...DEFAULT_EXPLORER,recentBars:5},sessions,EXPLORER_NOW);
-    expect(result.line?.kind,JSON.stringify(result)).toBe('upside-break');
-    expect(result.line!.points[0].time).toBeLessThan(EXPLORER_NOW/1000-90*86400);
   });
   it('ranks hundreds by comparable session USD volume, with stable ties and no mixing of dates',()=>{
     const {snapshot}=explorerBars(),assets=Array.from({length:250},(_,i)=>({symbol:'S'+i,name:'Instrument '+i}));
@@ -81,25 +62,6 @@ describe('volume explorer analysis',()=>{
       {symbol:'P6',rank:1,price:1},{symbol:'P7',rank:2,price:1000},
     ]);
   });
-  it.each(['1Hour','1Day'] as const)('finds a fresh %s break with an independently observed target',timeframe=>{
-    const {bars,sessions,snapshot}=explorerBars(timeframe),result=analyzeBreakout(bars,snapshot,{...DEFAULT_EXPLORER,timeframe},sessions,EXPLORER_NOW);
-    expect(result).toMatchObject({qualifies:true,barsAgo:3,line:{kind:'upside-break'},plan:{entryBasis:'ask'}});
-    expect(result.plan!.rewardRisk).toBeGreaterThanOrEqual(2);
-    expect(bars.some(bar=>bar.h===result.plan!.target)).toBe(true);
-    expect(result.plan!.stop).toBeLessThan(result.plan!.entry);
-    expect(result.plan!.rewardRisk).toBeCloseTo((result.plan!.target-result.plan!.entry)/(result.plan!.entry-result.plan!.stop));
-    const strict=analyzeBreakout(bars,snapshot,{...DEFAULT_EXPLORER,timeframe,minRewardRisk:10},sessions,EXPLORER_NOW);
-    expect(strict.qualifies).toBe(false);expect(strict.plan).toEqual(result.plan);
-  });
-  it('does not highlight stale prices, failed breaks, wide spreads, or old signals',()=>{
-    const {bars,sessions,snapshot}=explorerBars();
-    const analyze=(quote= snapshot,options=DEFAULT_EXPLORER)=>analyzeBreakout(bars,quote,options,sessions,EXPLORER_NOW);
-    expect(analyze({...snapshot,priceAt:EXPLORER_NOW-86400_000}).reason).toContain('stale');
-    expect(analyze({...snapshot,price:50,ask:null,bid:null}).reason).toContain('below resistance');
-    expect(analyze({...snapshot,ask:105,bid:95}).reason).toContain('Spread');
-    expect(analyze(snapshot,{...DEFAULT_EXPLORER,recentBars:1}).qualifies).toBe(false);
-    expect(analyze({...snapshot,price:120,ask:null,bid:null}).reason).toContain('2 ATR');
-  });
   it('excludes incomplete hours, current daily bars before close, and after-hours on early-close days',()=>{
     const {bars,sessions}=explorerBars(),early=sessions.map(s=>s.date==='2026-09-17'?{...s,close:Date.parse('2026-09-17T17:00:00Z')}:s);
     const at=Date.parse('2026-09-17T18:30:00Z'),context=scanContext(early,at);
@@ -108,10 +70,8 @@ describe('volume explorer analysis',()=>{
     expect(completedBars(daily,'1Day',scanContext(early,openAt),openAt,early).at(-1)!.time).toBe(Date.parse('2026-09-16T04:00:00Z')/1000);
     expect(completedBars(daily,'1Day',context,at,early).at(-1)!.time).toBe(Date.parse('2026-09-17T04:00:00Z')/1000);
   });
-  it('uses the previous session before the open and rejects missing recent history',()=>{
-    const {bars,sessions,snapshot}=explorerBars(),at=Date.parse('2026-09-17T12:00:00Z');
+  it('uses the previous session before the open',()=>{
+    const {sessions}=explorerBars(),at=Date.parse('2026-09-17T12:00:00Z');
     expect(scanContext(sessions,at).volume.date).toBe('2026-09-16');
-    expect(analyzeBreakout(bars.slice(0,-1),snapshot,DEFAULT_EXPLORER,sessions,EXPLORER_NOW).reason).toContain('current candles');
-    expect(analyzeBreakout(bars.slice(-10),snapshot,DEFAULT_EXPLORER,sessions,EXPLORER_NOW).reason).toContain('Not enough');
   });
 });

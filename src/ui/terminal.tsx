@@ -9,7 +9,6 @@ import { DrawingHistory } from '../charting/drawing-history';
 import { preserveEditedTrendlines } from '../charting/auto-trendlines';
 import type { ExplorerSelection } from '../explorer/types';
 import { openExplorerChart } from '../explorer/chart';
-import { explorerPrice } from '../explorer/format';
 import { ChartPane } from './chart-pane';
 import { ChartLink } from '../charting/chart-link';
 import { ProjectionControl } from './chart-projection';
@@ -65,7 +64,6 @@ export function TerminalView({session,symbols,changeWatchlist,openChart,chartOpe
     const selection=openChart;
     setWorkspace(w=>openExplorerChart(w,active.id,selection));
     setMaximized(active.id);
-    if(selection.plan)setNotice(`${selection.symbol} scan estimate · Entry ${explorerPrice(selection.plan.entry)} · Stop ${explorerPrice(selection.plan.stop)} · Target ${explorerPrice(selection.plan.target)} · ${selection.plan.rewardRisk.toFixed(2)}:1 reward/risk`);
     chartOpened?.();
   },[openChart]);
   const [ticker,setTicker]=useState(active.symbol),[compare,setCompare]=useState(active.compare);

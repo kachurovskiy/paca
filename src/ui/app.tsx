@@ -8,7 +8,7 @@ import { TradingPortfolio } from './trading-portfolio';
 import { TradingWorkspace } from './trading-workspace';
 import { TaxesView } from './taxes';
 import { ExplorerView, initialExplorerView } from './explorer';
-import type { ExplorerPositions } from './explorer-scroll';
+import type { ExplorerPosition } from './explorer-scroll';
 import type { ExplorerSelection } from '../explorer/types';
 import { money, useFeature } from './hooks';
 import { extendedMarketStatus, marketStatus } from '../core/market-status';
@@ -80,7 +80,7 @@ export function App({ vault }: { vault: Vault }) {
   const [symbols, setSymbols] = useState(() => watchlist(vault));
   const [explorerSelection,setExplorerSelection]=useState<ExplorerSelection>();
   const [explorerView,setExplorerView]=useState(initialExplorerView);
-  const explorerPosition=useRef<ExplorerPositions>({market:{top:0},setups:{top:0}});
+  const explorerPosition=useRef<ExplorerPosition>({top:0});
   const [dialog, setDialog] = useState(false), [connecting, setConnecting] = useState(!!initialCredentials), [error, setError] = useState('');
   const [storageNotice, setStorageNotice] = useState('');
   const [locking, setLocking] = useState(false);
@@ -132,7 +132,7 @@ export function App({ vault }: { vault: Vault }) {
       try { await saveCredentials(vault, credentials); setStorageNotice(''); }
       catch { setStorageNotice('Keys could not be saved in this browser. You will need to enter them again next time.'); }
       if (controller.signal.aborted || request.current !== controller) { await next.dispose(); return; }
-      explorerPosition.current={market:{top:0},setups:{top:0}};setExplorerView(initialExplorerView);
+      explorerPosition.current={top:0};setExplorerView(initialExplorerView);
       current.current = next; setSession(next); setDialog(false);
     } catch (error) {
       if (request.current === controller && !controller.signal.aborted) {
