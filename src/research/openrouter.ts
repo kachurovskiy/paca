@@ -1,5 +1,6 @@
 import type { Candle } from '../core/types';
-import { parseIdea, type AiProvider, type AiModel } from './types';
+import { parseIdea, type AiProvider, type AiModel, type AiUsageListener } from './types';
+import { aiUsage } from './activity-types';
 import { parseOpinion, tradeTerms, type PendingTrade } from './opinion-types';
 import { parsePositionOpinion, positionTerms, type HeldPosition } from './position-types';
 import { alertInstruction, alertSuggestionsSchema, parseAlertSuggestions } from './alert-suggestions';
@@ -50,7 +51,7 @@ const statusMessage = (status: number, detail?: unknown) => [400, 403, 404].incl
 /** Only this adapter knows the provider wire format. No broker or account capabilities. */
 export class OpenRouter implements AiProvider {
   constructor(private readonly request: typeof fetch = (input, init) => fetch(input, init)) {}
-  private async json(path: string, init: RequestInit, signal: AbortSignal): Promise<any> {
+  private async json(path: string, init: RequestInit, signal: AbortSignal, usage?: AiUsageListener): Promise<any> {
     signal.throwIfAborted();
     const controller = new AbortController(), abort = () => controller.abort();
     signal.addEventListener('abort', abort, {once: true});
@@ -59,9 +60,11 @@ export class OpenRouter implements AiProvider {
       const response = await this.request(endpoint + path, {...init, signal: controller.signal, credentials: 'omit', referrerPolicy: 'no-referrer', redirect: 'error'});
       if (!response.ok) {
         const detail = await response.json().catch(() => undefined);
+        usage?.(aiUsage({cost: detail?.usage?.cost, inputTokens: detail?.usage?.prompt_tokens, outputTokens: detail?.usage?.completion_tokens, generationId: detail?.id}));
         throw new OpenRouterError(statusMessage(response.status, detail?.error?.message));
       }
       const value = await response.json();
+      usage?.(aiUsage({cost: value?.usage?.cost, inputTokens: value?.usage?.prompt_tokens, outputTokens: value?.usage?.completion_tokens, generationId: value?.id}));
       if (value?.error) throw new OpenRouterError(statusMessage(Number(value.error.code) || 502, value.error.message));
       return value;
     } catch (error) {
@@ -80,23 +83,23 @@ export class OpenRouter implements AiProvider {
       .map((m: any) => ({id: m.id, name: m.name, inputPrice: price(m.pricing?.prompt), outputPrice: price(m.pricing?.completion)}))
       .sort((a: AiModel, b: AiModel) => a.name.localeCompare(b.name));
   }
-  async analyze(apiKey: string, model: string, symbol: string, bars: readonly Candle[], image: string, signal: AbortSignal) {
-    const result = await this.complete(apiKey, model, symbol, bars, image, signal, 'daily_trade_setup', schema, `${instruction} ${alertInstruction}`);
+  async analyze(apiKey: string, model: string, symbol: string, bars: readonly Candle[], image: string, signal: AbortSignal, usage?: AiUsageListener) {
+    const result = await this.complete(apiKey, model, symbol, bars, image, signal, 'daily_trade_setup', schema, `${instruction} ${alertInstruction}`, undefined, usage);
     return {idea: {...parseIdea(result.value), alerts: parseAlertSuggestions((result.value as {alerts?: unknown})?.alerts)}, cost: result.cost};
   }
-  async review(apiKey: string, model: string, trade: PendingTrade, bars: readonly Candle[], image: string, signal: AbortSignal) {
+  async review(apiKey: string, model: string, trade: PendingTrade, bars: readonly Candle[], image: string, signal: AbortSignal, usage?: AiUsageListener) {
     const terms = tradeTerms(trade);
-    const result = await this.complete(apiKey, model, terms.symbol, bars, image, signal, 'pending_trade_opinion', opinionSchema, opinionInstruction, {trade: terms});
+    const result = await this.complete(apiKey, model, terms.symbol, bars, image, signal, 'pending_trade_opinion', opinionSchema, opinionInstruction, {trade: terms}, usage);
     return {opinion: parseOpinion(result.value), cost: result.cost};
   }
-  async reviewPosition(apiKey: string, model: string, position: HeldPosition, bars: readonly Candle[], image: string, signal: AbortSignal) {
+  async reviewPosition(apiKey: string, model: string, position: HeldPosition, bars: readonly Candle[], image: string, signal: AbortSignal, usage?: AiUsageListener) {
     const terms = positionTerms(position);
-    const result = await this.complete(apiKey, model, terms.symbol, bars, image, signal, 'existing_position_opinion', positionSchema, `${positionInstruction} ${positionActionInstruction} ${chartReferenceInstruction} ${positionPlanInstruction}`, {position: terms});
+    const result = await this.complete(apiKey, model, terms.symbol, bars, image, signal, 'existing_position_opinion', positionSchema, `${positionInstruction} ${positionActionInstruction} ${chartReferenceInstruction} ${positionPlanInstruction}`, {position: terms}, usage);
     return {opinion: parsePositionOpinion(result.value, {side: terms.side, lastClose: bars.at(-1)?.close ?? NaN,
       dates: new Set(bars.map(b => new Date(b.time * 1000).toISOString().slice(0, 10)))}), cost: result.cost};
   }
   private async complete(apiKey: string, model: string, symbol: string, bars: readonly Candle[], image: string, signal: AbortSignal,
-    name: string, outputSchema: object, prompt: string, context?: {trade?: PendingTrade; position?: HeldPosition}) {
+    name: string, outputSchema: object, prompt: string, context?: {trade?: PendingTrade; position?: HeldPosition}, usage?: AiUsageListener) {
     if (!image.startsWith('data:image/png;base64,')) throw new Error('A daily chart image is required.');
     const result = await this.json('/chat/completions', {
       method: 'POST', headers: {'Content-Type': 'application/json', Authorization: `Bearer ${apiKey}`},
@@ -108,7 +111,7 @@ export class OpenRouter implements AiProvider {
           {type: 'image_url', image_url: {url: image}},
         ]}],
       }),
-    }, signal);
+    }, signal, usage);
     const choice = result?.choices?.[0];
     if (!choice || choice.finish_reason !== 'stop' || typeof choice.message?.content !== 'string' || choice.message.content.length > 12_000)
       throw new Error('The model did not return a complete analysis. Try a different model.');

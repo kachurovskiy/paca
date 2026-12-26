@@ -1,0 +1,14 @@
+.ai-activity { display: grid; grid-template-columns: minmax(0, 1fr); gap: 1rem; margin-top: 2rem; min-width: 0; }
+.ai-activity > * { min-width: 0; }
+.ai-activity .page-heading { margin: 0; }
+.activity-controls { display: flex; flex-wrap: wrap; gap: 1rem; }
+.activity-controls label { display: grid; gap: .4rem; min-width: 0; }
+.activity-controls input, .activity-controls select { max-width: 100%; }
+.activity-totals { display: flex; flex-wrap: wrap; gap: 1.5rem; padding: 1.2rem; border: 1px solid var(--line); border-radius: 8px; background: var(--surface); }
+.activity-totals > div { display: grid; gap: .35rem; }
+.activity-totals span, .activity-note { font-size: .8125rem; color: var(--muted); line-height: 1.6; }
+.activity-totals strong { font-size: 1.2rem; }
+.ai-activity td { vertical-align: top; }
+.ai-activity td details { min-width: 135px; max-width: 350px; white-space: normal; }
+.ai-activity summary { cursor: pointer; }
+.ai-activity .activity-model { max-width: 210px; white-space: normal; overflow-wrap: anywhere; }

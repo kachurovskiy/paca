@@ -1,10 +1,12 @@
 import { useState } from 'preact/hooks';
 import type { AiIntegration } from '../research/integration';
+import type { AiActivity } from '../research/activity';
+import { AiActivityView } from './ai-activity';
 import { useFeature } from './hooks';
 import './settings.css';
 
 const price = (value: number | null) => value === null ? 'unavailable' : (value * 1e6).toLocaleString('en-US', {style: 'currency', currency: 'USD', maximumFractionDigits: 4});
-export function SettingsView({ai}: {ai: AiIntegration}) {
+export function SettingsView({ai, activity}: {ai: AiIntegration; activity?: AiActivity}) {
   const state = useFeature(ai), [apiKey, setKey] = useState(''), [model, setModel] = useState(state.model);
   const [scanEnabled, setScan] = useState(state.scanEnabled), [opinionsEnabled, setOpinions] = useState(state.opinionsEnabled);
   const [error, setError] = useState(''), [notice, setNotice] = useState('');
@@ -44,5 +46,6 @@ export function SettingsView({ai}: {ai: AiIntegration}) {
       {(error || state.error) && <p class="notice" role="alert">{error || state.error}</p>}
       {notice && <p role="status">{notice}</p>}
     </section>
+    {activity ? <AiActivityView activity={activity}/> : <p>Connect an account to view its AI activity and costs.</p>}
   </section>;
 }

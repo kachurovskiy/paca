@@ -48,7 +48,7 @@ export class PositionReviews {
         if (this.unsaved) {await this.store.save(this.cache); this.unsaved = false; active();}
         let finding = this.cache.find(f => f.fingerprint === fingerprint);
         if (!finding) {
-          const result = await this.integration.reviewPosition(model, position, bars, this.render(position.symbol, bars), controller.signal); active();
+          const result = await this.integration.reviewPosition(model, position, bars, this.render(position.symbol, bars), controller.signal, fingerprint); active();
           finding = {...result, position, fingerprint, model, asOf, createdAt: this.now(), bars};
           this.cache = [finding, ...this.cache].slice(0, 200); this.unsaved = true;
           await this.store.save(this.cache); this.unsaved = false;

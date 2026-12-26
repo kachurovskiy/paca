@@ -102,7 +102,7 @@ export class TradeOpinions {
           const journalId = trade.purpose === 'entry' ? await this.evaluation?.begin(trade, model, fingerprint, bars, asOf, image) : undefined;
           try {
             active();
-            const result = await this.integration.review(model, trade, bars, image, controller.signal); active();
+            const result = await this.integration.review(model, trade, bars, image, controller.signal, fingerprint); active();
             finding = {...result, trade, fingerprint, model, asOf, createdAt: this.now()};
             this.cache = [finding, ...this.cache].slice(0, 200);
             this.unsaved = true;

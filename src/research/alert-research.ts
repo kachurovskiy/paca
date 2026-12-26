@@ -68,7 +68,7 @@ export class AiAlertResearch {
       if (this.unsaved) {await this.save(); this.unsaved = false; this.active(model, signal);}
       let finding = this.cache.find(f => f.symbol === symbol && f.model === model && f.fingerprint === fingerprint);
       if (!finding) {
-        const result = await this.integration.analyze(model, symbol, bars, this.render(symbol, bars), signal); this.active(model, signal);
+        const result = await this.integration.analyze(model, symbol, bars, this.render(symbol, bars), signal, fingerprint); this.active(model, signal);
         finding = {...result, symbol, model, fingerprint, asOf, createdAt: this.now()};
         this.cache = [finding, ...this.cache.filter(f => f.symbol !== symbol || f.model !== model)].slice(0, 200);
         this.unsaved = true; await this.save(); this.unsaved = false;

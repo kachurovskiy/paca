@@ -36,6 +36,9 @@ import { PositionReviews } from '../research/positions';
 import { PositionResearchStore } from '../research/position-store';
 import { TradeEvaluation } from '../research/evaluation';
 import { EvaluationStore } from '../research/evaluation-store';
+import { AiActivity } from '../research/activity';
+import { AiActivityStore } from '../research/activity-store';
+import { savedAiActivity } from '../research/activity-history';
 
 /** Composition and lifetime only. Services own their state, policy and subscriptions. */
 export class Session {
@@ -50,12 +53,14 @@ export class Session {
   readonly tradeOpinions: TradeOpinions;
   readonly positionReviews: PositionReviews;
   readonly tradeEvaluation: TradeEvaluation;
+  readonly aiActivity: AiActivity;
   get apiActivity() { return this.broker.activity; }
   readonly id = crypto.randomUUID();
   private disposed = false;
   private readonly timer: ReturnType<typeof setInterval>;
   private readonly unwatchPositions: () => void;
   private readonly unwatchWorkspace: () => void;
+  private readonly detachAiActivity: () => void;
   private watched: string[] = [];
   private subscriptionKey?: string;
   private readonly scanData: ScanData;
@@ -68,10 +73,14 @@ export class Session {
     this.scanData=new ScanData(market.batch!,market.history,market.calendar!,Date.now,
       new VolumeRankingStore(db,{broker:'alpaca',accountId,environment}));
     this.explorer=new VolumeExplorer(this.scanData);
-    this.aiAlertResearch=new AiAlertResearch(this.scanData,ai,new AiResearchStore(db,{broker:'alpaca',accountId,environment}),dailyChartImage);
+    const account = {broker:'alpaca',accountId,environment}, alertStore = new AiResearchStore(db,account),
+      opinionStore = new OpinionStore(db,account), positionStore = new PositionResearchStore(db,account);
+    this.aiActivity=new AiActivity(new AiActivityStore(db,account),()=>savedAiActivity(alertStore,opinionStore,positionStore));
+    this.detachAiActivity=ai.attachActivity(this.aiActivity);
+    this.aiAlertResearch=new AiAlertResearch(this.scanData,ai,alertStore,dailyChartImage);
     this.tradeEvaluation=new TradeEvaluation(this.scanData,new EvaluationStore(db,{broker:'alpaca',accountId,environment}));
-    this.tradeOpinions=new TradeOpinions(this.scanData,ai,new OpinionStore(db,{broker:'alpaca',accountId,environment}),dailyChartImage,Date.now,this.tradeEvaluation);
-    this.positionReviews=new PositionReviews(this.scanData,ai,new PositionResearchStore(db,{broker:'alpaca',accountId,environment}),dailyChartImage);
+    this.tradeOpinions=new TradeOpinions(this.scanData,ai,opinionStore,dailyChartImage,Date.now,this.tradeEvaluation);
+    this.positionReviews=new PositionReviews(this.scanData,ai,positionStore,dailyChartImage);
     this.schedule=new MarketSchedule((start,end,signal)=>market.calendar!.get(start,end,signal));
     this.orderHistory=new OrderHistory(broker.orderHistory);
     this.workspace = new WorkspaceStore(vault, symbols);
@@ -138,6 +147,6 @@ export class Session {
     clearInterval(this.timer); this.unwatchPositions(); this.portfolio.dispose(); this.market.dispose(); this.taxInstruments.dispose(); this.taxInterest.dispose(); this.taxCash.dispose();
     this.taxNameChanges.dispose(); this.explorer.dispose(); this.scanData.dispose(); this.schedule.dispose(); this.orderHistory.dispose(); this.broker.stopReads();
     await Promise.all([settled, workspaceSaved, taxReportSaved, aiSaved, opinionsSaved, positionsSaved]);
-    await this.tradeEvaluation.dispose(); this.broker.dispose(); this.db.close();
+    await this.tradeEvaluation.dispose(); this.detachAiActivity(); await this.aiActivity.dispose(); this.broker.dispose(); this.db.close();
   }
 }

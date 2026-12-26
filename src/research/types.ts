@@ -8,6 +8,8 @@ export const AI_SCAN_BARS = 120;
 /** Keep the persisted scanEnabled key for single-chart alert suggestions. */
 export interface AiSettings { apiKey: string; model: string; scanEnabled: boolean; opinionsEnabled: boolean }
 export interface AiModel { id: string; name: string; inputPrice: number | null; outputPrice: number | null }
+export interface AiUsage {cost: number | null; inputTokens: number | null; outputTokens: number | null; generationId: string | null}
+export type AiUsageListener = (usage: AiUsage) => void;
 export interface TradeIdea {
   direction: 'long' | 'short' | 'none'; pattern: string; summary: string; trigger: string; invalidation: string;
   entry: number | null; stop: number | null; target: number | null;
@@ -20,9 +22,9 @@ export interface AiFinding {
 }
 export interface AiProvider {
   models(signal: AbortSignal): Promise<AiModel[]>;
-  review(apiKey: string, model: string, trade: PendingTrade, bars: readonly Candle[], image: string, signal: AbortSignal): Promise<{opinion: TradeOpinion; cost: number | null}>;
-  analyze(apiKey: string, model: string, symbol: string, bars: readonly Candle[], image: string, signal: AbortSignal): Promise<{idea: TradeIdea; cost: number | null}>;
-  reviewPosition(apiKey: string, model: string, position: HeldPosition, bars: readonly Candle[], image: string, signal: AbortSignal): Promise<{opinion: PositionOpinion; cost: number | null}>;
+  review(apiKey: string, model: string, trade: PendingTrade, bars: readonly Candle[], image: string, signal: AbortSignal, usage?: AiUsageListener): Promise<{opinion: TradeOpinion; cost: number | null}>;
+  analyze(apiKey: string, model: string, symbol: string, bars: readonly Candle[], image: string, signal: AbortSignal, usage?: AiUsageListener): Promise<{idea: TradeIdea; cost: number | null}>;
+  reviewPosition(apiKey: string, model: string, position: HeldPosition, bars: readonly Candle[], image: string, signal: AbortSignal, usage?: AiUsageListener): Promise<{opinion: PositionOpinion; cost: number | null}>;
 }
 /** Treat model output as untrusted, even when the provider promises a JSON schema. */
 export function parseIdea(value: unknown): TradeIdea {
