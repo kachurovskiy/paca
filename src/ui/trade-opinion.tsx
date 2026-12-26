@@ -19,11 +19,11 @@ export function OpinionDetails({finding}: {finding: OpinionFinding}) {
       {finding.cost !== null && ` · $${finding.cost.toFixed(4)}`}. Chart opinion only; no live quote or execution check. Verify quoted levels and dates against the chart.</p>
   </details>;
 }
-export function OrderOpinionsStatus({service}: {service: TradeOpinions}) {
+export function OrderOpinionsError({service}: {service: TradeOpinions}) {
   const state = useFeature(service), settings = useFeature(service.integration);
-  if (!settings.configured || !settings.opinionsEnabled) return <a href="#settings">AI settings</a>;
-  return <div class="opinion-status">{state.error ? <><span role="alert">AI opinions paused: {state.error}</span> <button disabled={state.running} onClick={() => service.retry()}>Retry opinions</button></>
-    : <span>{state.running ? 'Reviewing pending orders…' : 'AI trade opinions enabled'}</span>} <a href="#settings">AI settings</a></div>;
+  if (!settings.configured || !settings.opinionsEnabled || !state.error) return null;
+  return <div class="opinion-status"><span role="alert">AI opinions paused: {state.error}</span>
+    <button disabled={state.running} onClick={() => service.retry()}>Retry opinions</button></div>;
 }
 export function OrderOpinion({service, id}: {service: TradeOpinions; id: string}) {
   const state = useFeature(service), settings = useFeature(service.integration), row = state.rows[id];

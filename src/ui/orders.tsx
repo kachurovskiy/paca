@@ -8,7 +8,7 @@ import { EmptyRow, Timestamp } from './controls';
 import { useFeature } from './hooks';
 import './orders.css';
 import type { TradeOpinions } from '../research/opinions';
-import { OrderOpinion, OrderOpinionsStatus } from './trade-opinion';
+import { OrderOpinion, OrderOpinionsError } from './trade-opinion';
 
 export type OrderFilter = 'working' | 'all' | 'past';
 const price = (value: number | undefined) => value === undefined ? '—' : '$'+value.toLocaleString('en-US', {minimumFractionDigits:2, maximumFractionDigits:8});
@@ -41,7 +41,7 @@ export function OrdersPanel({history,current,symbol,filter,changeFilter,locked,c
       <span class="order-count" role="status">{loading && !unsupported ? 'Loading…' : `${orders.length} shown`}</span>
       <button disabled={unsupported || loading} onClick={() => past ? void history.refresh() : reconcile()}>Refresh</button>
       {older && <button disabled={loading} onClick={() => void history.more()}>Load older</button>}
-      {opinions && <OrderOpinionsStatus service={opinions}/>}
+      {opinions && <OrderOpinionsError service={opinions}/>}
     </div>
     {error && <p class="order-error" role="alert">{error}</p>}
     <div class="order-table"><table><thead><tr><th>Submitted</th><th>Symbol</th><th>Side / type</th><th class="numeric">Filled / shares</th>
